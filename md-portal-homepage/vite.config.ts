@@ -32,6 +32,21 @@ export default defineConfig(({ mode }) => {
         target: 'http://localhost:9090',
         changeOrigin: true,
       },
+      /*
+       * Personnel 从统一门户加载，浏览器 origin 是 5274。它使用的 RBAC 接口
+       * 不只挂在 /api 下，还沿用 IAM 历史的 /user/** 与 /iam/** 前缀。
+       * 这里漏代理时，Vite 会把这些请求回退成门户 index.html（HTTP 200 +
+       * text/html），页面最终只报「响应不是合法 JSON」——必须与 5276 的
+       * Personnel 独立开发代理保持同一组后端前缀。
+       */
+      '/user': {
+        target: 'http://localhost:9090',
+        changeOrigin: true,
+      },
+      '/iam': {
+        target: 'http://localhost:9090',
+        changeOrigin: true,
+      },
       '/agent': {
         target: 'http://localhost:5273',
         changeOrigin: true,

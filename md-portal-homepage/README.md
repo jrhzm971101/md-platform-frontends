@@ -29,6 +29,9 @@ npm test           # vitest run
 - `true`：不连接后端，使用演示账号走通登录和门户导航。
 - `false`：连接真实 md-iam；开发服务器把 `/api` 代理到 `http://localhost:9090`。
 
+联调 Personnel 的真实用户、角色和权限接口时必须设为 `false`。mock 登录生成的是
+演示 JWT，真实 IAM 不会接受；对应的本地 `.env.local` 被 Git 忽略。
+
 演示账号：
 
 | 账号 | 密码 | 全局角色 | 可进平台 |

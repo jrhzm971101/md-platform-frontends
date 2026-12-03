@@ -64,6 +64,37 @@ D:\jinran\code\md-platform-frontends
 - 更新门户首页注释，移除“Personnel 由门户 RBAC 页面承接”的旧描述。
 - 后端架构、RBAC 与 k8s 文档同步改为独立前端仓库边界。
 
+## 2026-12-03 Personnel 接口返回 HTML 修复
+
+现象：从统一门户打开 `/personnel/` 后，用户、角色和权限接口返回门户
+`index.html`，页面报「响应不是合法 JSON」。
+
+根因：
+
+- Personnel 的 RBAC 接口使用 `/user/**` 和 `/iam/**`，登录、换票使用 `/api/**`。
+- Personnel 独立开发服务器 5276 代理了这三个前缀。
+- 统一入口 5274 只代理 `/api`、`/agent`、`/data`、`/personnel`，请求
+  `/user/**`、`/iam/**` 时被 Vite History Fallback 成 HTML。
+- 该响应虽然也是 HTTP 200，但 `Content-Type` 是 `text/html`，不属于 IAM JSON 契约。
+
+修复：
+
+- 门户 Vite 增加 `/user`、`/iam` 到 `http://localhost:9090` 的代理。
+- 统一入口与 Personnel 独立入口现在使用同一组 IAM 前缀。
+- 恢复被 Git 忽略的本机 `.env.local`，设置 `VITE_USE_MOCK=false`。迁移目录后缺少
+  这个文件会使门户使用 mock 登录，mock JWT 无法访问真实 Personnel 数据。
+
+验证账号：`admin / admin123`。通过门户 5274 登录后检查：
+
+```text
+/api/auth/me                        200 application/json code=0
+/user/users                         200 application/json code=0
+/iam/roles?platform=personnel       200 application/json code=0
+/iam/permissions?platform=personnel 200 application/json code=0
+```
+
+四个响应均不再是 HTML。
+
 ## 验证
 
 ```text

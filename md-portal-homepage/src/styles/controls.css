@@ -1,0 +1,193 @@
+/*
+ * 控件层：按钮 / 输入框 / 卡片 / 状态点 / 统计块。
+ *
+ * 为什么门户不引 Element Plus：
+ *   1. 入口页是用户等待时间最长的一页，为一个登录表单 + 三张卡片背 1MB 组件库不划算；
+ *   2. 「大气精致」主要靠留白、字重节奏与悬停反馈，这些组件库给不了，都得自己写；
+ *   3. 将来真需要表格/弹层再引，`element.css` 那套映射可以原样搬过来。
+ *
+ * 代价是控件规格要自己守住。这里的数值**不是新定的**，是照
+ * md-data-hub/src/styles/element.css 的实测规格抄的：
+ *   控件高 36px（大号 42px）、圆角 --r-md、主色实心按钮、次级按钮白底描边、
+ *   危险按钮压成浅红底红字。改这里之前先对照那份文件。
+ */
+
+/* ============ 按钮 ============ */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--ctl-h);
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: var(--panel);
+  color: var(--t1);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease),
+    color var(--dur) var(--ease),
+    transform var(--dur) var(--ease);
+}
+.btn:disabled,
+.btn[aria-disabled='true'] {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.btn--primary {
+  background: var(--pri);
+  border-color: var(--pri);
+  color: #fff;
+}
+.btn--primary:hover:not(:disabled) {
+  background: var(--pri-hover);
+  border-color: var(--pri-hover);
+}
+.btn--primary:active:not(:disabled) {
+  background: var(--pri-active);
+  border-color: var(--pri-active);
+}
+
+/* 次级按钮默认就是白底描边，与业务控制台里 Element 的默认按钮一致 */
+.btn--ghost {
+  background: var(--panel);
+  border-color: var(--bd);
+  color: var(--t1);
+}
+.btn--ghost:hover:not(:disabled) {
+  background: var(--panel-soft);
+  border-color: var(--bd-strong);
+}
+
+.btn--text {
+  height: auto;
+  padding: 0;
+  background: transparent;
+  border-color: transparent;
+  color: var(--t2);
+  font-weight: 400;
+}
+.btn--text:hover:not(:disabled) {
+  color: var(--pri);
+}
+
+.btn--lg {
+  height: var(--ctl-h-lg);
+  padding: 0 18px;
+  font-size: 15px;
+}
+.btn--block {
+  width: 100%;
+}
+
+/* ============ 输入框 ============ */
+.field {
+  display: block;
+}
+.field + .field {
+  margin-top: var(--s4);
+}
+.field__label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--t2);
+  font-size: 13px;
+  font-weight: 500;
+}
+.input {
+  width: 100%;
+  height: var(--ctl-h-lg);
+  padding: 0 12px;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  color: var(--t1);
+  font-family: inherit;
+  font-size: 14px;
+  transition:
+    border-color var(--dur) var(--ease),
+    background-color var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
+}
+.input::placeholder {
+  color: var(--t3);
+}
+.input:hover:not(:disabled) {
+  border-color: var(--bd-strong);
+}
+/* 焦点态用「主色描边 + 浅紫外环」而不是浏览器默认蓝框：
+   登录页只有两个输入框，焦点位置必须一眼可见。 */
+.input:focus {
+  outline: none;
+  border-color: var(--pri);
+  box-shadow: 0 0 0 3px var(--pri-soft);
+}
+.input--invalid,
+.input--invalid:hover {
+  border-color: var(--red-line);
+  background: var(--red-bg);
+}
+.input--invalid:focus {
+  border-color: var(--red);
+  box-shadow: 0 0 0 3px var(--red-bg);
+}
+
+/* ============ 卡片 ============ */
+/* 卡片一律 1px 描边、不给阴影（阴影只留给浮层），与业务控制台一致。 */
+.card {
+  border: 1px solid var(--bd);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+}
+.card__hd {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s4) var(--s5);
+  border-bottom: 1px solid var(--bd-soft);
+}
+.card__bd {
+  padding: var(--s5);
+}
+
+/* ============ 状态点 ============ */
+.dot {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dot-wait);
+}
+.dot--ok {
+  background: var(--dot-ok);
+}
+.dot--off {
+  background: var(--dot-wait);
+}
+
+/* ============ 提示条 ============ */
+.notice {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: 9px 12px;
+  border: 1px solid var(--red-line);
+  border-radius: var(--r-md);
+  background: var(--red-bg);
+  color: var(--red);
+  font-size: 13px;
+}
+.notice--info {
+  border-color: var(--pri-line);
+  background: var(--pri-soft);
+  color: var(--pri-ink);
+}

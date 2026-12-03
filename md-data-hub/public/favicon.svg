@@ -1,0 +1,12 @@
+<!-- Tab icon: identical to the .logo block in AppShell.vue (32x32 rounded square,
+     #5252FF = the pri color token, rx 8 = the r-md radius token, plus the 16x16
+     database glyph in white). Keep this file free of double hyphens and non-ASCII:
+     XML comments reject the former and an encoding slip breaks the icon. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="DataHub">
+  <rect width="32" height="32" rx="8" fill="#5252FF" />
+  <g transform="translate(8 8)" fill="none" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <ellipse cx="8" cy="4.4" rx="5.2" ry="2.1" />
+    <path d="M2.8 4.4v7.2c0 1.16 2.33 2.1 5.2 2.1s5.2-.94 5.2-2.1V4.4" />
+    <path d="M2.8 8c0 1.16 2.33 2.1 5.2 2.1s5.2-.94 5.2-2.1" />
+  </g>
+</svg>

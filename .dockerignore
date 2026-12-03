@@ -1,0 +1,10 @@
+.git
+.idea
+**/node_modules
+**/dist
+**/target
+**/logs
+**/*.log
+**/.env.local
+data
+workspace

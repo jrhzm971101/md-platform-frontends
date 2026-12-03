@@ -1,0 +1,142 @@
+/*
+ * 设计令牌 —— 控制台唯一的颜色 / 间距 / 圆角 / 层级来源。
+ *
+ * 视觉方向：火山方舟（Ark）控制台。
+ * 下列数值不是「照着截图感觉调」的，是从 ark.volcengine.com 控制台
+ * 逐元素读 computedStyle 拿到的实测值（含侧栏、顶栏、按钮、表格、弹层）：
+ *
+ *   - 主色 #5252FF —— 蓝紫调，比通用企业蓝更偏紫，是这套皮肤最容易被认出来的一点
+ *   - 外壳（顶栏 + 侧栏）#F6F6FC，内容区纯白 —— 分区不靠投影，靠「灰紫外壳包白内容」
+ *   - 选中/悬停底 #EBEBF5，描边 #E5E8EF / #D2D1E0
+ *   - 文字三级 #0B0B0F / #3F3F51 / #787891
+ *   - 圆角 4 / 6 / 8 / 12 / 16，只有搜索框与悬浮球用满圆
+ *   - 阴影只给浮层（0 2px 8px），卡片一律 1px 描边
+ *   - 缓动 cubic-bezier(.32,.72,0,1) —— 字节系惯用的「弹性收放」，侧栏折叠用的就是它
+ *
+ * 与 agent-contro-plane 的差异只有色值与字号节奏：命名沿用同一套短名
+ * （--bg / --panel / --bd / --t1 / --pri…），这样两个项目的页面代码可以互读。
+ */
+:root {
+  /* ---------- 表面 ---------- */
+  /* --bg 是「外壳色」，同时喂给顶栏和侧栏，内容区才是 --panel（白）。
+     方舟就是这么做的：外壳灰紫、内容纯白，边界自然出现，不需要再加分隔线。 */
+  --bg: #f6f6fc;
+  --panel: #ffffff;
+  --panel-soft: #f6f6fc; /* 表头、工具条这类次级表面，与外壳同色 */
+  --panel-tint: #ebebf5; /* 悬停 / 当前项 */
+  --panel-sunken: #eeeef7; /* 凹槽：代码块、进度条轨道 */
+
+  /* ---------- 描边：唯一的层级手段 ---------- */
+  --bd: #e5e8ef;
+  --bd-soft: #eef0f6;
+  --bd-strong: #d2d1e0;
+  --bd2: #d2d1e0; /* 兼容旧名 = --bd-strong */
+
+  /* ---------- 文本 ---------- */
+  --t1: #0b0b0f; /* 标题 / 主内容 */
+  --t2: #3f3f51; /* 正文 / 次要内容 */
+  --t3: #787891; /* 辅助说明，仅用于非关键信息 */
+
+  /* ---------- 主色 ---------- */
+  --pri: #5252ff;
+  --pri-hover: #4545e6;
+  --pri-active: #3b3bd1;
+  --pri-soft: #eeeefe; /* 浅紫底块 */
+  --pri-soft-2: #dedefc;
+  --pri-line: #d3d3fa; /* 浅紫描边 */
+  --pri-ink: #3d3dc4; /* 浅紫底上的深紫文字，对 --pri-soft 7.2:1 */
+  --pri-bg: #eeeefe; /* 兼容旧名 = --pri-soft */
+  --pri-bd: #d3d3fa; /* 兼容旧名 = --pri-line */
+
+  /* ---------- 语义色：底色浅、文字深，文字一律过 4.5:1 ---------- */
+  --grn: #0e8a50;
+  --grn-bg: #e8f6ee;
+  --grn-line: #bfe3ce;
+
+  --amb: #a15c07;
+  --amb-bg: #fdf4e3;
+  --amb-line: #f2e0b8;
+
+  --red: #c0342b;
+  --red-bg: #fdeeed;
+  --red-line: #f6cfcb;
+
+  --blu: #1552b8;
+  --blu-bg: #eef5ff;
+  --blu-line: #c3dcfb;
+
+  /* ---------- 告警级别：P0→P3 四档，每档「浅底 + 描边 + 深字」三件套 ----------
+     级别色是这套控制台里唯一允许出现「多种颜色」的地方，
+     其余位置一律只用主色 + 三级灰，否则满屏徽标会把视觉重心拉散。 */
+  --lv0: #c0342b;
+  --lv0-bg: #fdeeed;
+  --lv0-line: #f6cfcb;
+  --lv1: #b25c09;
+  --lv1-bg: #fdf3e3;
+  --lv1-line: #f3ddb8;
+  --lv2: #8a6a00;
+  --lv2-bg: #fcf7e0;
+  --lv2-line: #efe4b0;
+  --lv3: #3d3dc4;
+  --lv3-bg: #eeeefe;
+  --lv3-line: #d3d3fa;
+
+  /* ---------- 状态点 ---------- */
+  --dot-ok: #12a06a;
+  --dot-run: #e8a33d;
+  --dot-err: #e05252;
+  --dot-wait: #b6b6c8;
+
+  /* ---------- 字体 ---------- */
+  /* 中文界面不引外部字体：系统字体在中文下字形与字重最稳，也省一次首屏请求。
+     方舟声明了 ByteSans / Douyin Sans，实测都没加载，生效的就是系统字体栈。 */
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas,
+    "Courier New", monospace;
+
+  /* ---------- 间距：4/8 节奏 ---------- */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
+  --s7: 32px;
+  --s8: 40px;
+
+  /* ---------- 圆角：克制，只有搜索框与悬浮球用满圆 ---------- */
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+  --radius: 12px; /* 兼容旧名 = --r-lg */
+  --radius-sm: 8px; /* 兼容旧名 = --r-md */
+
+  /* ---------- 控件与行高 ---------- */
+  /* 正文基线 14px 之后，控件与行高同步抬一档，否则字会把控件「填满」，
+     看起来比原来更挤。表格行高 50px 是「一屏仍能放下 12 行以上」的上限。 */
+  --ctl-h: 36px;
+  --ctl-h-lg: 42px;
+  --row-h: 50px;
+  --row-h-dense: 42px;
+  --head-h: 48px;
+
+  /* ---------- 布局 ---------- */
+  /* DataHub 的表格列比 agent-contro-plane 多（指标名 / 宽表 / 关联告警 / 操作），
+     容器窄一档就靠省略号收场，所以这里比对面宽出两个档位。 */
+  --side-w: 248px;
+  --top-h: 60px;
+  --wrap: 1480px;
+  --wrap-wide: 1840px;
+
+  /* ---------- 阴影：只给浮层，卡片用描边 ---------- */
+  --sh-pop: 0 12px 32px -12px rgba(11, 11, 15, 0.18), 0 2px 8px -2px rgba(11, 11, 15, 0.08);
+  --sh-card-hover: 0 2px 10px -3px rgba(11, 11, 15, 0.1);
+  --sh-float: 0 2px 8px rgba(11, 11, 15, 0.1); /* 方舟悬浮球用的就是这一档 */
+
+  /* ---------- 动效 ---------- */
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur: 0.18s;
+}

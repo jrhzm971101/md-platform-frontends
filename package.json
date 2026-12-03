@@ -1,0 +1,20 @@
+{
+  "name": "md-platform-frontends",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "md-portal-homepage",
+    "agent-contro-plane",
+    "md-data-hub",
+    "personnel-web"
+  ],
+  "scripts": {
+    "dev": "concurrently -n portal,agent,data,personnel -c cyan,blue,green,magenta \"npm run dev -w md-portal-homepage\" \"npm run dev -w agent-control-plane-console\" \"npm run dev -w md-data-hub-console\" \"npm run dev -w md-personnel-web\"",
+    "build:frontends": "npm run build --workspaces --if-present",
+    "typecheck:frontends": "npm run typecheck --workspaces --if-present",
+    "test:frontends": "npm run test --workspaces --if-present"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

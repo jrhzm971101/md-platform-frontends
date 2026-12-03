@@ -1,0 +1,13 @@
+<!-- Portal mark: purple tile + 2x2 platform grid (same geometry as md-data-hub's
+     tab icon, so the two tabs read as one product family).
+     Keep this file free of double hyphens and non-ASCII: XML comments reject the
+     former and an encoding slip renders a blank icon. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="Mindigital Console">
+  <rect width="32" height="32" rx="8" fill="#5252FF" />
+  <g fill="#FFFFFF">
+    <rect x="8" y="8" width="6.6" height="6.6" rx="2" />
+    <rect x="17.4" y="8" width="6.6" height="6.6" rx="2" opacity="0.72" />
+    <rect x="8" y="17.4" width="6.6" height="6.6" rx="2" opacity="0.72" />
+    <rect x="17.4" y="17.4" width="6.6" height="6.6" rx="2" />
+  </g>
+</svg>

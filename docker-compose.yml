@@ -1,0 +1,12 @@
+services:
+  frontends:
+    image: md-platform-frontends:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "18080:80"
+    environment:
+      MD_GATEWAY_UPSTREAM: http://host.docker.internal:8080
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

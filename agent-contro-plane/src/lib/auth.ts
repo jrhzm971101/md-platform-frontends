@@ -32,6 +32,12 @@ const TOKEN_KEY = 'md.token';
 const REFRESH_KEY = 'md.refresh';
 
 /**
+ * 菜单权限通配符。仅由前端根据已经验签通过的 JWT claims 生成；
+ * 真正的 SUPER_ADMIN 鉴权仍由 Gateway 和后端完成。
+ */
+export const PLATFORM_PERMISSION_WILDCARD = '*';
+
+/**
  * 换票的来源。留空 = 同源（走入口 nginx 与网关）。
  *
  * 刻意与 VITE_API_BASE 分开：后者是本平台的**业务接口**前缀（部署时是
@@ -48,6 +54,27 @@ export function readToken(): string {
     // 隐私模式下 localStorage 会抛异常。读不到票就当没登录，
     // 让请求以 401 的形式暴露出来，而不是把整个应用卡在这里。
     return '';
+  }
+}
+
+/** 从访问票读取本平台权限码，仅用于菜单/按钮显隐；鉴权仍以后端为准。 */
+export function readPlatformPermissions(): Set<string> | null {
+  const token = readToken();
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const payload = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const decoded = JSON.parse(decodeURIComponent(escape(atob(payload)))) as {
+      role?: string;
+      platform_permissions?: Record<string, unknown>;
+    };
+    if ((decoded.role ?? '').replace(/^ROLE_/, '') === 'SUPER_ADMIN') {
+      return new Set([PLATFORM_PERMISSION_WILDCARD]);
+    }
+    const values = decoded.platform_permissions?.agent;
+    return Array.isArray(values) ? new Set(values.map(String)) : new Set();
+  } catch {
+    return null;
   }
 }
 

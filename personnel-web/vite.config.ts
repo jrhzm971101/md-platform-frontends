@@ -4,6 +4,7 @@ import { fileURLToPath, URL } from 'node:url';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_');
+  const GATEWAY = env.VITE_DEV_GATEWAY || 'http://localhost:8080';
   return {
     base: env.VITE_PUBLIC_PATH || '/personnel/',
     plugins: [vue()],
@@ -15,9 +16,10 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5276,
       proxy: {
-        '/api': { target: 'http://localhost:9090', changeOrigin: true },
-        '/user': { target: 'http://localhost:9090', changeOrigin: true },
-        '/iam': { target: 'http://localhost:9090', changeOrigin: true },
+        '/api': { target: GATEWAY, changeOrigin: true },
+        '/user': { target: GATEWAY, changeOrigin: true },
+        '/iam': { target: GATEWAY, changeOrigin: true },
+        '/personnel-platform': { target: GATEWAY, changeOrigin: true },
       },
     },
   };

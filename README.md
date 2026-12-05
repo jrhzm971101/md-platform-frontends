@@ -32,6 +32,16 @@ http://localhost:5274/personnel/
 
 门户开发服务器负责代理其余三个 SPA，保持同 origin。
 
+所有真实 API 请求统一经过 Gateway：
+
+```text
+Vite 开发服务器 -> http://localhost:8080 -> IAM / Agent / Data / Personnel
+```
+
+四个前端的代理不再直接访问 9090、9091、9092、9130。需要覆盖本地 Gateway
+地址时，在各应用环境中设置 `VITE_DEV_GATEWAY`。Gateway 负责 JWT 验签和平台准入，
+下游服务保留验签作为纵深防御。
+
 ## 构建与测试
 
 ```bash

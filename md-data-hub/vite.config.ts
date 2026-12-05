@@ -4,6 +4,7 @@ import { ALIAS } from './vite.paths';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_');
+  const GATEWAY = env.VITE_DEV_GATEWAY || 'http://localhost:8080';
   return {
   plugins: [vue()],
   /*
@@ -22,15 +23,20 @@ export default defineConfig(({ mode }) => {
     port: 5275,
     proxy: {
       /*
-       * DataHub 后端 = data-platform 服务，本地默认端口 9092
-       * （定位类配置在 data-platform 的 bootstrap.yml，SERVER_PORT 可覆盖）。
-       *
-       * mock 模式下这个代理不会被命中 —— api/* 里的每个函数都在 USE_MOCK
-       * 分支直接返回，前端根本不发请求。所以端口写错时症状很隐蔽：
-       * 只有把 VITE_USE_MOCK 置为 false 之后才会暴露出来。
+       * 业务接口先到 Gateway，再由 /data-platform/** 路由到数据服务。
+       * 换票与 IAM 管理使用各自的路径前缀，不能错误拼成
+       * /data-platform/api/auth/refresh。
        */
+      '/data-platform': {
+        target: GATEWAY,
+        changeOrigin: true,
+      },
       '/api': {
-        target: 'http://localhost:9092',
+        target: GATEWAY,
+        changeOrigin: true,
+      },
+      '/iam': {
+        target: GATEWAY,
         changeOrigin: true,
       },
     },

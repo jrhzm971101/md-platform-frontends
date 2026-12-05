@@ -4,6 +4,7 @@ import { ALIAS } from './vite.paths';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_');
+  const GATEWAY = env.VITE_DEV_GATEWAY || 'http://localhost:8080';
   return {
   plugins: [vue()],
   /*
@@ -21,34 +22,40 @@ export default defineConfig(({ mode }) => {
     port: 5274,
     proxy: {
       /*
-       * 门户只跟两个后端说话：md-iam（账号/登录/平台清单）。
-       * 未来网关成为唯一入口时，这里换成 http://localhost:8080 即可 ——
-       * 路径不用改，因为网关的路由前缀与 iam 自身的路径一致（/api/auth/**、/api/platforms）。
-       *
-       * 注意 9090 是 md-iam 的默认端口（见 md-iam/src/main/resources/bootstrap.yml）。
-       * mock 模式下这个代理不会被命中 —— api/* 都在 USE_MOCK 分支直接返回。
+       * API 请求统一先到 Gateway。登录、换票、IAM 管理与三个平台的业务接口
+       * 分别由网关的路由前缀转发；页面段 /agent、/data、/personnel 仍代理到
+       * 各自的 Vite 开发服务器。
        */
       '/api': {
-        target: 'http://localhost:9090',
+        target: GATEWAY,
         changeOrigin: true,
       },
-      /*
-       * Personnel 从统一门户加载，浏览器 origin 是 5274。它使用的 RBAC 接口
-       * 不只挂在 /api 下，还沿用 IAM 历史的 /user/** 与 /iam/** 前缀。
-       * 这里漏代理时，Vite 会把这些请求回退成门户 index.html（HTTP 200 +
-       * text/html），页面最终只报「响应不是合法 JSON」——必须与 5276 的
-       * Personnel 独立开发代理保持同一组后端前缀。
-       */
       '/user': {
-        target: 'http://localhost:9090',
+        target: GATEWAY,
         changeOrigin: true,
       },
       '/iam': {
-        target: 'http://localhost:9090',
+        target: GATEWAY,
+        changeOrigin: true,
+      },
+      '/auth': {
+        target: GATEWAY,
         changeOrigin: true,
       },
       '/agent': {
         target: 'http://localhost:5273',
+        changeOrigin: true,
+      },
+      '/agent-platform': {
+        target: GATEWAY,
+        changeOrigin: true,
+      },
+      '/data-platform': {
+        target: GATEWAY,
+        changeOrigin: true,
+      },
+      '/personnel-platform': {
+        target: GATEWAY,
         changeOrigin: true,
       },
       '/data': {

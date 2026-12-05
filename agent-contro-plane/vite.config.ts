@@ -68,18 +68,11 @@ export default defineConfig(({ mode }) => {
   const elementStyle = mode === 'test' ? false : 'css';
 
   /*
-   * 本地后端地址。默认 9091 —— 一体化平台（md-admin-platform）里 agent 服务的端口
-   * （它的 bootstrap.yml 里 server.port 不配时就是 9091），而且它带 /agent-platform
-   * 前缀（spring.webflux.base-path），正好与下面那条 /agent-platform 代理拼得上。
-   *
-   * 这里曾经写死 9090，那是"单独跑 md-agent-bootstrap"年代的默认值。一体化平台起来之后
-   * 它就不成立了：9090 上没有进程，每条接口都是 ECONNREFUSED，而报错只出现在 vite 的
-   * 终端里，页面上只是一张加载失败的空卡片，很容易被误判成"后端没实现"。
-   *
-   * 单独跑 md-agent-bootstrap（端口 9090、接口根还是 /api）时，在 .env.local 里写
-   * VITE_DEV_BACKEND=http://localhost:9090 覆盖即可。
+   * 本地所有 API 都先到 md-gateway。浏览器仍然只访问 Vite 的同源地址，
+   * 由 Vite 做服务端代理，因此 Authorization 头会原样交给网关验签，
+   * 不需要在生产环境额外处理 CORS。
    */
-  const BACKEND = env.VITE_DEV_BACKEND || 'http://localhost:9091';
+  const GATEWAY = env.VITE_DEV_GATEWAY || 'http://localhost:8080';
 
   return {
     /*
@@ -137,25 +130,16 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5273,
       proxy: {
-        /*
-         * 两条代理对应后端的两种形态，都用哪条取决于 .env.local 的 VITE_API_BASE：
-         *
-         *   形态一（一体化平台 / 部署）—— VITE_API_BASE=/agent-platform
-         *     后端自己带 context-path（agent 服务是 /agent-platform），网关原样转发、
-         *     不做 StripPrefix，所以前缀是接口契约的一部分，这里也必须原样转发。
-         *
-         *   形态二（本地独立跑后端）—— VITE_API_BASE 留空
-         *     接口根就是 /api，走下面的代理。
-         *
-         * 两条都注册而不是按需生成：写死更直白，也不会因为某个环境少写一行
-         * 变成"代理没命中"，而代理没命中的报错长得很像后端没实现（500 / 404）。
-         */
         '/agent-platform': {
-          target: BACKEND,
+          target: GATEWAY,
           changeOrigin: true,
         },
         '/api': {
-          target: BACKEND,
+          target: GATEWAY,
+          changeOrigin: true,
+        },
+        '/iam': {
+          target: GATEWAY,
           changeOrigin: true,
         },
       },

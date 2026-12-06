@@ -172,6 +172,17 @@ export const queryKeys = {
     ['workspace', 'dir', agentName, userId, path] as const,
   workspaceFile: (agentName: string, userId: string, path: string) =>
     ['workspace', 'file', agentName, userId, path] as const,
+  workspaceConfigAgents: ['workspace', 'config', 'agents'] as const,
+  workspaceConfigDir: (agentName: string, scopeType: string, scopeId: string, path: string) =>
+    ['workspace', 'config', 'dir', agentName, scopeType, scopeId, path] as const,
+  workspaceConfigFile: (agentName: string, scopeType: string, scopeId: string, path: string) =>
+    ['workspace', 'config', 'file', agentName, scopeType, scopeId, path] as const,
+  workspaceConfigVersions: (
+    agentName: string,
+    scopeType: string,
+    scopeId: string,
+    path: string,
+  ) => ['workspace', 'config', 'versions', agentName, scopeType, scopeId, path] as const,
   /** 失效整棵工作区缓存树用（保存/删除之后）。前缀匹配，与上面的键族同源。 */
   workspaceAll: ['workspace'] as const,
 };

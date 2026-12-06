@@ -55,14 +55,15 @@ import type {
   SkillMetaEntity,
   ToolGroupView,
   ToolMeta,
-  WorkspaceAgentRow,
+  WorkspaceConfigAgentRow,
+  WorkspaceConfigDirView,
+  WorkspaceConfigFileView,
+  WorkspaceConfigVersionRow,
   WorkflowEntity,
   WorkflowRow,
   WorkflowRunDetail,
   WorkflowRunNodeRow,
   WorkflowRunRow,
-  WorkspaceDirView,
-  WorkspaceFileView,
   WorkspaceUserRow,
 } from '@/api/controlplane/types';
 import type {
@@ -444,6 +445,7 @@ const RUN_SUMMARY: RunSummary = {
   sessionId: 'console-smoke',
   status: 'success',
   tone: 'ok',
+  errorCode: null,
   durationMs: 1468,
   tokens: 6726,
   startedAt: '2026-09-21T14:01:34.104Z',
@@ -461,6 +463,10 @@ const RUN_INFO: TraceRunInfo = {
   cacheHitRate: '98%',
   parentRunId: null,
   taskId: null,
+  status: 'success',
+  tone: 'ok',
+  errorCode: null,
+  error: null,
 };
 
 const RUN_EVENTS: TraceEvent[] = [
@@ -907,7 +913,16 @@ const OVERVIEW: Overview = {
   metrics: {
     agents: { total: 3, harness: 1, react: 2, published: 2, enabled: 3 },
     tools: { local: 5, mcpServers: 1, mcpEnabled: 1 },
-    executionsToday: { total: 6, success: 4, failed: 1, running: 1, yesterdayTotal: 4 },
+    executionsToday: {
+      total: 6,
+      success: 4,
+      failed: 1,
+      cancelled: 0,
+      timedOut: 0,
+      rejected: 0,
+      running: 1,
+      yesterdayTotal: 4,
+    },
     latency: { averageMs: 12_400, p95Ms: 48_200, slowestAgent: 'workwx_batch_agent', slowestMs: 48_200 },
     tokens: { today: 1_820_000, cacheHitRate: '61%' },
     models: { total: 1, enabled: 1, defaultKey: 'ds-flash' },
@@ -1066,12 +1081,13 @@ const MODEL_DETAIL: ModelDetail = {
  * 一个不少。条目上的 writable 刻意混着真假 —— 只给可写条目的话，
  * 「只读条目不给写入口」这条规则就永远不会被这个测试碰到，而它正是这一页唯一的安全规则。
  */
-const WORKSPACE_AGENTS: WorkspaceAgentRow[] = [
+const WORKSPACE_CONFIG_AGENTS: WorkspaceConfigAgentRow[] = [
   {
     agentName: 'smoke_harness',
-    fsBackend: 'REMOTE',
-    workspacePath: 'D:\\code\\Md-Agent-Platform\\workspace\\harness\\smoke_harness',
-    filesystemType: 'CompositeFilesystem',
+    revision: 4,
+    files: 2,
+    deleted: 0,
+    updatedAtMs: 1790663000000,
   },
 ];
 
@@ -1087,26 +1103,80 @@ const WORKSPACE_USERS: WorkspaceUserRow[] = [
   { userId: 'wo7U1ZEQAApziTCwT6jow9UKLs0xrqlw', runs: 1, lastActiveMs: 1790570000000 },
 ];
 
-const WORKSPACE_DIR: WorkspaceDirView = {
+const WORKSPACE_CONFIG_DIR: WorkspaceConfigDirView = {
   agentName: 'smoke_harness',
-  userId: null,
+  scopeType: 'AGENT',
+  scopeId: 'smoke_harness',
   path: '',
+  revision: 4,
   entries: [
-    { name: 'AGENTS.md', path: 'AGENTS.md', directory: false, size: 0, modifiedAt: '', writable: true },
-    { name: 'knowledge', path: 'knowledge', directory: true, size: 0, modifiedAt: '', writable: true },
-    { name: 'memory', path: 'memory', directory: true, size: 0, modifiedAt: '', writable: false },
+    {
+      name: 'AGENTS.md',
+      path: 'AGENTS.md',
+      directory: false,
+      sizeBytes: 15,
+      version: 3,
+      sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      updatedAtMs: 1790663000000,
+    },
+    {
+      name: 'knowledge',
+      path: 'knowledge',
+      directory: true,
+      sizeBytes: 0,
+      version: 0,
+      sha256: null,
+      updatedAtMs: null,
+    },
   ],
 };
 
-const WORKSPACE_FILE: WorkspaceFileView = {
+const WORKSPACE_CONFIG_FILE: WorkspaceConfigFileView = {
   agentName: 'smoke_harness',
-  userId: null,
+  scopeType: 'AGENT',
+  scopeId: 'smoke_harness',
   path: 'AGENTS.md',
   content: '# smoke harness',
-  size: 15,
-  writable: true,
+  sizeBytes: 15,
+  version: 3,
+  revision: 'r4',
+  etag: 'etag-3',
+  sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+  updatedBy: 'console',
+  updatedAtMs: 1790663000000,
   truncated: false,
 };
+
+const WORKSPACE_CONFIG_VERSIONS: WorkspaceConfigVersionRow[] = [
+  {
+    versionId: 'version-3',
+    path: 'AGENTS.md',
+    revision: 4,
+    entityVersion: 3,
+    action: 'UPDATE',
+    objectKey: 'obj/3',
+    etag: 'etag-3',
+    sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    sizeBytes: 15,
+    changeNote: 'update',
+    createdBy: 'console',
+    createdAtMs: 1790663000000,
+  },
+  {
+    versionId: 'version-2',
+    path: 'AGENTS.md',
+    revision: 3,
+    entityVersion: 2,
+    action: 'CREATE',
+    objectKey: 'obj/2',
+    etag: 'etag-2',
+    sha256: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+    sizeBytes: 12,
+    changeNote: 'create',
+    createdBy: 'console',
+    createdAtMs: 1790662000000,
+  },
+];
 
 /*
  * 环境目录夹具：环境 → 变量分组 → 键 → 值。
@@ -1532,11 +1602,12 @@ const RESPONSES: Record<string, unknown> = {
   '/api/workflows/wf-test/runs': [WORKFLOW_RUN_ROW],
   '/api/workflows/wf-test/versions': [],
   '/api/workflow-runs/smoke-wf-1': WORKFLOW_RUN_DETAIL,
-  /* 工作区：三个接口的 pathname 互不为前缀，夹具按 pathname 精确匹配不会串。 */
-  '/api/workspace/agents': WORKSPACE_AGENTS,
+  /* 工作区：TOS 配置 CRUD、旧用户候选与版本历史。 */
+  '/api/workspace/config/agents': WORKSPACE_CONFIG_AGENTS,
+  '/api/workspace/config/files': WORKSPACE_CONFIG_DIR,
+  '/api/workspace/config/file': WORKSPACE_CONFIG_FILE,
+  '/api/workspace/config/versions': WORKSPACE_CONFIG_VERSIONS,
   '/api/workspace/users': WORKSPACE_USERS,
-  '/api/workspace/files': WORKSPACE_DIR,
-  '/api/workspace/file': WORKSPACE_FILE,
 
   '/api/overview': OVERVIEW,
   '/api/models': MODEL_ROWS,
@@ -2517,9 +2588,8 @@ describe('概览页与模型页读的是真接口', () => {
  *
  * 1. 列表页的单位是 agent，不是文件。文件清单必须留在详情页 ——
  *    先看见"有哪些 agent 的工作区可维护"，再决定进哪一个，是这一页存在的理由。
- * 2. 「能写什么」完全按后端的 writable 走。夹具里 memory/ 是只读的，它那一行就不该有删除按钮；
- *    前端另抄一份白名单必然会与后端漂移，而漂移的表现是「前端说能写、后端 400」。
- * 3. 打开文件时内容来自 /api/workspace/file，且没改过时保存是禁用的 ——
+ * 2. 配置正文来自 TOS 配置仓库，页面不直接访问运行中的 Sandbox。
+ * 3. 打开文件时内容来自 /api/workspace/config/file，且没改过时保存是禁用的 ——
  *    否则一次误点就把库里的文件原样覆盖一遍，界面报「已保存」却什么都没变。
  */
 describe('工作区页读的是后端的工作区接口', () => {
@@ -2533,39 +2603,37 @@ describe('工作区页读的是后端的工作区接口', () => {
     vi.unstubAllGlobals();
   });
 
-  it('列表页列 agent 与文件后端（不列文件），点「查看文件」进详情', async () => {
+  it('列表页列 agent 与 TOS revision（不列文件），点「维护配置」进详情', async () => {
     const wrapper = await mountRoute('/workspace');
     try {
       const text = wrapper.text();
       expect(text).toContain('smoke_harness');
-      /* 列表只保留配置的 fsBackend；生效文件系统与路径进详情 */
-      expect(text).toContain('MySQL');
-      expect(text).not.toContain('CompositeFilesystem');
+      expect(text).toContain('TOS');
+      expect(text).toContain('r4');
 
       expect(wrapper.findAll('.el-table__row').length, '列表的单位是 agent，一个 agent 一行').toBe(1);
       /* 文件清单属于详情页：这一级混进来会让「有哪几个 agent」和「某个 agent 里有什么」互相干扰 */
-      expect(wrapper.find('.ent__n').exists(), '文件清单不该出现在列表页上').toBe(false);
+      expect(wrapper.find('.name').exists(), '文件清单不该出现在列表页上').toBe(false);
 
-      await clickRowButton(wrapper, 'smoke_harness', '查看文件');
+      await clickRowButton(wrapper, 'smoke_harness', '维护配置');
       expect(router.currentRoute.value.path).toBe('/workspace/smoke_harness');
     } finally {
       wrapper.unmount();
     }
   });
 
-  it('详情页按 writable 给写入口：只读条目不渲染删除按钮', async () => {
+  it('详情页列出可维护配置并提供删除入口', async () => {
     const wrapper = await mountRoute('/workspace/smoke_harness');
     try {
-      expect(wrapper.findAll('.el-table__row').length).toBe(3);
-      /* 三行里只有两条可写：AGENTS.md 与 knowledge。memory/ 属只读档。 */
+      expect(wrapper.findAll('.el-table__row').length).toBe(2);
       const deleteButtons = wrapper.findAll('button').filter((item) => item.text() === '删除');
-      expect(deleteButtons.length, '只读条目不该渲染删除按钮').toBe(2);
+      expect(deleteButtons.length).toBe(2);
     } finally {
       wrapper.unmount();
     }
   });
 
-  it('点「打开」进编辑器，内容来自 /api/workspace/file，未改动时不能保存', async () => {
+  it('点「打开」进编辑器，内容来自 TOS 配置接口，未改动时不能保存', async () => {
     const wrapper = await mountRoute('/workspace/smoke_harness');
     try {
       await clickRowButton(wrapper, 'AGENTS.md', '打开');
@@ -2596,17 +2664,19 @@ describe('工作区页读的是后端的工作区接口', () => {
    * 候选值是通过 el-option 的插槽渲染的，只读 props 的话，"列表是空的但代码看起来对"
    * 这种情况照样能通过。
    */
-  it('隔离维度是下拉框：候选值来自 /api/workspace/users，基线层排第一，且允许手输', async () => {
+  it('配置范围支持 Agent 基线与用户覆盖，用户候选来自 run 表', async () => {
     const wrapper = await mountRoute('/workspace/smoke_harness');
     try {
+      expect(wrapper.text()).toContain('Agent 基线');
+      const userRadio = wrapper.findAll('.el-radio-button')
+        .find((item) => item.text().includes('用户覆盖'));
+      expect(userRadio, '没有用户覆盖入口').toBeTruthy();
+      const radios = userRadio!.findAll('input[type="radio"]');
+      expect(radios.length).toBe(1);
+      await radios[0].setValue(true);
+      await settle();
       const select = wrapper.findComponent({ name: 'ElSelect' });
       expect(select.exists(), '隔离维度不是下拉框').toBe(true);
-      /*
-       * 默认落在基线层，且控件上要**看得见**这四个字：基线层用的是哨兵值而不是空串，
-       * 否则 el-select 会把它当成"没选"、只显示占位符 —— 而这一页最需要让人看明白的
-       * 恰恰是"现在看的是不是基线层"。
-       */
-      expect(select.text(), '选中项要显示基线层').toContain('基线层');
       expect(select.props('allowCreate'), '没跑过的 ID 也要能输进去').toBe(true);
 
       await select.trigger('click');
@@ -2617,7 +2687,6 @@ describe('工作区页读的是后端的工作区接口', () => {
       const options = Array.from(dropdown!.querySelectorAll('.el-select-dropdown__item')).map(
         (item) => item.textContent ?? '',
       );
-      expect(options[0], '基线层要排第一').toContain('基线层');
       expect(options.join('|')).toContain('console');
       expect(options.join('|')).toContain('wo7U1ZEQAApziTCwT6jow9UKLs0xrqlw');
       /* 次行是"日常在用"与"只留了一条历史"的唯一区分手段（9 次 vs 1 次） */

@@ -1044,6 +1044,115 @@ export interface WorkspaceDeleteResult {
   deleted: boolean;
 }
 
+// ==================================================================================
+// TOS 工作区配置（/api/workspace/config）
+// ==================================================================================
+
+export type WorkspaceConfigScope = 'AGENT' | 'USER';
+
+export interface WorkspaceConfigAgentRow {
+  agentName: string;
+  revision: number;
+  files: number;
+  deleted: number;
+  updatedAtMs: number | null;
+}
+
+export interface WorkspaceConfigEntry {
+  name: string;
+  path: string;
+  directory: boolean;
+  sizeBytes: number;
+  version: number;
+  sha256: string | null;
+  updatedAtMs: number | null;
+}
+
+export interface WorkspaceConfigDirView {
+  agentName: string;
+  scopeType: WorkspaceConfigScope;
+  scopeId: string;
+  path: string;
+  revision: number;
+  entries: WorkspaceConfigEntry[];
+}
+
+export interface WorkspaceConfigFileView {
+  agentName: string;
+  scopeType: WorkspaceConfigScope;
+  scopeId: string;
+  path: string;
+  content: string;
+  sizeBytes: number;
+  version: number;
+  revision: string;
+  etag: string | null;
+  sha256: string | null;
+  updatedBy: string | null;
+  updatedAtMs: number;
+  truncated: boolean;
+}
+
+export interface WorkspaceConfigSaveResult {
+  path: string;
+  version: number;
+  revision: number;
+  etag: string | null;
+  sha256: string | null;
+  sizeBytes: number;
+  effectiveAt: 'NEXT_AGENT_CALL';
+}
+
+export interface WorkspaceConfigDeleteResult {
+  path: string;
+  deletedFiles: number;
+  revision: number;
+  effectiveAt: 'NEXT_AGENT_CALL';
+}
+
+export interface WorkspaceConfigVersionRow {
+  versionId: string;
+  path: string;
+  revision: number;
+  entityVersion: number;
+  action: 'CREATE' | 'UPDATE' | 'DELETE' | 'RESTORE';
+  objectKey: string | null;
+  etag: string | null;
+  sha256: string | null;
+  sizeBytes: number;
+  changeNote: string | null;
+  createdBy: string | null;
+  createdAtMs: number;
+}
+
+export interface WorkspaceConfigDiffView {
+  path: string;
+  fromVersionId: string;
+  toVersionId: string;
+  fromContent: string;
+  toContent: string;
+  addedLines: number;
+  removedLines: number;
+  unifiedDiff: string[];
+}
+
+export interface WorkspaceMigrationItem {
+  scopeType: WorkspaceConfigScope;
+  scopeId: string;
+  path: string;
+  sizeBytes: number;
+  action: string;
+}
+
+export interface WorkspaceMigrationResult {
+  source: string;
+  dryRun: boolean;
+  imported: number;
+  skipped: number;
+  items: WorkspaceMigrationItem[];
+  warnings: string[];
+}
+
 
 // ==================================================================================
 // 环境目录（/api/environments + /api/env-groups）

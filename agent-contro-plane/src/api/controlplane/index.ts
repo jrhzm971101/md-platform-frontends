@@ -58,9 +58,18 @@ import type {
   WorkflowSpec,
   WorkflowValidation,
   WorkspaceAgentRow,
+  WorkspaceConfigAgentRow,
+  WorkspaceConfigDeleteResult,
+  WorkspaceConfigDiffView,
+  WorkspaceConfigDirView,
+  WorkspaceConfigFileView,
+  WorkspaceConfigSaveResult,
+  WorkspaceConfigScope,
+  WorkspaceConfigVersionRow,
   WorkspaceDeleteResult,
   WorkspaceDirView,
   WorkspaceFileView,
+  WorkspaceMigrationResult,
   WorkspaceUserRow,
 } from './types';
 
@@ -508,6 +517,94 @@ export const deleteWorkspaceFile = (agentName: string, userId: string, path: str
     'DELETE',
     buildUrl('/api/workspace/file', { agentName, userId, path }),
   );
+
+// ==================================================================================
+// TOS 工作区配置（/api/workspace/config）
+// ==================================================================================
+
+export const listWorkspaceConfigAgents = () =>
+  request<WorkspaceConfigAgentRow[]>('GET', '/api/workspace/config/agents');
+
+export const listWorkspaceConfigFiles = (
+  agentName: string,
+  scopeType: WorkspaceConfigScope,
+  scopeId: string,
+  path: string,
+) => request<WorkspaceConfigDirView>(
+  'GET',
+  buildUrl('/api/workspace/config/files', { agentName, scopeType, scopeId, path }),
+);
+
+export const readWorkspaceConfigFile = (
+  agentName: string,
+  scopeType: WorkspaceConfigScope,
+  scopeId: string,
+  path: string,
+) => request<WorkspaceConfigFileView>(
+  'GET',
+  buildUrl('/api/workspace/config/file', { agentName, scopeType, scopeId, path }),
+);
+
+export const saveWorkspaceConfigFile = (body: {
+  agentName: string;
+  scopeType: WorkspaceConfigScope;
+  scopeId: string;
+  path: string;
+  content: string;
+  expectedVersion: number | null;
+  changeNote: string | null;
+}) => request<WorkspaceConfigSaveResult>('PUT', '/api/workspace/config/file', body);
+
+export const deleteWorkspaceConfigFile = (
+  agentName: string,
+  scopeType: WorkspaceConfigScope,
+  scopeId: string,
+  path: string,
+) => request<WorkspaceConfigDeleteResult>(
+  'DELETE',
+  buildUrl('/api/workspace/config/file', { agentName, scopeType, scopeId, path }),
+);
+
+export const listWorkspaceConfigVersions = (
+  agentName: string,
+  scopeType: WorkspaceConfigScope,
+  scopeId: string,
+  path: string,
+  limit = 50,
+) => request<WorkspaceConfigVersionRow[]>(
+  'GET',
+  buildUrl('/api/workspace/config/versions', { agentName, scopeType, scopeId, path, limit }),
+);
+
+export const diffWorkspaceConfigVersions = (
+  agentName: string,
+  scopeType: WorkspaceConfigScope,
+  scopeId: string,
+  path: string,
+  fromVersionId: string,
+  toVersionId: string,
+) => request<WorkspaceConfigDiffView>(
+  'GET',
+  buildUrl('/api/workspace/config/diff', {
+    agentName, scopeType, scopeId, path, fromVersionId, toVersionId,
+  }),
+);
+
+export const rollbackWorkspaceConfigFile = (body: {
+  agentName: string;
+  scopeType: WorkspaceConfigScope;
+  scopeId: string;
+  path: string;
+  versionId: string;
+  expectedVersion: number | null;
+  changeNote: string | null;
+}) => request<WorkspaceConfigSaveResult>('POST', '/api/workspace/config/rollback', body);
+
+export const migrateWorkspaceConfig = (body: {
+  agentName: string;
+  source: 'LOCAL' | 'MYSQL_KV';
+  dryRun: boolean;
+}) => request<WorkspaceMigrationResult>('POST', '/api/workspace/config/migrate', body);
 
 
 // ==================================================================================

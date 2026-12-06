@@ -2,12 +2,21 @@
 
 export type Tone = 'ok' | 'run' | 'err' | 'wait';
 
+export type RunStatus =
+  | 'running'
+  | 'success'
+  | 'failed'
+  | 'cancelled'
+  | 'timeout'
+  | 'rejected';
+
 export interface RunSummary {
   runId: string;
   agentId: string;
   sessionId: string;
-  status: 'running' | 'success' | 'failed' | 'pending';
+  status: RunStatus;
   tone: Tone;
+  errorCode: string | null;
   durationMs: number | null;
   tokens: number | null;
   startedAt: string;

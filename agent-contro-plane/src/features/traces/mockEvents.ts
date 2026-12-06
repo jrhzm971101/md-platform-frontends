@@ -134,6 +134,16 @@ interface RunMetaSeed {
   taskId?: string | null;
 }
 
+function runStatusFields(runId: string): Pick<TraceRunInfo, 'status' | 'tone' | 'errorCode' | 'error'> {
+  const run = mockTraceRuns.find((item) => item.runId === runId);
+  return {
+    status: run?.status ?? 'success',
+    tone: run?.tone ?? 'ok',
+    errorCode: run?.errorCode ?? null,
+    error: null,
+  };
+}
+
 const runMetaSeeds: Record<string, RunMetaSeed> = {
   [RUN_ID]: {
     agentId: 'workwx_batch_agent',
@@ -220,7 +230,16 @@ function deriveRunContext(sessionId: string): { user: string; source: string } {
 export function mockRunInfo(runId: string): TraceRunInfo {
   const seed = runMetaSeeds[runId];
   // 默认无父链路 / 无后台任务号：只有手写样例里显式配了的几条才有（见 RunMetaSeed 的注释）
-  if (seed) return { runId, parentRunId: null, taskId: null, ...seed, cacheHitRate: '61%' };
+  if (seed) {
+    return {
+      runId,
+      parentRunId: null,
+      taskId: null,
+      ...seed,
+      cacheHitRate: '61%',
+      ...runStatusFields(runId),
+    };
+  }
 
   const run = mockTraceRuns.find((item) => item.runId === runId);
   if (run) {
@@ -236,8 +255,16 @@ export function mockRunInfo(runId: string): TraceRunInfo {
       // 从清单派生出来的这些 run 不编父子关系：编一个指向不明 runId 的链接，点过去就是 404
       parentRunId: null,
       taskId: null,
+      ...runStatusFields(runId),
     };
   }
 
-  return { runId, parentRunId: null, taskId: null, ...runMetaSeeds[RUN_ID], cacheHitRate: '61%' };
+  return {
+    runId,
+    parentRunId: null,
+    taskId: null,
+    ...runMetaSeeds[RUN_ID],
+    cacheHitRate: '61%',
+    ...runStatusFields(RUN_ID),
+  };
 }

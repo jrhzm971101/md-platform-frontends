@@ -36,6 +36,22 @@ describe('projectTrace', () => {
     expect(findTraceNode(withLive, '1.2')?.open).toBe(false);
   });
 
+  it('已取消的 run.completed 是终态，不再显示为 pending', () => {
+    const cancelled = [
+      ...mockTraceEvents,
+      {
+        ...mockTraceEvents[0],
+        id: 'cancelled',
+        seq: 99,
+        type: 'run.completed' as const,
+        status: 'wait' as const,
+        durationMs: 30_000,
+      },
+    ];
+
+    expect(findTraceNode(projectTrace(cancelled), '1')?.open).toBe(false);
+  });
+
   /*
    * 后端加一个新事件类型时（比如给模型重试补一条 reasoning.retried），
    * 前端这一刻的 eventPresentation 里还没有它 —— 而 type 是 JSON 里的任意字符串，
@@ -96,5 +112,36 @@ describe('projectRunMeta', () => {
     const meta = projectRunMeta(completed, mockRunFallback);
     expect(meta.status).toBe('成功');
     expect(meta.durationMs).toBe(30_000);
+  });
+
+  it('后端 runInfo 的取消终态优先于事件推断', () => {
+    const meta = projectRunMeta(mockTraceEvents, {
+      ...mockRunFallback,
+      status: 'cancelled',
+      tone: 'wait',
+      errorCode: 'USER_CANCELLED',
+    });
+
+    expect(meta.status).toBe('已取消');
+    expect(meta.tone).toBe('wait');
+    expect(meta.errorCode).toBe('USER_CANCELLED');
+  });
+
+  it('runInfo 尚未加载时，run.completed 的 wait 状态推断为已取消', () => {
+    const cancelled = [
+      ...mockTraceEvents,
+      {
+        ...mockTraceEvents[0],
+        id: 'cancelled-meta',
+        seq: 100,
+        type: 'run.completed' as const,
+        status: 'wait' as const,
+        durationMs: 30_000,
+      },
+    ];
+    const meta = projectRunMeta(cancelled, mockRunFallback);
+
+    expect(meta.status).toBe('已取消');
+    expect(meta.tone).toBe('wait');
   });
 });

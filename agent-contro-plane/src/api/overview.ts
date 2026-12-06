@@ -48,6 +48,9 @@ export interface ExecutionStats {
   total: number;
   success: number;
   failed: number;
+  cancelled: number;
+  timedOut: number;
+  rejected: number;
   running: number;
   yesterdayTotal: number;
 }

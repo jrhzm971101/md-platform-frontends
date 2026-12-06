@@ -65,7 +65,14 @@ export const mockTraceRuns: RunSummary[] = traceRunSeeds.map(
     agentId,
     sessionId,
     status,
-    tone: status === 'success' ? 'ok' : status === 'failed' ? 'err' : status === 'running' ? 'run' : 'wait',
+    tone: status === 'success'
+      ? 'ok'
+      : status === 'running'
+        ? 'run'
+        : status === 'cancelled'
+          ? 'wait'
+          : 'err',
+    errorCode: null,
     durationMs,
     tokens,
     startedAt: ago(hoursAgo),

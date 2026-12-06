@@ -88,6 +88,9 @@ const meta = computed(() => {
     sessionId: runInfo.value?.sessionId ?? '—',
     user: runInfo.value?.user ?? '—',
     source: runInfo.value?.source ?? '—',
+    status: runInfo.value?.status,
+    tone: runInfo.value?.tone,
+    errorCode: runInfo.value?.errorCode ?? null,
     durationMs: runInfo.value?.durationMs ?? 0,
     tokens: runInfo.value?.tokens ?? 0,
     cacheHitRate: runInfo.value?.cacheHitRate ?? '—',
@@ -161,6 +164,9 @@ const metaItems = computed<KVItem[]>(() => [
   { label: '来源', value: meta.value.source },
   { label: '总耗时', value: `${((meta.value.durationMs ?? 0) / 1000).toFixed(1)}s · 迭代 ${meta.value.iterations}` },
   { label: 'Token', value: `${formatTokens(meta.value.tokens)}（缓存 ${meta.value.cacheHitRate}）` },
+  ...(meta.value.errorCode
+    ? [{ label: '错误码', value: meta.value.errorCode, mono: true }]
+    : []),
   // 后台任务号只在异步派发里有值。不显示它的话，父链路里那个 wait 状态的派发节点就没法对到这条 run 上。
   ...(meta.value.taskId
     ? [{

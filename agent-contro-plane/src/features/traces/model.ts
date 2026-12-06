@@ -6,7 +6,7 @@
  * - TraceNode / TraceNodeDetail：给页面看的投影，可重新生成，不反向写回事件。
  * 原始 payload 永久保留，但渲染层永不「解释」它 —— 解释只发生在 adapters.ts。
  */
-import type { Tone } from '@/api/types';
+import type { RunStatus, Tone } from '@/api/types';
 
 export type TraceNodeKind = 'agent' | 'reasoning' | 'acting' | 'tool' | 'subagent' | 'error';
 
@@ -91,6 +91,7 @@ export interface TraceRunMeta {
   source: string;
   status: string;
   tone: Tone;
+  errorCode: string | null;
   durationMs: number | null;
   iterations: number;
   tokens: number | null;
@@ -134,6 +135,10 @@ export interface TraceRunInfo {
   parentRunId: string | null;
   /** 后台任务号（见 TraceRunInfo.taskId）。 */
   taskId: string | null;
+  status: RunStatus;
+  tone: Tone;
+  errorCode: string | null;
+  error: string | null;
 }
 /** SSE 一帧的载荷，和历史接口返回的结构一致。 */
 export interface TraceEventPage {

@@ -50,7 +50,9 @@ const STATUS_TEXT: Record<string, string> = {
   running: '运行中',
   success: '成功',
   failed: '失败',
-  pending: '等待',
+  cancelled: '已取消',
+  timeout: '超时',
+  rejected: '已拒绝',
 };
 
 /** 资源类型 → 中文名；用于「最近变更」里说明改的是哪一类资源。 */
@@ -91,6 +93,19 @@ const averageText = computed(() => {
   const metrics = data.value?.metrics;
   if (!metrics || metrics.executionsToday.total === 0) return '—';
   return formatDuration(metrics.latency.averageMs);
+});
+
+/** 今日执行终态拆分。保留原始计数，不在页面上重新推导成功率。 */
+const executionBreakdown = computed(() => {
+  const stats = data.value?.metrics.executionsToday;
+  if (!stats) return undefined;
+  return [
+    `成功 ${stats.success}`,
+    `失败 ${stats.failed}`,
+    `超时 ${stats.timedOut ?? 0}`,
+    `拒绝 ${stats.rejected ?? 0}`,
+    `取消 ${stats.cancelled ?? 0}`,
+  ].join(' · ');
 });
 
 /** 「需要关注」直接喂给 RunItemList（tone 已经是组件认识的那两个值，不做二次映射）。 */
@@ -157,6 +172,7 @@ function openRun(runId: string): void {
         label="今日执行"
         :value="String(data.metrics.executionsToday.total)"
         :badge="deltaBadge"
+        :footer="executionBreakdown"
       />
       <MetricCard
         label="今日平均耗时"
@@ -187,6 +203,7 @@ function openRun(runId: string): void {
               <template #default="{ row }">
                 <span class="row inline">
                   <StatusDot :tone="row.tone" />{{ STATUS_TEXT[row.status] ?? row.status }}
+                  <span v-if="row.errorCode" class="hint mono">{{ row.errorCode }}</span>
                 </span>
               </template>
             </el-table-column>

@@ -32,7 +32,9 @@ const statusText: Record<string, string> = {
   running: '运行中',
   success: '成功',
   failed: '失败',
-  pending: '等待',
+  cancelled: '已取消',
+  timeout: '超时',
+  rejected: '已拒绝',
 };
 
 /*
@@ -104,6 +106,9 @@ const chips = computed(() => [
   { key: 'running', label: '运行中', count: countBy('running'), tone: 'run' as const },
   { key: 'success', label: '成功', count: countBy('success'), tone: 'ok' as const },
   { key: 'failed', label: '失败', count: countBy('failed'), tone: 'err' as const },
+  { key: 'timeout', label: '超时', count: countBy('timeout'), tone: 'err' as const },
+  { key: 'rejected', label: '已拒绝', count: countBy('rejected'), tone: 'err' as const },
+  { key: 'cancelled', label: '已取消', count: countBy('cancelled'), tone: 'wait' as const },
 ]);
 
 function countBy(status: string): number {
@@ -210,6 +215,7 @@ function openRun(run: RunSummary) {
         <template #default="{ row }">
           <span class="row inline">
             <StatusDot :tone="row.tone" />{{ statusText[row.status] ?? row.status }}
+            <span v-if="row.errorCode" class="hint mono">{{ row.errorCode }}</span>
           </span>
         </template>
       </el-table-column>

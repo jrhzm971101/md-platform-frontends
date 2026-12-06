@@ -6,6 +6,7 @@
  * 「原始事件是唯一事实来源，树只是它的可读投影」—— 刷新页面时重算即可。
  */
 import { presentEvent } from './eventPresentation';
+import type { RunStatus, Tone } from '@/api/types';
 import type {
   TraceEvent,
   TraceNode,
@@ -51,7 +52,7 @@ export function projectTrace(events: TraceEvent[]): TraceNode[] {
         durationMs: event.durationMs,
         tokens: event.tokens,
         startedAt: event.occurredAt,
-        open: event.status === 'run' || event.status === 'wait',
+        open: eventOpen(event),
         children: [],
         eventIds: [event.id],
       });
@@ -63,7 +64,7 @@ export function projectTrace(events: TraceEvent[]): TraceNode[] {
     if (event.tokens !== null) existing.tokens = event.tokens;
     if (event.source) existing.source = event.source;
     existing.status = event.status;
-    existing.open = event.status === 'run' || event.status === 'wait';
+    existing.open = eventOpen(event);
   }
 
   const roots: TraceNode[] = [];
@@ -215,6 +216,9 @@ export function projectRunMeta(
     sessionId: string;
     user: string;
     source: string;
+    status?: RunStatus;
+    tone?: Tone;
+    errorCode?: string | null;
     durationMs: number;
     tokens: number;
     cacheHitRate: string;
@@ -228,6 +232,12 @@ export function projectRunMeta(
   const totalTokens = ordered.reduce((sum, event) => sum + (event.tokens ?? 0), 0);
   const completed = ordered.find((event) => event.type === 'run.completed');
   const failed = ordered.find((event) => event.type === 'error.raised');
+  const cancelled = completed?.status === 'wait';
+  const status = fallback.status
+    ? runStatusText(fallback.status)
+    : failed ? '失败' : cancelled ? '已取消' : completed ? '成功' : '运行中';
+  const tone = fallback.tone
+    ?? (failed ? 'err' : cancelled ? 'wait' : completed ? 'ok' : 'run');
 
   return {
     runId: fallback.runId,
@@ -236,8 +246,9 @@ export function projectRunMeta(
     sessionId: fallback.sessionId,
     user: fallback.user,
     source: fallback.source,
-    status: failed ? '失败' : completed ? '成功' : '运行中',
-    tone: failed ? 'err' : completed ? 'ok' : 'run',
+    status,
+    tone,
+    errorCode: fallback.errorCode ?? null,
     durationMs: completed?.durationMs ?? root?.durationMs ?? fallback.durationMs,
     iterations: iterations || 1,
     tokens: totalTokens || fallback.tokens,
@@ -246,4 +257,22 @@ export function projectRunMeta(
     parentRunId: fallback.parentRunId,
     taskId: fallback.taskId,
   };
+}
+
+function eventOpen(event: TraceEvent): boolean {
+  // wait 通常表示后台子 Agent 尚未返回；run.completed 上的 wait 表示“已取消”，
+  // 它已经收口，不能继续当作 pending。
+  return event.status === 'run'
+    || (event.status === 'wait' && event.type !== 'run.completed');
+}
+
+function runStatusText(status: RunStatus): string {
+  switch (status) {
+    case 'success': return '成功';
+    case 'failed': return '失败';
+    case 'cancelled': return '已取消';
+    case 'timeout': return '超时';
+    case 'rejected': return '已拒绝';
+    case 'running': return '运行中';
+  }
 }

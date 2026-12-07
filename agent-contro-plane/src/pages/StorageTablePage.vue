@@ -31,6 +31,8 @@ import { queryKeys } from '@/lib/queryKeys';
 import { agentDetailLink } from '@/lib/links';
 import { formatBytes, formatDateTime, formatRelative } from '@/lib/format';
 import { fetchStateSessions, fetchStateTables } from '@/api/state';
+import { listAgents } from '@/api/controlplane';
+import { agentDisplayName } from '@/lib/agentDisplay';
 import type { BadgeVariant, KVItem } from '@/components/ui/types';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import PaneCard from '@/components/ui/PaneCard.vue';
@@ -47,6 +49,8 @@ const router = useRouter();
 const route = useRoute();
 
 const { data: tables } = useQuery({ queryKey: queryKeys.stateTables, queryFn: fetchStateTables });
+const { data: agents } = useQuery({ queryKey: queryKeys.agents, queryFn: listAgents });
+const displayNameOf = computed(() => agentDisplayName(agents.value));
 
 /** 当前这张表在清单里的那一行；地址写错时为 undefined。 */
 const tableRow = computed(() =>
@@ -62,8 +66,7 @@ const tableKv = computed<KVItem[]>(() => {
       label: '所属 Agent',
       // 点它去这个 agent 的详情："这张表的记忆是谁在用"是这一页最常见的下一个问题。
       // 孤儿表（没有 agent 声明）没有可跳的目标，保持纯文本。
-      value: row.agentName ?? '（没有 agent 声明它：孤儿表）',
-      mono: true,
+      value: row.agentName ? displayNameOf.value(row.agentName) : '无归属 Agent',
       to: row.agentName ? agentDetailLink(row.agentName) : undefined,
     },
     { label: '会话', value: `${row.sessions} 个`, mono: true },
@@ -279,5 +282,19 @@ function refresh(): void {
 }
 .pgbar :deep(.el-pagination) {
   margin-left: auto;
+}
+
+@media (max-width: 900px) {
+  .pgbar {
+    flex-wrap: wrap;
+    padding: 12px var(--s4);
+  }
+  .pgbar :deep(.el-pagination) {
+    width: 100%;
+    margin-left: 0;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    row-gap: var(--s2);
+  }
 }
 </style>

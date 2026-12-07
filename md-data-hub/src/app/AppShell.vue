@@ -12,7 +12,7 @@
  *
  * 与 agent-contro-plane 的外壳差异只有三处：顶栏底色、可折叠分组、右下悬浮工具条。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   Bell,
@@ -27,6 +27,7 @@ import {
   Histogram,
   Key,
   List,
+  Menu,
   Monitor,
   Odometer,
   PieChart,
@@ -49,6 +50,9 @@ import { currentLogin, roleLabel } from '@/lib/session';
 const route = useRoute();
 const router = useRouter();
 const paletteOpen = ref(false);
+const navOpen = ref(false);
+const navButtonRef = ref<HTMLButtonElement | null>(null);
+const navPanelRef = ref<HTMLElement | null>(null);
 
 const { accounts, currentAccount, can } = usePerms();
 
@@ -79,7 +83,7 @@ const topTitle = computed(() => titleForPath(route.path));
 const accountOptions = computed(() =>
   accounts.value.map((item) => ({
     value: item.login,
-    label: `${item.name}（${item.login}）`,
+    label: item.name || item.login,
     disabled: item.status === 'DISABLED',
   })),
 );
@@ -95,11 +99,32 @@ const isActive = (path: string) =>
   route.path === path || route.path.startsWith(`${path}/`);
 
 function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && navOpen.value) {
+    navOpen.value = false;
+    navButtonRef.value?.focus();
+    return;
+  }
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault();
     paletteOpen.value = true;
   }
 }
+
+watch(
+  () => route.fullPath,
+  () => {
+    navOpen.value = false;
+  },
+);
+
+watch(navOpen, (open) => {
+  if (!open) return;
+  void nextTick(() => {
+    window.requestAnimationFrame(() => {
+      navPanelRef.value?.querySelector<HTMLElement>('.item')?.focus();
+    });
+  });
+});
 
 /**
  * 切换账号后要回到有权限的第一个页面。
@@ -129,9 +154,20 @@ function scrollTop() {
 </script>
 
 <template>
-  <div class="app">
+  <div class="app" :class="{ 'nav-open': navOpen }">
     <!-- 品牌区：占据顶栏左侧、与侧栏同宽，视觉上和侧栏连成一列 -->
     <div class="brand">
+      <button
+        ref="navButtonRef"
+        class="navtoggle"
+        type="button"
+        :aria-label="navOpen ? '关闭主导航' : '打开主导航'"
+        aria-controls="data-primary-nav"
+        :aria-expanded="navOpen"
+        @click="navOpen = !navOpen"
+      >
+        <el-icon :size="18"><Menu /></el-icon>
+      </button>
       <div class="logo" aria-hidden="true">
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <ellipse cx="8" cy="4.4" rx="5.2" ry="2.1" />
@@ -145,7 +181,7 @@ function scrollTop() {
       </div>
     </div>
 
-    <header class="top">
+    <header class="top" :inert="navOpen">
       <h1 class="ttl">{{ topTitle }}</h1>
 
       <div class="top__right">
@@ -181,8 +217,15 @@ function scrollTop() {
       </div>
     </header>
 
+    <button
+      class="navscrim"
+      type="button"
+      tabindex="-1"
+      aria-hidden="true"
+      @click="navOpen = false"
+    />
     <aside class="side">
-      <nav class="nav" aria-label="主导航">
+      <nav id="data-primary-nav" ref="navPanelRef" class="nav" aria-label="主导航">
         <template v-for="group in visibleGroups" :key="group.title || 'root'">
           <button
             v-if="group.title"
@@ -229,7 +272,7 @@ function scrollTop() {
       </div>
     </aside>
 
-    <main class="main">
+    <main class="main" :inert="navOpen">
       <div class="body">
         <div class="wrap" :class="{ wide: route.meta.wide }">
           <!-- 兜一层错误边界：单页渲染异常不应该把整个控制台带白屏。 -->
@@ -261,7 +304,13 @@ function scrollTop() {
   grid-template-columns: var(--side-w) minmax(0, 1fr);
   grid-template-rows: var(--top-h) minmax(0, 1fr);
   height: 100vh;
+  height: 100dvh;
   background: var(--panel);
+}
+
+.navtoggle,
+.navscrim {
+  display: none;
 }
 
 /* ---------- 品牌 ---------- */
@@ -505,6 +554,7 @@ function scrollTop() {
 .body {
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: var(--s7) var(--s7) 80px;
 }
 .wrap {
@@ -573,6 +623,101 @@ function scrollTop() {
 @media (max-width: 1024px) {
   .float {
     display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--top-h) var(--top-h) minmax(0, 1fr);
+    grid-template-areas:
+      'brand'
+      'top'
+      'main';
+  }
+  .brand {
+    padding: 0 var(--s3);
+  }
+  .navtoggle {
+    display: grid;
+    place-items: center;
+    flex: 0 0 auto;
+    width: var(--ctl-h);
+    height: var(--ctl-h);
+    padding: 0;
+    border: 1px solid var(--bd);
+    border-radius: var(--r-sm);
+    background: var(--panel);
+    color: var(--t2);
+    cursor: pointer;
+  }
+  .top {
+    padding: 0 var(--s3);
+    gap: var(--s2);
+  }
+  .ttl {
+    display: none;
+  }
+  .top__right {
+    width: 100%;
+    gap: var(--s2);
+  }
+  .top__project {
+    width: 110px;
+  }
+  .top__account {
+    width: min(160px, 42vw);
+  }
+  .srch {
+    width: var(--ctl-h);
+    justify-content: center;
+    padding: 0;
+    cursor: pointer;
+  }
+  .srch span,
+  .srch kbd {
+    display: none;
+  }
+  .side {
+    position: fixed;
+    z-index: 100;
+    top: calc(var(--top-h) + var(--top-h));
+    bottom: 0;
+    left: 0;
+    width: min(84vw, var(--side-w));
+    transform: translateX(-100%);
+    visibility: hidden;
+    box-shadow: var(--sh-pop);
+    transition:
+      transform var(--dur) var(--ease),
+      visibility var(--dur) var(--ease);
+  }
+  .nav-open .side {
+    transform: translateX(0);
+    visibility: visible;
+  }
+  .navscrim {
+    display: block;
+    position: fixed;
+    z-index: 90;
+    inset: calc(var(--top-h) + var(--top-h)) 0 0;
+    padding: 0;
+    border: 0;
+    background: rgba(11, 11, 15, 0.28);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur) var(--ease);
+  }
+  .nav-open .navscrim {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .item {
+    height: 44px;
+    font-size: 14px;
+  }
+  .body {
+    padding: var(--s4) var(--s4) var(--s8);
   }
 }
 </style>

@@ -80,7 +80,7 @@ function useTemplate(item: SpecialReportTemplate) {
 <template>
   <PageHeader
     title="专项报告模板"
-    subtitle="面向一次性专题的报告结构。和定时推送的常规模板分开管理，避免专项结构污染周期性报表。"
+    subtitle="创建和管理专题报告。"
   >
     <template #actions>
       <el-button @click="router.push('/reports/templates')">常规模板</el-button>
@@ -90,7 +90,7 @@ function useTemplate(item: SpecialReportTemplate) {
 
   <FilterBar :result="{ count: visible.length, total: list.length, noun: '个专项模板' }">
     <template #chips>
-      <FilterChips v-model="category" :items="categoryChips" />
+      <FilterChips v-model="category" :items="categoryChips" label="专题分类" />
     </template>
 
     <FilterField label="关键字" width="260px">
@@ -158,14 +158,12 @@ function useTemplate(item: SpecialReportTemplate) {
 
       <PaneCard v-else title="结构预览" right="点左侧卡片">
         <p class="hint">
-          专项报告的结构是固定的：每个专项对应一组固定的分析章节，避免同类专项在
-          不同人手里拆成不一致的口径。点左侧任意一张卡片可以看它的章节构成。
+          选择左侧模板查看章节构成。
         </p>
       </PaneCard>
 
       <div class="note">
-        专项模板是一次性的：生成后不进入定时推送，也不参与日报 / 周报的周期调度。
-        需要重复出的话，请把它复制成常规模板并在「定时推送报表」里挂任务。
+        专题模板用于一次性报告；如需定期生成，请配置定时报表。
       </div>
     </div>
   </div>

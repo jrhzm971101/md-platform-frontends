@@ -175,7 +175,7 @@ const channelText = (item: Channel) => CHANNEL_TEXT[item];
 <template>
   <PageHeader
     title="定时推送报表"
-    subtitle="按周期自动生成并推送的报表任务。任务绑定模板，改内容改模板、改周期改任务。"
+    subtitle="管理定时报表与推送任务。"
   >
     <template #actions>
       <el-button @click="router.push('/reports/templates')">报表模板</el-button>
@@ -206,7 +206,7 @@ const channelText = (item: Channel) => CHANNEL_TEXT[item];
 
   <FilterBar :result="{ count: visible.length, total: list.length, noun: '个任务' }">
     <template #chips>
-      <FilterChips v-model="cycle" :items="cycleChips" />
+      <FilterChips v-model="cycle" :items="cycleChips" label="推送周期" />
     </template>
 
     <FilterField label="关键字" width="240px">
@@ -321,7 +321,7 @@ const channelText = (item: Channel) => CHANNEL_TEXT[item];
     </el-table>
 
     <template #footer>
-      任务暂停后不再自动触发，但历史推送记录会保留；失败的任务会在下次触发时自动重试一次。
+      任务暂停后仍保留历史推送记录。
     </template>
   </TableCard>
 </template>

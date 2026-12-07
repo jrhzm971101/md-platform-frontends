@@ -109,7 +109,7 @@ const ruleOf = (ruleId: number) => (rulesQuery.data.value ?? []).find((item) => 
 <template>
   <PageHeader
     title="核心指标监控"
-    subtitle="按可用规则铺开的监控面板。卡片显示的是规则当前是否在触发，数字来自活动告警，与「数据异常报警」页始终一致。"
+    subtitle="查看规则触发状态与当前告警。"
   >
     <template #actions>
       <el-button @click="router.push('/rules')">规则管理</el-button>
@@ -133,7 +133,7 @@ const ruleOf = (ruleId: number) => (rulesQuery.data.value ?? []).find((item) => 
 
   <FilterBar :result="{ count: visible.length, total: cards.length, noun: '条规则' }">
     <template #chips>
-      <FilterChips v-model="level" :items="levelChips" />
+      <FilterChips v-model="level" :items="levelChips" label="风险级别" />
     </template>
     <FilterField label="关键字" width="260px">
       <el-input v-model="keyword" placeholder="规则名 / 指标名 / 条件" clearable />

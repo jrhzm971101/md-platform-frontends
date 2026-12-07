@@ -14,9 +14,11 @@
 import { computed, ref, watch } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
 import { useRouter } from 'vue-router';
+import { listAgents } from '@/api/controlplane';
 import { queryKeys } from '@/lib/queryKeys';
 import { agentDetailLink, sessionsLink } from '@/lib/links';
 import { formatDuration, formatTokens } from '@/lib/format';
+import { agentDisplayName } from '@/lib/agentDisplay';
 import { useRunEvents } from '@/features/traces/useRunEvents';
 import {
   describeTraceNode,
@@ -62,6 +64,8 @@ const { data: runInfo } = useQuery({
   queryKey: computed(() => queryKeys.traceInfo(runId.value)),
   queryFn: () => fetchRunInfo(runId.value),
 });
+const { data: agents } = useQuery({ queryKey: queryKeys.agents, queryFn: listAgents });
+const displayNameOf = computed(() => agentDisplayName(agents.value));
 
 const nodes = computed(() => projectTrace(events.value));
 const spanMs = computed(() => traceSpanMs(nodes.value));
@@ -270,8 +274,8 @@ function exportJson() {
           v-if="agentLink"
           class="head__ag"
           :to="agentLink"
-        >{{ meta.agentId }}</router-link>
-        <b v-else>{{ meta.agentId }}</b>
+        >{{ displayNameOf(meta.agentId) }}</router-link>
+        <b v-else>{{ displayNameOf(meta.agentId) }}</b>
         <StatusDot :tone="meta.tone" />
         <span class="hint">runId <span class="mono">{{ meta.runId }}</span></span>
       </div>

@@ -45,12 +45,7 @@ const filteredRoles = computed(() => {
 });
 
 const permissionGroups = computed(() => {
-  const groups = new Map<string, PermissionView[]>();
-  for (const permission of permissions.value) {
-    const key = permission.code.split(':')[0] || 'other';
-    groups.set(key, [...(groups.get(key) ?? []), permission]);
-  }
-  return [...groups.entries()];
+  return [['全部权限', permissions.value] as [string, PermissionView[]]];
 });
 
 async function load(): Promise<void> {
@@ -94,7 +89,7 @@ function openEdit(role: RoleView): void {
 
 async function save(): Promise<void> {
   if (!form.name.trim() || !form.code.trim()) {
-    notice.value = '角色名称和编码不能为空';
+    notice.value = '角色名称和角色标识不能为空';
     return;
   }
   saving.value = true;
@@ -152,9 +147,7 @@ onMounted(load);
 <template>
   <section class="rbac-header">
     <div>
-      <p class="rbac-kicker">ROLE CATALOG</p>
       <h1>角色管理</h1>
-      <p>角色属于单一平台，权限取并集。内置角色不能删除或禁用，自定义角色可维护。</p>
     </div>
     <div class="rbac-actions">
       <label class="search-box">
@@ -186,7 +179,6 @@ onMounted(load);
           </div>
         </div>
         <div class="role-row__meta">
-          <span class="tag-chip mono">{{ role.code }}</span>
           <span class="tag-chip">{{ role.builtIn ? '内置' : '自定义' }}</span>
           <span class="state" :class="role.status === 1 ? 'state--ok' : 'state--off'">
             {{ role.status === 1 ? '启用' : '禁用' }}
@@ -195,8 +187,8 @@ onMounted(load);
         <details class="role-row__perms">
           <summary>{{ role.permissions.length }} 项权限</summary>
           <div class="chips">
-            <span v-for="permission in role.permissions" :key="permission.id" class="tag-chip mono">
-              {{ permission.code }}
+            <span v-for="permission in role.permissions" :key="permission.id" class="tag-chip">
+              {{ permission.name }}
             </span>
             <span v-if="!role.permissions.length" class="muted">未分配权限</span>
           </div>
@@ -224,13 +216,13 @@ onMounted(load);
     @close="modalOpen = false"
   >
     <form class="form-stack" @submit.prevent="save">
-      <div class="form-cols">
+      <div class="form-cols" :class="{ 'form-cols--single': Boolean(editing) }">
         <label class="field">
           <span class="field__label">角色名称 *</span>
           <input v-model="form.name" class="input" placeholder="例如：运营审批员" />
         </label>
-        <label class="field">
-          <span class="field__label">角色编码 *</span>
+        <label v-if="!editing" class="field">
+          <span class="field__label">角色标识 *</span>
           <input
             v-model="form.code"
             class="input"
@@ -262,11 +254,10 @@ onMounted(load);
               :value="permission.id"
               :disabled="permission.status !== 1"
             />
-            <span><b>{{ permission.name }}</b><em>{{ permission.code }}</em></span>
+            <span><b>{{ permission.name }}</b></span>
           </label>
         </section>
       </fieldset>
-      <p class="hint">调整角色权限后，所有绑定该角色的用户权限版本都会递增。</p>
     </form>
     <template #footer>
       <button class="btn btn--ghost" type="button" @click="modalOpen = false">取消</button>

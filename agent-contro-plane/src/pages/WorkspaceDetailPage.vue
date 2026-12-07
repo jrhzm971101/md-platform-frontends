@@ -12,6 +12,7 @@ import { ElMessageBox } from 'element-plus';
 import {
   deleteWorkspaceConfigFile,
   diffWorkspaceConfigVersions,
+  listAgents,
   listWorkspaceConfigAgents,
   listWorkspaceConfigFiles,
   listWorkspaceConfigVersions,
@@ -32,6 +33,7 @@ import { messageOf, notifyFailure, notifySuccess } from '@/features/controlplane
 import { queryKeys } from '@/lib/queryKeys';
 import { chatLink, harnessLink } from '@/lib/links';
 import { formatBytes, formatRelative } from '@/lib/format';
+import { agentDisplayName } from '@/lib/agentDisplay';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import PaneCard from '@/components/ui/PaneCard.vue';
 import TableCard from '@/components/ui/TableCard.vue';
@@ -66,6 +68,8 @@ const { data: agents } = useQuery({
   queryKey: queryKeys.workspaceConfigAgents,
   queryFn: listWorkspaceConfigAgents,
 });
+const { data: agentCatalog } = useQuery({ queryKey: queryKeys.agents, queryFn: listAgents });
+const displayNameOf = computed(() => agentDisplayName(agentCatalog.value));
 const selectedAgent = computed<WorkspaceConfigAgentRow | null>(
   () => (agents.value ?? []).find((row) => row.agentName === props.agentName) ?? null,
 );
@@ -77,10 +81,8 @@ const { data: workspaceUsers } = useQuery({
 const agentKv = computed<KVItem[]>(() => {
   const row = selectedAgent.value;
   return [
-    { label: 'Agent', value: props.agentName, mono: true },
-    { label: '文件持久化', value: 'TOS 不可变 revision 对象' },
-    { label: '元数据', value: 'MySQL 当前指针 / 版本 / 审计' },
-    { label: '当前 Revision', value: row ? `r${row.revision}` : 'r0', mono: true },
+    { label: 'Agent', value: displayNameOf.value(props.agentName) },
+    { label: '当前版本', value: row ? `r${row.revision}` : 'r0', mono: true },
     { label: '文件数', value: String(row?.files ?? 0) },
   ];
 });
@@ -221,11 +223,22 @@ const saveMutation = useMutation({
     await queryClient.invalidateQueries({ queryKey: queryKeys.workspaceAll });
     notifySuccess(
       `已保存 r${result.revision}`,
-      '配置将在下一次 Agent 调用前同步到 Sandbox',
+      '配置将在下一次 Agent 调用时生效',
     );
   },
   onError: (error) => notifyFailure(error, '保存配置失败'),
 });
+
+function actionLabel(value: string): string {
+  const labels: Record<string, string> = {
+    EDIT: '编辑',
+    SAVE: '保存',
+    DELETE: '删除',
+    RESTORE: '恢复',
+    IMPORT: '导入',
+  };
+  return labels[value] ?? value;
+}
 
 const deleteMutation = useMutation({
   mutationFn: (path: string) => deleteWorkspaceConfigFile(
@@ -315,7 +328,7 @@ const scopeOptions = computed(() => workspaceUsers.value ?? []);
 </script>
 
 <template>
-  <PageHeader :title="`${agentName} 的工作区配置`">
+      <PageHeader :title="`${displayNameOf(agentName)}配置`">
     <template #actions>
       <el-button :disabled="busy" @click="refresh">刷新</el-button>
       <el-button @click="router.push(harnessLink(agentName))">编排配置</el-button>
@@ -329,11 +342,10 @@ const scopeOptions = computed(() => workspaceUsers.value ?? []);
       <EmptyState title="地址里的 Agent 不在 HARNESS 工作区清单中" />
     </PaneCard>
 
-    <PaneCard v-else title="存储信息">
+    <PaneCard v-else title="配置信息">
       <KVList :items="agentKv" label-width="128px" />
       <AppNote>
-        保存后配置会生成新的 TOS revision。下一次 Agent 调用前自动同步到当前 Sandbox，
-        会话快照不会覆盖 AGENTS.md 等受管配置。
+        保存后将在下一次 Agent 调用时生效。
       </AppNote>
     </PaneCard>
 
@@ -366,35 +378,35 @@ const scopeOptions = computed(() => workspaceUsers.value ?? []);
       </div>
     </PaneCard>
 
-    <PaneCard title="旧数据迁移" right="可重复执行">
+    <PaneCard title="数据导入" right="可重复执行">
       <div class="migrate">
         <el-button
           size="small"
           :loading="migrateMutation.isPending.value"
           @click="migrateMutation.mutate({ source: 'LOCAL', dryRun: true })"
         >
-          本地模板预检
+          本地数据预检
         </el-button>
         <el-button
           size="small"
           :loading="migrateMutation.isPending.value"
           @click="migrateMutation.mutate({ source: 'LOCAL', dryRun: false })"
         >
-          导入本地模板
+          导入本地数据
         </el-button>
         <el-button
           size="small"
           :loading="migrateMutation.isPending.value"
           @click="migrateMutation.mutate({ source: 'MYSQL_KV', dryRun: true })"
         >
-          MySQL KV 预检
+          历史数据预检
         </el-button>
         <el-button
           size="small"
           :loading="migrateMutation.isPending.value"
           @click="migrateMutation.mutate({ source: 'MYSQL_KV', dryRun: false })"
         >
-          迁移 MySQL KV
+          导入历史数据
         </el-button>
       </div>
     </PaneCard>
@@ -516,7 +528,7 @@ const scopeOptions = computed(() => workspaceUsers.value ?? []);
             <el-option
               v-for="row in versions ?? []"
               :key="row.versionId"
-              :label="`r${row.revision} ${row.action}`"
+              :label="`r${row.revision} ${actionLabel(row.action)}`"
               :value="row.versionId"
             />
           </el-select>
@@ -525,7 +537,7 @@ const scopeOptions = computed(() => workspaceUsers.value ?? []);
             <el-option
               v-for="row in versions ?? []"
               :key="row.versionId"
-              :label="`r${row.revision} ${row.action}`"
+              :label="`r${row.revision} ${actionLabel(row.action)}`"
               :value="row.versionId"
             />
           </el-select>
@@ -540,10 +552,12 @@ const scopeOptions = computed(() => workspaceUsers.value ?? []);
         </template>
 
         <el-table :data="versions ?? []" size="small">
-          <el-table-column label="Revision" width="100">
+          <el-table-column label="版本" width="100">
             <template #default="{ row }"><span class="mono">r{{ row.revision }}</span></template>
           </el-table-column>
-          <el-table-column prop="action" label="动作" width="100" />
+          <el-table-column label="动作" width="100">
+            <template #default="{ row }">{{ actionLabel(row.action) }}</template>
+          </el-table-column>
           <el-table-column label="实体版本" width="100">
             <template #default="{ row }"><span class="mono">v{{ row.entityVersion }}</span></template>
           </el-table-column>

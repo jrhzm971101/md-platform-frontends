@@ -101,8 +101,7 @@ const trendPoints = computed(() => data.value?.trend ?? []);
         </PaneCard>
 
         <div class="note">
-          数据为 <b>T+1 口径</b>，当日数据在次日 06:00 前完成落表。
-          与「核心指标监控」的实时值存在天然时差，两者不一致时以监控页为准。
+          当日数据次日 06:00 前更新；实时状态以监控页为准。
         </div>
       </div>
     </div>

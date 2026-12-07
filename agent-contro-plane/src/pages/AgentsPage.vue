@@ -228,13 +228,13 @@ function openWizard() {
 /** 前端能给出结论的必填项先在本地拦一次，省掉一次必然失败的往返。 */
 const wizardProblems = computed(() => {
   const problems: string[] = [];
-  if (!form.value.agentName.trim()) problems.push('agent-name 不能为空');
+  if (!form.value.agentName.trim()) problems.push('Agent 标识不能为空');
   else if (!/^[A-Za-z0-9_-]+$/.test(form.value.agentName.trim())) {
     // 带点、斜杠的名字会成为 URL 路径的一部分，后端路径参数会被截断
-    problems.push('agent-name 只允许字母、数字、下划线、连字符');
+    problems.push('Agent 标识只允许字母、数字、下划线、连字符');
   }
   if (list.value.some((row) => row.agentName === form.value.agentName.trim())) {
-    problems.push('agent-name 已存在');
+    problems.push('Agent 标识已存在');
   }
   // 展示名是卡片标题的唯一来源，后端也拦（validateAgentContent）。
   // 这里先拦一次只是为了省掉一次必然失败的往返，不是唯一的防线。
@@ -422,7 +422,7 @@ const removeMutation = useMutation({
 
   <FilterBar :result="{ count: visible.length, total: list.length, noun: '个能力型 Agent' }">
     <template #chips>
-      <FilterChips v-model="typeChip" :items="chips" />
+      <FilterChips v-model="typeChip" :items="chips" label="状态" />
     </template>
     <FilterField label="关键字" width="260px">
       <el-input v-model="keyword" placeholder="agent 名 / 描述 / 标签" clearable />
@@ -468,7 +468,6 @@ const removeMutation = useMutation({
       <template #tags>
         <!-- agent-name 降为次要索引：它与展示名分开之后，页面上只剩这一处能看到"库里
              到底叫什么"。复制去配 prompt / channel / 子 agent 引用时要用的是它，不是展示名。 -->
-        <span class="tag-chip mono">{{ row.agentName }}</span>
         <span v-if="row.toolGroupKeys?.length" class="tag-chip">工具组 {{ row.toolGroupKeys.length }}</span>
         <span v-if="row.category" class="tag-chip">{{ row.category }}</span>
         <span v-for="tag in row.bizTags ?? []" :key="tag" class="tag-chip">{{ tag }}</span>
@@ -500,11 +499,11 @@ const removeMutation = useMutation({
 
   <el-dialog v-model="wizardOpen" title="新建 Agent" width="720px" destroy-on-close>
     <el-form label-position="top">
-      <el-form-item label="agent-name">
+      <el-form-item label="Agent 标识" required>
         <el-input v-model="form.agentName" class="mono" placeholder="例如 my_new_agent" />
       </el-form-item>
 
-      <el-form-item label="显示名">
+      <el-form-item label="显示名" required>
         <el-input v-model="form.displayName" placeholder="例如 企微报表助手" />
       </el-form-item>
 
@@ -544,11 +543,7 @@ const removeMutation = useMutation({
               :label="item.displayName"
               :value="item.promptKey"
             >
-              <span class="row">
-                <span>{{ item.displayName }}</span>
-                <span class="spacer" />
-                <span class="hint mono">{{ item.promptKey }}</span>
-              </span>
+              <span>{{ item.displayName }}</span>
             </el-option>
           </el-select>
         </el-form-item>
@@ -558,7 +553,7 @@ const removeMutation = useMutation({
             <el-option
               v-for="item in tools ?? []"
               :key="item.beanName"
-              :label="`${item.name}（${item.beanName}）`"
+              :label="item.name"
               :value="item.beanName"
             />
           </el-select>
@@ -580,11 +575,7 @@ const removeMutation = useMutation({
               :value="item.groupKey"
               :disabled="!item.enabled"
             >
-              <span class="row">
-                <span>{{ item.displayName }}</span>
-                <span class="spacer" />
-                <span class="hint mono">{{ item.groupKey }} · {{ item.skillName }}</span>
-              </span>
+              <span>{{ item.displayName }}</span>
             </el-option>
           </el-select>
           <div class="hint mt">直接工具与工具组可同时绑定；工具组由绑定的 Skill 激活。</div>
@@ -595,7 +586,7 @@ const removeMutation = useMutation({
             <el-option
               v-for="item in middleware ?? []"
               :key="item.beanName"
-              :label="`${item.simpleName}（${item.beanName}）`"
+              :label="item.simpleName"
               :value="item.beanName"
             />
           </el-select>
@@ -620,18 +611,14 @@ const removeMutation = useMutation({
               :label="item.displayName"
               :value="item.serverName"
             >
-              <span class="row">
-                <span>{{ item.displayName }}</span>
-                <span class="spacer" />
-                <span class="hint mono">{{ item.serverName }}</span>
-              </span>
+              <span>{{ item.displayName }}</span>
             </el-option>
           </el-select>
         </el-form-item>
       </div>
 
       <div class="wiz__sec">
-        <h3>运行时</h3>
+        <h3>运行配置</h3>
         <div class="form-2col">
           <el-form-item label="模型（model-ref）">
             <el-select
@@ -684,7 +671,7 @@ const removeMutation = useMutation({
       </div>
     </el-form>
 
-    <ul v-if="wizardProblems.length > 0" class="wiz__problems">
+    <ul v-if="wizardProblems.length > 0" class="wiz__problems" role="alert">
       <li v-for="item in wizardProblems" :key="item">{{ item }}</li>
     </ul>
 

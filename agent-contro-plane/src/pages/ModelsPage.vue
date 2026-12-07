@@ -460,7 +460,7 @@ const defaultItems = computed(() =>
 
   <FilterBar :result="{ count: visible.length, total: list.length, noun: '个模型' }">
     <template #chips>
-      <FilterChips v-model="stateChip" :items="chips" />
+      <FilterChips v-model="stateChip" :items="chips" label="状态 / 默认" />
     </template>
     <FilterField label="关键字" width="260px">
       <el-input v-model="keyword" placeholder="展示名 / model-key / 模型名 / 端点" clearable />
@@ -513,7 +513,6 @@ const defaultItems = computed(() =>
       </template>
       <template #tags>
         <!-- model-key 降为次要索引：agent 的 model-ref 引用它时填的是这个值 -->
-        <span class="tag-chip mono" :title="row.modelKey">{{ row.modelKey }}</span>
         <span v-for="tag in row.bizTags ?? []" :key="tag" class="tag-chip">{{ tag }}</span>
       </template>
     </AppCard>
@@ -528,7 +527,7 @@ const defaultItems = computed(() =>
     <div v-if="draft" class="dw">
       <header class="dw__hd">
         <div class="dw__ttl">
-          <span class="strong">{{ creating ? '接入模型' : draft.displayName || draft.modelKey }}</span>
+          <span class="strong">{{ creating ? '接入模型' : draft.displayName || '模型详情' }}</span>
           <AppBadge v-if="!creating && draft.isDefault" variant="managed">默认</AppBadge>
           <AppBadge v-if="!creating" :variant="draft.enabled ? 'ok' : 'off'">
             {{ draft.enabled ? '启用' : '已停用' }}
@@ -570,12 +569,12 @@ const defaultItems = computed(() =>
 
       <div class="dw__bd">
         <AppNote v-if="!canSave" tone="warn" class="mb">
-          必填项还没填完：model-key / 展示名 / 端点（须以 http 开头）/ 密钥 / 模型名。
+          请填写展示名、端点、密钥和模型名。
         </AppNote>
 
         <el-form label-position="top">
-          <div class="form-2col">
-            <el-form-item label="model-key">
+          <div class="form-2col" :class="{ 'form-2col--single': !creating }">
+            <el-form-item v-if="creating" label="模型标识" required>
               <el-input
                 v-model="draft.modelKey"
                 :disabled="!creating"
@@ -583,7 +582,7 @@ const defaultItems = computed(() =>
                 placeholder="例如 ds-flash"
               />
             </el-form-item>
-            <el-form-item label="展示名">
+            <el-form-item label="展示名" required>
               <el-input v-model="draft.displayName" placeholder="例如 DeepSeek V4 Flash" />
             </el-form-item>
           </div>
@@ -626,11 +625,11 @@ const defaultItems = computed(() =>
         <div class="sec">
           <div class="sec__hd"><h3>连接</h3></div>
           <el-form label-position="top">
-            <el-form-item label="端点（base-url）">
+            <el-form-item label="端点（base-url）" required>
               <el-input v-model="draft.baseUrl" class="mono" placeholder="https://api.deepseek.com" />
             </el-form-item>
             <div class="form-2col">
-              <el-form-item label="密钥（api-key）">
+              <el-form-item label="密钥（api-key）" required>
                 <el-input
                   v-model="draft.apiKey"
                   type="password"
@@ -639,7 +638,7 @@ const defaultItems = computed(() =>
                   placeholder="sk-…"
                 />
               </el-form-item>
-              <el-form-item label="模型名（model-name）">
+              <el-form-item label="模型名（model-name）" required>
                 <el-input v-model="draft.modelName" class="mono" placeholder="deepseek-v4-flash" />
               </el-form-item>
             </div>
@@ -818,6 +817,9 @@ const defaultItems = computed(() =>
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0 var(--s4);
+}
+.form-2col--single {
+  grid-template-columns: minmax(0, 1fr);
 }
 .sec {
   padding-top: var(--s4);

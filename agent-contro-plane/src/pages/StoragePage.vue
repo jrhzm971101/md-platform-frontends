@@ -35,6 +35,8 @@ import { useRoute, useRouter } from 'vue-router';
 import { queryKeys } from '@/lib/queryKeys';
 import { formatBytes, formatCount, formatDateTime, formatRelative } from '@/lib/format';
 import { fetchStateTables, type StateTableRow } from '@/api/state';
+import { listAgents } from '@/api/controlplane';
+import { agentDisplayName } from '@/lib/agentDisplay';
 import type { BadgeVariant } from '@/components/ui/types';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import TableCard from '@/components/ui/TableCard.vue';
@@ -44,6 +46,8 @@ import AppBadge from '@/components/ui/AppBadge.vue';
 
 const router = useRouter();
 const route = useRoute();
+const { data: agents } = useQuery({ queryKey: queryKeys.agents, queryFn: listAgents });
+const displayNameOf = computed(() => agentDisplayName(agents.value));
 const queryClient = useQueryClient();
 
 const {
@@ -157,7 +161,7 @@ function refresh(): void {
       </el-table-column>
       <el-table-column label="归属 Agent" min-width="180" show-overflow-tooltip>
         <template #default="{ row }">
-          <span v-if="row.agentName" class="mono">{{ row.agentName }}</span>
+          <span v-if="row.agentName">{{ displayNameOf(row.agentName) }}</span>
           <span v-else class="muted">—</span>
         </template>
       </el-table-column>

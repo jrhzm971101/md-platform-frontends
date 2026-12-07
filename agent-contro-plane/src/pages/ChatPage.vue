@@ -585,7 +585,7 @@ function idleHint(turn: ChatTurn): string {
     >
       <template v-if="pendingConfirmation">
         <p class="confirm-intro">
-          Agent 请求执行以下工具。请逐项选择“允许”或“拒绝”，参数由服务端保存，页面修改不会生效。
+          Agent 请求执行以下工具。请逐项选择“允许”或“拒绝”。
         </p>
         <div class="confirm-meta">
           <span class="mono">{{ pendingConfirmation.confirmationId }}</span>

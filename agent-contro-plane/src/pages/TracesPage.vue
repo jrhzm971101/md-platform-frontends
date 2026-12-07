@@ -170,7 +170,7 @@ function openRun(run: RunSummary) {
 
   <FilterBar :result="{ count: rows.length, total: list.length, noun: '次执行' }">
     <template #chips>
-      <FilterChips v-model="statusValue" :items="chips" />
+      <FilterChips v-model="statusValue" :items="chips" label="运行状态" />
     </template>
     <FilterField label="关键字" width="260px">
       <el-input v-model="keyword" placeholder="runId / Agent / 会话" clearable />

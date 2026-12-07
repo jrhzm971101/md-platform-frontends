@@ -24,8 +24,10 @@ import { computed } from 'vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { useRouter } from 'vue-router';
 import { fetchOverview, type ChangeItem } from '@/api/overview';
+import { listAgents } from '@/api/controlplane';
 import { queryKeys } from '@/lib/queryKeys';
 import { formatDateTime, formatDuration, formatRelative, formatTokens } from '@/lib/format';
+import { agentDisplayName } from '@/lib/agentDisplay';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import MetricCard from '@/components/ui/MetricCard.vue';
 import PaneCard from '@/components/ui/PaneCard.vue';
@@ -44,6 +46,21 @@ const { data, isLoading, error } = useQuery({
   queryKey: queryKeys.overview,
   queryFn: fetchOverview,
 });
+const { data: agents } = useQuery({ queryKey: queryKeys.agents, queryFn: listAgents });
+const displayNameOf = computed(() => agentDisplayName(agents.value));
+const agentNamePairs = computed(() =>
+  [...(agents.value ?? [])]
+    .filter((row) => row.displayName.trim())
+    .sort((a, b) => b.agentName.length - a.agentName.length)
+    .map((row) => [row.agentName, row.displayName.trim()] as const),
+);
+
+function localizeAgentText(value: string): string {
+  return agentNamePairs.value.reduce(
+    (text, [agentName, displayName]) => text.split(agentName).join(displayName),
+    value,
+  );
+}
 
 /** 后端的状态词表 → 中文。翻译只在这一处发生，页面别处不再写 if/else。 */
 const STATUS_TEXT: Record<string, string> = {
@@ -112,9 +129,9 @@ const executionBreakdown = computed(() => {
 const attention = computed<RunItem[]>(() =>
   (data.value?.attention ?? []).map((item, index) => ({
     id: `attention-${index}`,
-    title: item.title,
-    meta: item.meta,
-    note: item.detail,
+    title: localizeAgentText(item.title),
+    meta: localizeAgentText(item.meta),
+    note: localizeAgentText(item.detail),
     tone: item.tone,
   })),
 );
@@ -166,7 +183,10 @@ function openRun(runId: string): void {
       <MetricCard
         label="模型"
         :value="String(data.metrics.models.total)"
-        :badge="{ text: data.metrics.models.defaultKey ?? 'yml 兜底', variant: 'managed' }"
+        :badge="{
+          text: data.metrics.models.defaultKey ? '已设置默认模型' : '使用系统默认',
+          variant: 'managed',
+        }"
       />
       <MetricCard
         label="今日执行"
@@ -197,7 +217,9 @@ function openRun(runId: string): void {
           />
           <el-table v-else :data="data.runs" @row-click="(row: Record<string, any>) => openRun(row.runId)">
             <el-table-column label="Agent" min-width="160">
-              <template #default="{ row }"><span class="strong">{{ row.agentId }}</span></template>
+              <template #default="{ row }">
+                <span class="strong">{{ displayNameOf(row.agentId) }}</span>
+              </template>
             </el-table-column>
             <el-table-column label="状态" min-width="100">
               <template #default="{ row }">
@@ -241,7 +263,7 @@ function openRun(runId: string): void {
           <div v-if="data.changes.length === 0" class="hint">还没有发布或回滚记录。</div>
           <div v-for="change in data.changes" :key="`${change.resourceType}-${change.subject}-${change.atMs}`" class="change">
             <div class="change__r1">
-              <b>{{ change.subject }}</b>
+              <b>{{ localizeAgentText(change.subject) }}</b>
               <span class="spacer" />
               <span class="change__t">{{ formatRelative(change.atMs) }}</span>
             </div>

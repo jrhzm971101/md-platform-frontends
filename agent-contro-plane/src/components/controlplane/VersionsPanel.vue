@@ -35,7 +35,7 @@ defineEmits<{ rollback: [version: number] }>();
   <div v-if="loading" class="loading">加载中…</div>
   <EmptyState
     v-else-if="versions.length === 0"
-    title="还没有版本快照"
+    title="还没有版本记录"
   />
   <ol v-else class="vs">
     <li v-for="item in versions" :key="item.version" class="vr">

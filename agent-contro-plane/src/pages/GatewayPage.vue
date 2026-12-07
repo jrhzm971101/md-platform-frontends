@@ -98,10 +98,10 @@ function invalidate() {
 const saveMutation = useMutation({
   mutationFn: () => saveGateway(mainAgentId.value, description.value),
   onSuccess: (view) => {
-    if (view.runtime.built) notifySuccess('已保存并重新装配', `主 Agent：${view.runtime.mainAgentId}`);
+    if (view.runtime.built) notifySuccess('已保存并生效', `主 Agent：${view.runtime.mainAgentId}`);
     // 未装配不是"保存失败"：库里的值是对的，只是运行时还不满足条件（比如主 agent 还没启起来）。
     // 这种情况必须显式告警，否则用户会以为保存没生效。
-    else notifyFailure(new Error(view.runtime.note ?? '网关未装配'), '已保存，但网关未装配');
+    else notifyFailure(new Error(view.runtime.note ?? '网关未运行'), '已保存，但网关未运行');
     invalidate();
   },
   onError: (err) => notifyFailure(err, '保存失败'),
@@ -110,11 +110,11 @@ const saveMutation = useMutation({
 const reloadMutation = useMutation({
   mutationFn: reloadGateway,
   onSuccess: (view) => {
-    if (view.runtime.built) notifySuccess('已重新装配', `纳管 ${view.runtime.agentIds.length} 个 HARNESS Agent`);
-    else notifyFailure(new Error(view.runtime.note ?? '网关未装配'), '网关未装配');
+    if (view.runtime.built) notifySuccess('已重新加载', `纳管 ${view.runtime.agentIds.length} 个 Agent`);
+    else notifyFailure(new Error(view.runtime.note ?? '网关未运行'), '网关未运行');
     invalidate();
   },
-  onError: (err) => notifyFailure(err, '重新装配失败'),
+  onError: (err) => notifyFailure(err, '重新加载失败'),
 });
 
 const statusItems = computed<KVItem[]>(() => {
@@ -122,9 +122,9 @@ const statusItems = computed<KVItem[]>(() => {
   if (!current) return [];
   return [
     {
-      label: '装配状态',
-      value: current.built ? '已装配' : '未装配',
-      badge: { text: current.built ? '已装配' : '未装配', variant: current.built ? 'ok' : 'off' } as const,
+      label: '运行状态',
+      value: current.built ? '运行中' : '未运行',
+      badge: { text: current.built ? '运行中' : '未运行', variant: current.built ? 'ok' : 'off' } as const,
     },
     // 主 Agent 回的是标识，这里翻成展示名；转换不了（查不到）时 displayNameOf 会退回标识，
     // 所以此时仍然是有信息的一行，只是它长得像机器名。
@@ -137,8 +137,8 @@ const statusItems = computed<KVItem[]>(() => {
     { label: '路由兜底', value: current.routerDefault ?? '（无）', mono: true },
     { label: '纳管数量', value: `${current.agentIds.length} 个`, mono: true },
     {
-      label: '上次装配',
-      value: current.loadedAtMs ? formatDateTime(current.loadedAtMs) : '从未装配',
+      label: '上次更新',
+      value: current.loadedAtMs ? formatDateTime(current.loadedAtMs) : '尚未更新',
     },
   ];
 });
@@ -148,7 +148,7 @@ const statusItems = computed<KVItem[]>(() => {
   <PageHeader>
     <template #actions>
       <el-button :loading="reloadMutation.isPending.value" @click="reloadMutation.mutate()">
-        重新装配
+        重新加载
       </el-button>
       <el-button
         type="primary"
@@ -165,7 +165,7 @@ const statusItems = computed<KVItem[]>(() => {
 
   <template v-else>
     <div class="stack">
-      <PaneCard title="装配状态" :right="runtime?.loadedAtMs ? `装配于 ${formatRelative(runtime.loadedAtMs)}` : '从未装配'">
+      <PaneCard title="运行状态" :right="runtime?.loadedAtMs ? `更新于 ${formatRelative(runtime.loadedAtMs)}` : '尚未更新'">
         <AppNote v-if="runtime && !runtime.built" tone="warn" class="mb">
           {{ runtime.note }}
         </AppNote>
@@ -179,7 +179,7 @@ const statusItems = computed<KVItem[]>(() => {
               v-model="mainAgentId"
               filterable
               clearable
-              placeholder="未设置：不装配网关"
+              placeholder="未设置"
               style="width: 100%; max-width: 420px"
             >
               <el-option

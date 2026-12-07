@@ -24,6 +24,14 @@ const notice = ref('');
 
 const user = currentUser;
 const isSuperAdmin = computed(() => user.value?.role === 'SUPER_ADMIN');
+const globalRoleLabel = computed(() => {
+  const labels: Record<string, string> = {
+    SUPER_ADMIN: '超级管理员',
+    ADMIN: '管理员',
+    VIEWER: '普通用户',
+  };
+  return labels[user.value?.role ?? ''] ?? '普通用户';
+});
 
 function readPlatform(): PlatformCode {
   try {
@@ -101,13 +109,14 @@ onMounted(refreshClaims);
         </span>
       </a>
       <span class="admin-top__sep" aria-hidden="true"></span>
-      <span class="admin-top__title">RBAC 管理台</span>
+      <span class="admin-top__title">权限管理</span>
       <span class="spacer"></span>
       <label class="platform-picker">
         <span>当前平台</span>
         <select
           :value="platform"
           :disabled="refreshing"
+          aria-label="当前平台"
           @change="setPlatform(($event.target as HTMLSelectElement).value as PlatformCode)"
         >
           <option value="personnel">人事平台</option>
@@ -126,7 +135,7 @@ onMounted(refreshClaims);
           </span>
           <span>
             <b>{{ user?.displayName || user?.username }}</b>
-            <em>{{ user?.role }} · pv {{ user?.permissionVersion ?? '—' }}</em>
+            <em>{{ globalRoleLabel }}</em>
           </span>
         </div>
 
@@ -135,6 +144,7 @@ onMounted(refreshClaims);
             v-if="canReadUsers"
             type="button"
             :class="{ active: section === 'users' }"
+            :aria-current="section === 'users' ? 'page' : undefined"
             @click="go('users')"
           >
             <span class="admin-nav__ico" aria-hidden="true">01</span>
@@ -144,6 +154,7 @@ onMounted(refreshClaims);
             v-if="canReadRoles"
             type="button"
             :class="{ active: section === 'roles' }"
+            :aria-current="section === 'roles' ? 'page' : undefined"
             @click="go('roles')"
           >
             <span class="admin-nav__ico" aria-hidden="true">02</span>
@@ -153,16 +164,14 @@ onMounted(refreshClaims);
             v-if="canManageRoles"
             type="button"
             :class="{ active: section === 'permissions' }"
+            :aria-current="section === 'permissions' ? 'page' : undefined"
             @click="go('permissions')"
           >
             <span class="admin-nav__ico" aria-hidden="true">03</span>
-            <span><b>权限目录</b><em>菜单、按钮与 API 权限码</em></span>
+            <span><b>权限目录</b><em>菜单、操作与数据权限</em></span>
           </button>
         </nav>
 
-        <p class="admin-side__note">
-          RBAC 管理能力由当前 JWT 中的平台权限控制。前端隐藏入口只用于体验，接口仍会强制校验。
-        </p>
       </aside>
 
       <main class="admin-main">

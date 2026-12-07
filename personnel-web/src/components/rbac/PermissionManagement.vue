@@ -87,7 +87,7 @@ function openEdit(permission: PermissionView): void {
 
 async function save(): Promise<void> {
   if (!form.name.trim() || !form.code.trim()) {
-    notice.value = '权限名称和编码不能为空';
+    notice.value = '权限名称和权限标识不能为空';
     return;
   }
   saving.value = true;
@@ -139,6 +139,10 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function permissionTypeLabel(type: PermissionView['type']): string {
+  return type === 'menu' ? '菜单' : type === 'button' ? '按钮' : 'API';
+}
+
 watch(
   () => props.platform,
   () => {
@@ -153,9 +157,7 @@ onMounted(load);
 <template>
   <section class="rbac-header">
     <div>
-      <p class="rbac-kicker">PERMISSION CATALOG</p>
       <h1>权限目录</h1>
-      <p>权限码是后端强制校验的最小能力单元，菜单和按钮隐藏只负责体验。</p>
     </div>
     <div class="rbac-actions">
       <label class="search-box">
@@ -194,10 +196,9 @@ onMounted(load);
             <td>
               <div class="permission-cell">
                 <b>{{ permission.name }}</b>
-                <em class="mono">{{ permission.code }}</em>
               </div>
             </td>
-            <td><span class="tag-chip">{{ permission.type }}</span></td>
+            <td><span class="tag-chip">{{ permissionTypeLabel(permission.type) }}</span></td>
             <td>{{ parentName(permission.parentId) }}</td>
             <td class="mono">{{ permission.sort }}</td>
             <td>{{ permission.builtIn ? '内置' : '自定义' }}</td>
@@ -232,13 +233,13 @@ onMounted(load);
     @close="modalOpen = false"
   >
     <form class="form-stack" @submit.prevent="save">
-      <div class="form-cols">
+      <div class="form-cols" :class="{ 'form-cols--single': Boolean(editing) }">
         <label class="field">
           <span class="field__label">权限名称 *</span>
           <input v-model="form.name" class="input" placeholder="例如：查看审批工单" />
         </label>
-        <label class="field">
-          <span class="field__label">权限编码 *</span>
+        <label v-if="!editing" class="field">
+          <span class="field__label">权限标识 *</span>
           <input
             v-model="form.code"
             class="input"
@@ -266,7 +267,7 @@ onMounted(load);
         <select v-model="form.parentId" class="input">
           <option :value="null">无</option>
           <option v-for="permission in parentOptions" :key="permission.id" :value="permission.id">
-            {{ permission.name }} · {{ permission.code }}
+            {{ permission.name }}
           </option>
         </select>
       </label>
@@ -277,7 +278,7 @@ onMounted(load);
           <option :value="false">禁用</option>
         </select>
       </label>
-      <p class="hint">内置权限与代码中的权限码绑定，不能删除或禁用。</p>
+      <p class="hint">内置权限不能修改或删除。</p>
     </form>
     <template #footer>
       <button class="btn btn--ghost" type="button" @click="modalOpen = false">取消</button>

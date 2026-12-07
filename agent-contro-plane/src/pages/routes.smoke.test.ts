@@ -2132,7 +2132,7 @@ describe('今天改过的那几处仍在正确位置', () => {
     const wrapper = await mountRoute('/agents/test_agent');
     try {
       const tabs = wrapper.findAll('.el-tabs__item').map((item) => item.text());
-      expect(tabs).toContain('运行时');
+      expect(tabs).toContain('运行配置');
       expect(tabs).not.toContain('工作区');
       expect(tabs).not.toContain('子 Agent');
     } finally {
@@ -2173,7 +2173,8 @@ describe('两个列表页面各管各的类型', () => {
   it('Agents（能力型）只列 REACT', async () => {
     const wrapper = await mountRoute('/agents');
     try {
-      expect(wrapper.text()).toContain('test_agent');
+      expect(wrapper.text()).toContain('冒烟测试 Agent');
+      expect(wrapper.text()).not.toContain('test_agent');
       expect(wrapper.text()).not.toContain('smoke_harness');
     } finally {
       wrapper.unmount();
@@ -2183,7 +2184,8 @@ describe('两个列表页面各管各的类型', () => {
   it('Harness 工作台只列 HARNESS', async () => {
     const wrapper = await mountRoute('/harness');
     try {
-      expect(wrapper.text()).toContain('smoke_harness');
+      expect(wrapper.text()).toContain('冒烟测试用的 harness');
+      expect(wrapper.text()).not.toContain('smoke_harness');
       expect(wrapper.text()).not.toContain('test_agent');
     } finally {
       wrapper.unmount();
@@ -2264,7 +2266,7 @@ describe('渠道表单按类型决定给哪些参数', () => {
   it('回调式：dmScope 照常出现，回复风格不适用', async () => {
     const wrapper = await mountRoute('/channels');
     try {
-      await clickRowButton(wrapper, 'wecom-main', '编辑');
+      await clickRowButton(wrapper, '企微自建应用', '编辑');
       const text = wrapper.text();
       expect(text).toContain('回复风格该类型不适用');
       expect(text).not.toContain('回复由官方 outbound 发送');
@@ -2456,9 +2458,10 @@ describe('会话记录页读的是 run 表的聚合', () => {
       /* 用户与会话：库里的原值 */
       expect(text).toContain('wo7U1');
       expect(text).toContain('single-abc');
-      /* 两个 agent 都必须在场 —— 少一个就是「agent 是归属维度」那个错误认知 */
-      expect(text).toContain('workwx_batch_agent');
-      expect(text).toContain('deployment_agent');
+      /* 两个 agent 都必须在场；查不到展示名时统一用占位，不回退业务键 */
+      expect((text.match(/未知 Agent/g) ?? []).length).toBeGreaterThanOrEqual(2);
+      expect(text).not.toContain('workwx_batch_agent');
+      expect(text).not.toContain('deployment_agent');
       /* user_id 为 NULL 的会话不能显示成空白 */
       expect(text).toContain('（未分区）');
       /* 来源、记忆、执行统计都收进详情，不在清单里平铺 */
@@ -2490,17 +2493,21 @@ describe('会话记录页读的是 run 表的聚合', () => {
     }
   });
 
-  it('「有记忆 / 无记忆」chip 走的是服务端筛选', async () => {
+  it('「有记忆 / 无记忆」下拉走的是服务端筛选', async () => {
     const wrapper = await mountRoute('/sessions');
     try {
       /* 打开页面时还没筛过，请求里不该出现 hasState */
       expect(lastSessionsRequest()).not.toContain('hasState');
 
-      await clickButton(wrapper, '有记忆');
+      const memoryFilter = wrapper.findComponent({ name: 'ElSelect' });
+      expect(memoryFilter.exists(), '记忆状态筛选应使用下拉框').toBe(true);
+      memoryFilter.vm.$emit('update:modelValue', 'has');
+      await settle();
       expect(lastSessionsRequest()).toContain('hasState=true');
 
       /* false 不能被当成「没传」丢掉 —— 这是三态里最容易写错的那一档 */
-      await clickButton(wrapper, '无记忆');
+      memoryFilter.vm.$emit('update:modelValue', 'none');
+      await settle();
       expect(lastSessionsRequest()).toContain('hasState=false');
     } finally {
       wrapper.unmount();
@@ -2554,11 +2561,11 @@ describe('概览页与模型页读的是真接口', () => {
       const text = wrapper.text();
       expect(text).toContain('较昨日 +50%');
       expect(text).toContain('1.82M');
-      /* 「需要关注」来自接口的 attention 数组，不是页面上写死的文案 */
-      expect(text).toContain('test_agent 已启用但从未发布');
-      /* 默认模型的 key 以徽标显示，不再平铺第二行说明 */
-      expect(text).toContain('ds-flash');
-      expect(text).not.toContain('默认 ds-flash · 启用 1');
+      /* 「需要关注」里的 Agent 名称经过展示名映射 */
+      expect(text).toContain('冒烟测试 Agent 已启用但从未发布');
+      expect(text).not.toContain('test_agent 已启用但从未发布');
+      expect(text).toContain('已设置默认模型');
+      expect(text).not.toContain('ds-flash');
     } finally {
       wrapper.unmount();
     }
@@ -2570,7 +2577,7 @@ describe('概览页与模型页读的是真接口', () => {
     try {
       const text = wrapper.text();
       expect(text).toContain('DeepSeek V4 Flash');
-      expect(text).toContain('ds-flash');
+      expect(text).not.toContain('ds-flash');
       /* 引用数、端点与更新时间属于详情，不在清单卡片上平铺 */
       expect(text).not.toContain('3 个 agent 指定');
       expect(text).not.toContain('兜底 4 个');
@@ -2588,8 +2595,8 @@ describe('概览页与模型页读的是真接口', () => {
  *
  * 1. 列表页的单位是 agent，不是文件。文件清单必须留在详情页 ——
  *    先看见"有哪些 agent 的工作区可维护"，再决定进哪一个，是这一页存在的理由。
- * 2. 配置正文来自 TOS 配置仓库，页面不直接访问运行中的 Sandbox。
- * 3. 打开文件时内容来自 /api/workspace/config/file，且没改过时保存是禁用的 ——
+ * 2. 配置正文只在编辑器中加载。
+ * 3. 打开文件后，未修改时保存按钮保持禁用 ——
  *    否则一次误点就把库里的文件原样覆盖一遍，界面报「已保存」却什么都没变。
  */
 describe('工作区页读的是后端的工作区接口', () => {
@@ -2603,19 +2610,20 @@ describe('工作区页读的是后端的工作区接口', () => {
     vi.unstubAllGlobals();
   });
 
-  it('列表页列 agent 与 TOS revision（不列文件），点「维护配置」进详情', async () => {
+  it('列表页列 agent 与版本（不列文件），点「维护配置」进详情', async () => {
     const wrapper = await mountRoute('/workspace');
     try {
       const text = wrapper.text();
-      expect(text).toContain('smoke_harness');
-      expect(text).toContain('TOS');
+      expect(text).toContain('冒烟测试 Agent');
+      expect(text).not.toContain('smoke_harness');
+      expect(text).toContain('版本');
       expect(text).toContain('r4');
 
       expect(wrapper.findAll('.el-table__row').length, '列表的单位是 agent，一个 agent 一行').toBe(1);
       /* 文件清单属于详情页：这一级混进来会让「有哪几个 agent」和「某个 agent 里有什么」互相干扰 */
       expect(wrapper.find('.name').exists(), '文件清单不该出现在列表页上').toBe(false);
 
-      await clickRowButton(wrapper, 'smoke_harness', '维护配置');
+      await clickRowButton(wrapper, '冒烟测试 Agent', '维护配置');
       expect(router.currentRoute.value.path).toBe('/workspace/smoke_harness');
     } finally {
       wrapper.unmount();
@@ -2902,7 +2910,7 @@ describe('环境页：环境选择实例，实例自己维护固定键值', () =
       expect(
         instanceDialog!.findAll('.el-tag').map((item) => item.text()),
         '实例弹窗里展示已绑定实例名称',
-      ).toEqual(['默认（default）', '备用集群（backup）']);
+      ).toEqual(['默认', '备用集群']);
     } finally {
       wrapper.unmount();
     }
@@ -3120,7 +3128,7 @@ describe('环境页：环境选择实例，实例自己维护固定键值', () =
       expect(
         groupCard.findAll('th').map((item) => item.text()),
         '分组列表只保留分组级摘要',
-      ).toEqual(['分组', '分组编码', '实例', '组内键', '操作']);
+      ).toEqual(['分组', '实例', '组内键', '操作']);
       expect(groupCard.text(), '首页不能平铺实例名').not.toContain('备用集群');
       expect(groupCard.text(), '首页不能平铺实例编码').not.toContain('backup');
 
@@ -3139,7 +3147,7 @@ describe('环境页：环境选择实例，实例自己维护固定键值', () =
         .find((item) => item.text().includes('实例管理'));
       expect(manager, '点管理没有打开实例抽屉').toBeTruthy();
       expect(manager!.text(), '抽屉里能看到该分组的第二套实例').toContain('备用集群');
-      expect(manager!.text(), '实例编码用于工具取值').toContain('backup');
+      expect(manager!.text(), '实例编码不在页面上展示').not.toContain('backup');
       expect(manager!.text(), '抽屉里要有新增实例入口').toContain('+ 新增实例');
       expect(
         manager!.findAll('th').map((item) => item.text()),
@@ -3182,8 +3190,8 @@ describe('环境页：环境选择实例，实例自己维护固定键值', () =
         groupCard.findAll('.el-table__row').find((item) => item.text().includes(text));
 
       expect(wrapper.text()).toContain('分组管理');
-      expect(groupRow('Kubernetes')!.findAll('td')[1].text()).toContain('k8s');
       expect(groupRow('Kubernetes')!.text()).toContain('3 个');
+      expect(groupRow('Kubernetes')!.text()).not.toContain('k8s');
       expect(
         groupRow('Kubernetes')!.text(),
         '分组列表只给数量，键的明细要等点编辑才展示',

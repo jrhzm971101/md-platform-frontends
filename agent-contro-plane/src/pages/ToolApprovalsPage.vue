@@ -6,8 +6,10 @@ import {
   type ToolApproval,
   type ToolApprovalTool,
 } from '@/api/platformGovernance';
+import { listAgents } from '@/api/controlplane';
 import { notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
 import { queryKeys } from '@/lib/queryKeys';
+import { agentDisplayName } from '@/lib/agentDisplay';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import FilterBar from '@/components/ui/FilterBar.vue';
 import FilterField from '@/components/ui/FilterField.vue';
@@ -24,6 +26,8 @@ const { data, isLoading, isFetching, error, refetch } = useQuery({
 });
 
 const rows = computed(() => data.value ?? []);
+const { data: agents } = useQuery({ queryKey: queryKeys.agents, queryFn: listAgents });
+const displayNameOf = computed(() => agentDisplayName(agents.value));
 const keyword = ref('');
 const visible = computed(() => {
   const q = keyword.value.trim().toLowerCase();
@@ -32,6 +36,7 @@ const visible = computed(() => {
     [
       row.confirmationId,
       row.agentId,
+      displayNameOf.value(row.agentId),
       row.sessionId,
       row.userId,
       ...row.tools.map((tool) => tool.name),
@@ -100,7 +105,7 @@ function expiresAt(value: number): string {
 <template>
   <PageHeader
     title="工具审批"
-    subtitle="集中处理权限规则要求 ASK 的工具调用。审批后会以原申请人身份、在原 Agent 会话中继续执行。"
+    subtitle="处理需要确认的工具调用。"
   >
     <template #actions>
       <el-button :loading="isFetching" @click="refetch()">刷新</el-button>
@@ -108,8 +113,7 @@ function expiresAt(value: number): string {
   </PageHeader>
 
   <AppNote>
-    当前审批队列属于本运行实例，确认请求默认 10 分钟过期，服务重启后未处理请求会失效并需要重新发起。
-    工具参数只能查看，不能在这里修改。
+    审批请求 10 分钟后过期，请在失效前处理。
   </AppNote>
 
   <FilterBar :result="{ count: visible.length, total: rows.length, noun: '条待审批' }">
@@ -137,7 +141,7 @@ function expiresAt(value: number): string {
       </el-table-column>
       <el-table-column label="Agent" min-width="150">
         <template #default="{ row }">
-          <span class="mono">{{ row.agentId }}</span>
+          <span>{{ displayNameOf(row.agentId) }}</span>
         </template>
       </el-table-column>
       <el-table-column label="申请人" min-width="130">
@@ -178,7 +182,7 @@ function expiresAt(value: number): string {
       </header>
 
       <dl class="meta">
-        <div><dt>Agent</dt><dd class="mono">{{ selected.agentId }}</dd></div>
+        <div><dt>Agent</dt><dd>{{ displayNameOf(selected.agentId) }}</dd></div>
         <div><dt>申请人</dt><dd class="mono">{{ selected.userId }}</dd></div>
         <div><dt>会话</dt><dd class="mono">{{ selected.sessionId }}</dd></div>
         <div><dt>过期时间</dt><dd class="mono">{{ expiresAt(selected.expiresAtMs) }}</dd></div>

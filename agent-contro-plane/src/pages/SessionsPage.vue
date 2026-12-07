@@ -416,7 +416,7 @@ function refresh() {
       />
     </FilterField>
     <template #chips>
-      <FilterChips v-model="chipValue" :items="chips" />
+      <FilterChips v-model="chipValue" :items="chips" label="记忆状态" />
     </template>
     <template #actions>
       <el-button :disabled="!dirty" @click="resetFilters">重置</el-button>
@@ -665,5 +665,19 @@ function refresh() {
   color: var(--red);
   font-size: 12px;
   line-height: 1.5;
+}
+
+@media (max-width: 900px) {
+  .pgbar {
+    flex-wrap: wrap;
+    padding: 12px var(--s4);
+  }
+  .pgbar :deep(.el-pagination) {
+    width: 100%;
+    margin-left: 0;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    row-gap: var(--s2);
+  }
 }
 </style>

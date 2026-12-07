@@ -4,7 +4,7 @@ withDefaults(defineProps<{ tone?: 'default' | 'warn' }>(), { tone: 'default' });
 </script>
 
 <template>
-  <div class="note" :class="tone">
+  <div class="note" :class="tone" :role="tone === 'warn' ? 'alert' : 'status'">
     <slot />
   </div>
 </template>

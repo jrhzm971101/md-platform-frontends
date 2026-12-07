@@ -28,7 +28,6 @@ import FilterChips from '@/components/ui/FilterChips.vue';
 import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
-import AppNote from '@/components/ui/AppNote.vue';
 
 const queryClient = useQueryClient();
 
@@ -114,6 +113,8 @@ const dialogOpen = ref(false);
 const editingKey = ref<string | null>(null);
 const form = ref<FormState>(blankForm());
 const formError = ref('');
+const detailOpen = ref(false);
+const detailGroup = ref<ToolGroupView | null>(null);
 
 function openCreate() {
   editingKey.value = null;
@@ -136,10 +137,15 @@ function openEdit(row: ToolGroupView) {
   dialogOpen.value = true;
 }
 
+function openDetail(row: ToolGroupView) {
+  detailGroup.value = row;
+  detailOpen.value = true;
+}
+
 const toolOptions = computed(() =>
   (tools.value ?? []).map((tool) => ({
     value: tool.beanName,
-    label: `${tool.name}（${tool.beanName}）`,
+    label: tool.name,
     description: tool.description?.trim() || '',
   })),
 );
@@ -158,9 +164,9 @@ const skillOptions = computed(() =>
 const problems = computed(() => {
   const result: string[] = [];
   const key = form.value.groupKey.trim();
-  if (!key) result.push('group-key 不能为空');
+  if (!key) result.push('工具组标识不能为空');
   else if (!/^[A-Za-z0-9_-]{1,128}$/.test(key)) {
-    result.push('group-key 只允许字母、数字、下划线、连字符，最长 128 位');
+    result.push('工具组标识只允许字母、数字、下划线、连字符，最长 128 位');
   }
   if (!form.value.displayName.trim()) result.push('展示名不能为空');
   if (!form.value.skillName) result.push('必须绑定一个 Skill');
@@ -225,16 +231,6 @@ async function confirmDelete(row: ToolGroupView) {
   deleteMutation.mutate(row.groupKey);
 }
 
-function toolSummary(row: ToolGroupView): string {
-  const names = row.tools.map((tool) => tool.toolName);
-  if (names.length <= 3) return names.join('、');
-  return `${names.slice(0, 3).join('、')} 等 ${names.length} 个`;
-}
-
-function toolTitle(row: ToolGroupView): string {
-  return row.tools.map((tool) => `${tool.toolName}（${tool.beanName}）`).join('\n');
-}
-
 // ==================== 影响规则（只读） ====================
 
 interface ImpactedRule {
@@ -280,12 +276,16 @@ function openRuleImpact(group: ToolGroupView) {
   ruleImpactGroup.value = group;
   ruleImpactOpen.value = true;
 }
+
+function skillLabel(skillName: string): string {
+  return skills.value?.find((skill) => skill.skillName === skillName)?.displayName || skillName;
+}
 </script>
 
 <template>
   <PageHeader
     title="工具组"
-    subtitle="把常用工具编排成可复用集合，供 Agent 在新建或详情页选择绑定。Agent 直接绑定的工具仍会保留，两者按并集装配。"
+    subtitle="将常用工具组织为可复用的工具组。"
   >
     <template #actions>
       <el-button type="primary" @click="openCreate">+ 新建工具组</el-button>
@@ -294,10 +294,10 @@ function openRuleImpact(group: ToolGroupView) {
 
   <FilterBar :result="{ count: visible.length, total: list.length, noun: '个工具组' }">
     <template #chips>
-      <FilterChips v-model="state" :items="chips" />
+      <FilterChips v-model="state" :items="chips" label="状态" />
     </template>
     <FilterField label="关键字" width="300px">
-      <el-input v-model="keyword" placeholder="组名 / group-key / 工具 / Agent" clearable />
+      <el-input v-model="keyword" placeholder="组名、工具或 Agent" clearable />
     </FilterField>
     <template #actions>
       <el-button :disabled="!filtered" @click="resetFilters">重置</el-button>
@@ -320,18 +320,31 @@ function openRuleImpact(group: ToolGroupView) {
         <template #default="{ row }">
           <div class="group-name">
             <b>{{ row.displayName }}</b>
-            <span class="mono muted">{{ row.groupKey }}</span>
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="工具" min-width="300">
+      <el-table-column label="工具数" width="120">
         <template #default="{ row }">
-          <span :title="toolTitle(row)">{{ toolSummary(row) || '—' }}</span>
+          <button
+            type="button"
+            class="meta-summary"
+            :aria-label="`查看工具组 ${row.displayName} 的工具`"
+            @click="openDetail(row)"
+          >
+            <span>{{ row.tools.length }} 个工具</span>
+          </button>
         </template>
       </el-table-column>
-      <el-table-column label="激活 Skill" min-width="180">
+      <el-table-column label="激活 Skill" width="130">
         <template #default="{ row }">
-          <span class="mono">{{ row.skillName }}</span>
+          <button
+            type="button"
+            class="meta-summary"
+            :aria-label="`查看工具组 ${row.displayName} 的激活 Skill`"
+            @click="openDetail(row)"
+          >
+            <span>{{ row.skillName ? '1 个 Skill' : '未绑定' }}</span>
+          </button>
         </template>
       </el-table-column>
       <el-table-column label="状态" width="100">
@@ -358,8 +371,9 @@ function openRuleImpact(group: ToolGroupView) {
           <span class="muted">{{ formatRelative(row.updatedAtMs) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="180" align="right">
+      <el-table-column label="操作" width="240" align="right">
         <template #default="{ row }">
+          <el-button text size="small" @click="openDetail(row)">详情</el-button>
           <el-button text size="small" @click="openEdit(row)">编辑</el-button>
           <el-button text size="small" @click="openRuleImpact(row)">规则</el-button>
           <el-button
@@ -382,15 +396,14 @@ function openRuleImpact(group: ToolGroupView) {
   >
     <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
     <el-form label-position="top" @submit.prevent>
-      <div class="form-2col">
-        <el-form-item label="group-key" required>
+      <div class="form-2col" :class="{ 'form-2col--single': Boolean(editingKey) }">
+        <el-form-item v-if="!editingKey" label="工具组标识" required>
           <el-input
             v-model="form.groupKey"
             class="mono"
             placeholder="例如 k8s_write_tools"
             :disabled="Boolean(editingKey)"
           />
-          <div class="field-help">创建后不可修改；Agent 引用的是这个稳定键。</div>
         </el-form-item>
         <el-form-item label="展示名" required>
           <el-input v-model="form.displayName" placeholder="例如 Kubernetes 写操作" />
@@ -419,16 +432,10 @@ function openRuleImpact(group: ToolGroupView) {
             :key="item.value"
             :label="item.label"
             :value="item.value"
-          >
-            <span class="option-row">
-              <span>{{ item.label }}</span>
-              <span class="spacer" />
-              <span class="hint mono option-note">{{ item.note }}</span>
-            </span>
-          </el-option>
+            />
         </el-select>
         <div class="field-help">
-          装配时创建 SkillToolGroup；Agent 加载该 Skill 后，组内工具才会出现在模型工具清单中。
+          用于激活本组工具的 Skill。
         </div>
       </el-form-item>
 
@@ -446,24 +453,14 @@ function openRuleImpact(group: ToolGroupView) {
             :key="item.value"
             :label="item.label"
             :value="item.value"
-          >
-            <span class="option-row">
-              <span>{{ item.label }}</span>
-              <span class="spacer" />
-              <span class="hint mono option-note">{{ item.value }}</span>
-            </span>
-          </el-option>
+            />
         </el-select>
-        <div class="field-help">工具身份使用 Spring bean 名，与 Agent 直接挂工具时的口径一致。</div>
+        <div class="field-help">从工具目录中选择需要纳入本组的工具。</div>
       </el-form-item>
 
       <el-form-item label="状态">
         <el-switch v-model="form.enabled" active-text="启用" inactive-text="停用" />
       </el-form-item>
-
-      <AppNote>
-        工具组只定义能力资源和激活 Skill。请在 Agent 新建或详情页把本组绑定给 Agent；保存工具组后，重载相关 Agent 即可按最新成员重新装配。
-      </AppNote>
 
       <ul v-if="problems.length > 0" class="problems" role="alert">
         <li v-for="item in problems" :key="item">{{ item }}</li>
@@ -482,6 +479,60 @@ function openRuleImpact(group: ToolGroupView) {
       </el-button>
     </template>
   </el-dialog>
+
+  <el-drawer v-model="detailOpen" size="680px" :with-header="false" destroy-on-close>
+    <div v-if="detailGroup" class="group-detail">
+      <header class="dw__hd">
+        <div class="dw__ttl">
+          <div class="group-detail__title">
+            <h2>{{ detailGroup.displayName }}</h2>
+          </div>
+          <AppBadge :variant="detailGroup.enabled ? 'ok' : 'off'">
+            {{ detailGroup.enabled ? '启用' : '停用' }}
+          </AppBadge>
+        </div>
+        <el-button @click="detailOpen = false">关闭</el-button>
+      </header>
+      <div class="dw__bd">
+        <section class="detail-section">
+          <div class="detail-section__hd"><h3>工具组说明</h3></div>
+          <p>{{ detailGroup.description || '没有填写工具组说明。' }}</p>
+        </section>
+
+        <section class="detail-section">
+          <div class="detail-section__hd">
+            <h3>激活 Skill</h3>
+          </div>
+          <span v-if="detailGroup.skillName" class="tag-chip">{{ skillLabel(detailGroup.skillName) }}</span>
+          <p v-else class="hint">未绑定激活 Skill。</p>
+        </section>
+
+        <section class="detail-section">
+          <div class="detail-section__hd">
+            <h3>组内工具</h3>
+            <span class="hint">{{ detailGroup.tools.length }} 个</span>
+          </div>
+          <div v-if="detailGroup.tools.length" class="tool-list">
+            <div v-for="tool in detailGroup.tools" :key="tool.beanName" class="tool-row">
+              <div class="tool-row__main">
+                <b class="mono">{{ tool.toolName }}</b>
+              </div>
+              <span class="hint">{{ tool.description || '没有工具说明' }}</span>
+            </div>
+          </div>
+          <p v-else class="hint">该工具组没有成员工具。</p>
+        </section>
+
+        <section class="detail-section">
+          <div class="detail-section__hd">
+            <h3>影响规则</h3>
+            <span class="hint">{{ affectedRulesOfGroup(detailGroup).length }} 条</span>
+            <el-button text type="primary" @click="openRuleImpact(detailGroup)">查看规则</el-button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </el-drawer>
 
   <el-dialog
     v-model="ruleImpactOpen"
@@ -506,7 +557,6 @@ function openRuleImpact(group: ToolGroupView) {
         >
           <div class="impact-item__main">
             <b>{{ entry.rule.displayName }}</b>
-            <span class="mono muted">{{ entry.rule.ruleKey }}</span>
             <span class="impact-source">{{ entry.source }}</span>
           </div>
           <AppBadge :variant="ruleBehaviorTone(entry.rule)">
@@ -533,10 +583,72 @@ function openRuleImpact(group: ToolGroupView) {
   font-weight: 600;
   color: var(--t1);
 }
+.group-detail {
+  height: 100%;
+}
+.group-detail__title {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.group-detail__title h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.detail-section {
+  padding-top: var(--s4);
+  margin-top: var(--s4);
+  border-top: 1px solid var(--bd-soft);
+}
+.detail-section:first-child {
+  padding-top: 0;
+  margin-top: 0;
+  border-top: 0;
+}
+.detail-section__hd {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  margin-bottom: var(--s3);
+}
+.detail-section__hd h3 {
+  margin: 0;
+}
+.detail-section__hd .hint {
+  margin-left: auto;
+}
+.tool-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.tool-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  gap: var(--s4);
+  padding: 12px;
+  border: 1px solid var(--bd-soft);
+  border-radius: var(--r-md);
+  background: var(--panel-soft);
+}
+.tool-row__main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.tool-row__main b,
+.tool-row__main span {
+  overflow-wrap: anywhere;
+}
 .form-2col {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0 var(--s4);
+}
+.form-2col--single {
+  grid-template-columns: minmax(0, 1fr);
 }
 .field-help {
   margin-top: 5px;
@@ -634,6 +746,10 @@ function openRuleImpact(group: ToolGroupView) {
 @media (max-width: 900px) {
   .form-2col {
     grid-template-columns: 1fr;
+  }
+  .tool-row {
+    grid-template-columns: 1fr;
+    gap: var(--s2);
   }
 }
 </style>

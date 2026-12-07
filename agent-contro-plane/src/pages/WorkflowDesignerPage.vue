@@ -947,7 +947,7 @@ watch(
   <div v-if="isLoading" class="loading">加载中…</div>
 
   <AppCard v-else-if="error">
-    <EmptyState :title="`读不到工作流「${workflowKey}」`" :hint="(error as Error).message">
+    <EmptyState title="读不到这个工作流" :hint="(error as Error).message">
       <template #action>
         <el-button type="primary" @click="router.push('/workflows')">回到工作流清单</el-button>
       </template>
@@ -956,7 +956,7 @@ watch(
 
   <template v-else>
     <PageHeader
-      :title="draft.displayName || workflowKey"
+      :title="draft.displayName || '工作流详情'"
       :subtitle="draft.description || undefined"
     >
       <template #meta>
@@ -964,7 +964,6 @@ watch(
           <AppBadge :variant="STAGE_TONE[stage]">{{ STAGE_TEXT[stage] }}</AppBadge>
           <span class="hint mono">草稿 v{{ currentVersion }}</span>
           <span v-if="publishedVersion" class="hint mono">线上 v{{ publishedVersion }}</span>
-          <span class="hint mono">{{ workflowKey }}</span>
           <AppBadge v-if="dirty" variant="rw">有未保存改动</AppBadge>
         </div>
       </template>

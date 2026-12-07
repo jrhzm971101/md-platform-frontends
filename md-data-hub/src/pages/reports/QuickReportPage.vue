@@ -150,7 +150,7 @@ const CHANNELS: Array<{ value: Channel; label: string }> = (['WECOM', 'EMAIL', '
 <template>
   <PageHeader
     title="快速生成报表"
-    subtitle="按数据区间导出一次性的经营报表。章节顺序固定，勾选只决定包含哪些部分。"
+    subtitle="按数据区间生成经营报表。"
   >
     <template #actions>
       <el-button @click="router.push('/reports/history')">历史报表</el-button>

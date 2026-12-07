@@ -111,7 +111,7 @@ const keyProblem = computed(() => {
   const value = draft.workflowKey.trim();
   if (!value) return '请填写 workflow-key';
   if (!KEY_PATTERN.test(value)) return '只能由字母、数字、下划线组成，且不能以数字开头';
-  if (list.value.some((row) => row.workflowKey === value)) return '这个 key 已经被占用了';
+  if (list.value.some((row) => row.workflowKey === value)) return '这个工作流标识已被占用';
   return '';
 });
 
@@ -222,7 +222,7 @@ const runBlockedReasonOf = (row: WorkflowRow) =>
 
   <FilterBar :result="{ count: visible.length, total: list.length, noun: '个工作流' }">
     <template #chips>
-      <FilterChips v-model="stageChip" :items="chips" />
+      <FilterChips v-model="stageChip" :items="chips" label="工作流状态" />
     </template>
     <FilterField label="关键字" width="260px">
       <el-input v-model="keyword" placeholder="名称 / workflow-key / 描述" clearable />
@@ -259,7 +259,6 @@ const runBlockedReasonOf = (row: WorkflowRow) =>
       <el-table-column label="工作流" min-width="240">
         <template #default="{ row }">
           <div class="cell-main">{{ row.displayName }}</div>
-          <div class="cell-sub mono">{{ row.workflowKey }}</div>
         </template>
       </el-table-column>
       <el-table-column label="说明" min-width="300" show-overflow-tooltip>

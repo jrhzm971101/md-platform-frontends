@@ -1,19 +1,10 @@
 <script setup lang="ts">
-/*
- * Middleware 页：只读目录 + 全局链 + 逐 agent 的挂载情况。
- *
- * 这一页「不能新建」是设计决定，不是没做完：
- * 中间件是 Spring 容器里的 MiddlewareBase bean，它的钩子逻辑必须写在代码里。
- * 平台能治理的只有「哪个 agent 挂哪几个 bean」，所以页面只做两件事 ——
- * 展示目录（有哪些可挂），以及展示每个 agent 实际挂了什么。
- *
- * 挂载信息是本地算的：agent 列表已经把每个 agent 的 middleware bean 名带回来了。
- */
 import { computed, ref } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
 import { getMiddlewareChain, listAgents, listMiddlewareCatalog } from '@/api/controlplane';
 import type { AgentRow, MiddlewareMeta } from '@/api/controlplane/types';
 import { queryKeys } from '@/lib/queryKeys';
+import { agentDisplayName } from '@/lib/agentDisplay';
 import PaneCard from '@/components/ui/PaneCard.vue';
 import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
@@ -24,14 +15,26 @@ const { data: catalog, isLoading } = useQuery({
 });
 const { data: chain } = useQuery({ queryKey: queryKeys.middlewareChain, queryFn: getMiddlewareChain });
 const { data: agents } = useQuery({ queryKey: queryKeys.agents, queryFn: listAgents });
+const displayNameOf = computed(() => agentDisplayName(agents.value));
 
-/** 反向表：middleware bean 名 -> 挂了它的 agent 名。 */
+const MIDDLEWARE_LABELS: Record<string, string> = {
+  agentRunTraceMiddleware: '运行链路观测',
+  digiClawTraceMiddleware: '运行链路观测',
+  workspaceConfigSyncMiddleware: '工作区配置同步',
+  reactContextGuardMiddleware: '上下文保护',
+};
+
+function middlewareLabel(name: string): string {
+  const item = catalog.value?.find((row) => row.beanName === name);
+  return MIDDLEWARE_LABELS[name] ?? item?.simpleName.replace(/Middleware$/, '') ?? '自定义中间件';
+}
+
 const mountedBy = computed(() => {
   const map = new Map<string, string[]>();
   for (const row of agents.value ?? []) {
     for (const beanName of row.middleware ?? []) {
       const owners = map.get(beanName) ?? [];
-      owners.push(row.agentName);
+      owners.push(displayNameOf.value(row.agentName));
       map.set(beanName, owners);
     }
   }
@@ -40,21 +43,19 @@ const mountedBy = computed(() => {
 
 const mountedOf = (beanName: string) => mountedBy.value.get(beanName) ?? [];
 
-/** 全局链是一条 bean 名清单（后端只挂了一个：调用链路观测）。 */
 const globalChain = computed(() => chain.value?.global ?? []);
 
 const mountedAgents = computed(() =>
   (agents.value ?? []).filter((row) => (row.middleware?.length ?? 0) > 0),
 );
 
-/** 绑定关系默认只显示数量；点数量或「查看」再打开明细，避免把多对多关系平铺成标签墙。 */
 const detail = ref<{ title: string; caption: string; items: string[] } | null>(null);
 const detailOpen = ref(false);
 
 function openBean(row: MiddlewareMeta) {
   detail.value = {
-    title: row.beanName,
-    caption: '挂载这个中间件的 Agent',
+    title: middlewareLabel(row.beanName),
+    caption: '已启用此能力的 Agent',
     items: mountedOf(row.beanName),
   };
   detailOpen.value = true;
@@ -63,8 +64,8 @@ function openBean(row: MiddlewareMeta) {
 function openAgent(row: AgentRow) {
   detail.value = {
     title: row.displayName,
-    caption: '这个 Agent 挂载的中间件',
-    items: row.middleware ?? [],
+    caption: '这个 Agent 已启用的扩展能力',
+    items: (row.middleware ?? []).map(middlewareLabel),
   };
   detailOpen.value = true;
 }
@@ -76,14 +77,13 @@ function openAgent(row: AgentRow) {
       <TableCard :loading="isLoading">
         <EmptyState
           v-if="(catalog?.length ?? 0) === 0"
-          title="没有扫到任何中间件 bean"
+          title="还没有可用中间件"
         />
         <el-table v-else :data="catalog">
-          <el-table-column label="bean 名" min-width="190">
-            <template #default="{ row }"><span class="mono strong">{{ row.beanName }}</span></template>
-          </el-table-column>
-          <el-table-column label="类名" min-width="300" show-overflow-tooltip>
-            <template #default="{ row }"><span class="mono">{{ row.className }}</span></template>
+          <el-table-column label="中间件" min-width="260">
+            <template #default="{ row }">
+              <span class="strong">{{ middlewareLabel(row.beanName) }}</span>
+            </template>
           </el-table-column>
           <el-table-column label="挂载数" width="100" align="right">
             <template #default="{ row }">
@@ -107,7 +107,7 @@ function openAgent(row: AgentRow) {
         />
         <el-table v-else :data="mountedAgents">
           <el-table-column label="Agent" min-width="200">
-            <template #default="{ row }"><span class="strong">{{ row.agentName }}</span></template>
+            <template #default="{ row }"><span class="strong">{{ row.displayName }}</span></template>
           </el-table-column>
           <el-table-column label="数量" width="90" align="right">
             <template #default="{ row }"><span class="mono">{{ row.middleware?.length ?? 0 }}</span></template>
@@ -125,7 +125,7 @@ function openAgent(row: AgentRow) {
       <PaneCard title="全局链">
         <div v-for="(name, index) in globalChain" :key="name" class="mw">
           <span class="ordnum">{{ index + 1 }}</span>
-          <div class="mw-body"><b class="mono">{{ name }}</b></div>
+          <div class="mw-body"><b>{{ middlewareLabel(name) }}</b></div>
         </div>
         <p v-if="globalChain.length === 0" class="hint">没有全局中间件。</p>
       </PaneCard>
@@ -144,7 +144,7 @@ function openAgent(row: AgentRow) {
       <div v-if="detail.items.length > 0" class="mwd__list">
         <div v-for="(name, index) in detail.items" :key="name" class="mwd__it">
           <span class="ordnum">{{ index + 1 }}</span>
-          <b class="mono">{{ name }}</b>
+          <b>{{ name }}</b>
         </div>
       </div>
       <EmptyState v-else title="没有挂载项" />

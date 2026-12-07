@@ -233,10 +233,6 @@ closeGroupInInstanceManager = (groupCode) => {
         </template>
       </el-table-column>
 
-      <el-table-column label="分组编码" min-width="200">
-        <template #default="{ row }"><span class="mono muted">{{ row.groupCode }}</span></template>
-      </el-table-column>
-
       <el-table-column label="实例" width="150">
         <template #default="{ row }">
           <span>{{ instanceCountOf(row.groupCode) }} 个</span>
@@ -265,7 +261,9 @@ closeGroupInInstanceManager = (groupCode) => {
       <header class="dw__hd">
         <div class="dw__ttl">
           <h2>实例管理</h2>
-          <code class="env-code">{{ managerGroupCode }}</code>
+          <span v-if="managerGroup?.displayName" class="env-name">
+            {{ managerGroup.displayName }}
+          </span>
           <AppBadge v-if="managerGroup?.builtin" variant="ro">内置</AppBadge>
         </div>
         <div class="dw__act">
@@ -277,7 +275,7 @@ closeGroupInInstanceManager = (groupCode) => {
       <div class="dw__bd">
         <div class="im__hd">
           <div class="im__meta">
-            <span class="im__name">{{ managerGroup?.displayName ?? managerGroupCode }}</span>
+            <span class="im__name">{{ managerGroup?.displayName || '未命名环境' }}</span>
             <span class="muted">{{ managerInstances.length }} 个实例</span>
           </div>
           <el-button
@@ -313,7 +311,6 @@ closeGroupInInstanceManager = (groupCode) => {
             <template #default="{ row }">
               <div class="im__instance">
                 <span class="strong">{{ row.displayName || row.instanceCode }}</span>
-                <code class="mono muted">{{ row.instanceCode }}</code>
               </div>
             </template>
           </el-table-column>
@@ -347,7 +344,9 @@ closeGroupInInstanceManager = (groupCode) => {
       <header class="dw__hd">
         <div class="dw__ttl">
           <h2>{{ creating ? '新增环境' : '编辑环境' }}</h2>
-          <code v-if="!creating" class="env-code">{{ editingEnvCode }}</code>
+          <span v-if="!creating && head.displayName" class="env-name">
+            {{ head.displayName }}
+          </span>
           <AppBadge v-if="creating" variant="react">新建</AppBadge>
           <AppBadge v-else-if="!head.enabled" variant="off">已停用</AppBadge>
         </div>
@@ -367,7 +366,7 @@ closeGroupInInstanceManager = (groupCode) => {
       <div v-if="detailLoading" class="loading">加载中…</div>
       <div v-else class="dw__bd">
         <el-form label-position="top" class="form-grid">
-          <el-form-item label="环境编码">
+          <el-form-item v-if="creating" label="环境编码">
             <el-input v-model="head.envCode" :disabled="!creating" placeholder="如 ghana-uat" />
             <div v-if="envCodeIssue" class="hint hint--bad">{{ envCodeIssue }}</div>
           </el-form-item>
@@ -418,7 +417,6 @@ closeGroupInInstanceManager = (groupCode) => {
             <header class="vg__hd">
               <div class="vg__meta">
                 <h4 class="vg__ttl">{{ group.displayName }}</h4>
-                <code class="vg__code">{{ group.groupCode }}</code>
               </div>
               <div class="vg__actions">
                 <span class="vg__count">{{ group.boundCodes.length }} 个实例</span>
@@ -448,7 +446,7 @@ closeGroupInInstanceManager = (groupCode) => {
           <el-option
             v-for="group in addableGroups"
             :key="group.groupCode"
-            :label="`${group.displayName}（${group.groupCode}）`"
+            :label="group.displayName"
             :value="group.groupCode"
           />
         </el-select>
@@ -481,7 +479,7 @@ closeGroupInInstanceManager = (groupCode) => {
           <el-option
             v-for="item in instancePickerGroup?.options ?? []"
             :key="item.instanceCode"
-            :label="`${item.displayName || item.instanceCode}（${item.instanceCode}）`"
+            :label="item.displayName || item.instanceCode"
             :value="item.instanceCode"
           />
         </el-select>
@@ -511,21 +509,18 @@ closeGroupInInstanceManager = (groupCode) => {
           <el-option
             v-for="group in groupList"
             :key="group.groupCode"
-            :label="`${group.displayName}（${group.groupCode}）`"
+            :label="group.displayName"
             :value="group.groupCode"
           />
         </el-select>
       </el-form-item>
 
-      <el-form-item label="实例编码（instanceCode）">
+      <el-form-item v-if="!editingInstance" label="实例标识">
         <el-input
           v-model="instanceForm.instanceCode"
           :disabled="!!editingInstance"
           placeholder="如 report / backup"
         />
-        <div class="hint">
-          后端和工具按这个编码取值，创建后不可修改；实例配置由所有绑定它的环境共用。
-        </div>
       </el-form-item>
 
       <el-form-item label="展示名">
@@ -559,7 +554,6 @@ closeGroupInInstanceManager = (groupCode) => {
         >
           <div class="ic__meta">
             <span class="ic__label">{{ key.label }}</span>
-            <code class="ic__code">{{ key.keyCode }}</code>
             <span v-if="key.required" class="tag tag--req">必填</span>
             <span v-if="key.secret" class="tag tag--sec">凭据</span>
             <span v-if="key.reserved" class="tag tag--lock" title="被工具代码引用">工具引用</span>
@@ -605,13 +599,12 @@ closeGroupInInstanceManager = (groupCode) => {
     <div class="gd">
       <el-form label-position="top">
         <div class="gd__grid">
-          <el-form-item label="分组标识（groupCode）">
+          <el-form-item v-if="editingGroupCode === null" label="分组标识">
             <el-input
               v-model="groupForm.groupCode"
               :disabled="editingGroupCode !== null"
               placeholder="如 k8s / biz"
             />
-            <div v-if="groupCodeIssue" class="hint hint--bad">{{ groupCodeIssue }}</div>
           </el-form-item>
           <el-form-item label="分组展示名">
             <el-input v-model="groupForm.displayName" placeholder="如 Kubernetes" />
@@ -724,6 +717,12 @@ closeGroupInInstanceManager = (groupCode) => {
   margin-top: 2px;
   color: var(--t3);
   font-family: var(--mono);
+  font-size: 12px;
+}
+.env-name {
+  display: inline-block;
+  margin-top: 2px;
+  color: var(--t3);
   font-size: 12px;
 }
 

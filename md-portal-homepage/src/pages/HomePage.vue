@@ -153,7 +153,6 @@ async function signOut(): Promise<void> {
               <span class="pcard__ico"><PlatformIcon :code="item.code" /></span>
               <span class="pcard__nm">
                 {{ item.name }}
-                <em>{{ item.en }}</em>
               </span>
               <span class="pcard__ds">{{ item.desc }}</span>
               <span class="pcard__caps">

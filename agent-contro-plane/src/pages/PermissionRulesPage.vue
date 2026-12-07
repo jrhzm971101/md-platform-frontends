@@ -32,7 +32,6 @@ import FilterChips from '@/components/ui/FilterChips.vue';
 import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
-import AppNote from '@/components/ui/AppNote.vue';
 
 const queryClient = useQueryClient();
 
@@ -51,6 +50,8 @@ const { data: toolGroups } = useQuery({
 
 const keyword = ref('');
 const behaviorFilter = ref<'all' | PermissionBehavior>('all');
+const detailOpen = ref(false);
+const selectedRule = ref<PermissionRuleView | null>(null);
 const list = computed(() => rules.value ?? []);
 
 const chips = computed(() => [
@@ -101,10 +102,31 @@ function behaviorTone(value: PermissionBehavior): 'ok' | 'rw' | 'err' {
   return 'err';
 }
 
-function targetText(rule: PermissionRuleView): string {
-  return rule.targets
-    .map((target) => `${target.targetType === 'TOOL' ? '工具' : '工具组'} ${target.targetKey}`)
-    .join('、');
+function targetSummary(rule: PermissionRuleView): string {
+  const tools = rule.targets.filter((target) => target.targetType === 'TOOL').length;
+  const groups = rule.targets.filter((target) => target.targetType === 'TOOL_GROUP').length;
+  return [
+    tools > 0 ? `${tools} 个工具` : '',
+    groups > 0 ? `${groups} 个工具组` : '',
+  ].filter(Boolean).join(' · ') || '未绑定目标';
+}
+
+function matchSummary(rule: PermissionRuleView): string {
+  return rule.ruleContent ? '有参数条件' : '所有调用';
+}
+
+function targetTitle(target: PermissionRuleTargetRef): string {
+  if (target.targetType === 'TOOL') {
+    const tool = tools.value?.find((item) => item.name === target.targetKey);
+    return tool?.name || target.targetKey;
+  }
+  const group = toolGroups.value?.find((item) => item.groupKey === target.targetKey);
+  return group?.displayName || target.targetKey;
+}
+
+function openDetail(rule: PermissionRuleView) {
+  selectedRule.value = rule;
+  detailOpen.value = true;
 }
 
 // ==================== 编辑 ====================
@@ -146,6 +168,7 @@ function openCreate() {
 }
 
 function openEdit(rule: PermissionRuleView) {
+  detailOpen.value = false;
   editingKey.value = rule.ruleKey;
   form.value = {
     ruleKey: rule.ruleKey,
@@ -185,7 +208,7 @@ const groupOptions = computed(() =>
 const problems = computed(() => {
   const result: string[] = [];
   const key = form.value.ruleKey.trim();
-  if (!key) result.push('rule-key 不能为空');
+  if (!key) result.push('规则标识不能为空');
   else if (!/^[A-Za-z0-9_-]{1,128}$/.test(key)) {
     result.push('rule-key 只允许字母、数字、下划线、连字符，最长 128 位');
   }
@@ -274,7 +297,7 @@ async function confirmDelete(rule: PermissionRuleView) {
 <template>
   <PageHeader
     title="权限规则"
-    subtitle="定义工具调用的默认决策：允许、询问或拒绝。规则作用于 Tool/ToolGroup，不直接绑定 Agent。"
+    subtitle="管理工具调用的允许、询问与拒绝策略。"
   >
     <template #actions>
       <el-button type="primary" @click="openCreate">+ 新建规则</el-button>
@@ -283,7 +306,7 @@ async function confirmDelete(rule: PermissionRuleView) {
 
   <FilterBar :result="{ count: visible.length, total: list.length, noun: '条权限规则' }">
     <template #chips>
-      <FilterChips v-model="behaviorFilter" :items="chips" />
+      <FilterChips v-model="behaviorFilter" :items="chips" label="决策行为" />
     </template>
     <FilterField label="关键字" width="300px">
       <el-input v-model="keyword" placeholder="规则名 / 目标 / rule-content" clearable />
@@ -304,12 +327,11 @@ async function confirmDelete(rule: PermissionRuleView) {
         <el-button v-else @click="resetFilters">重置筛选</el-button>
       </template>
     </EmptyState>
-    <el-table v-else :data="visible" row-key="ruleKey">
+    <el-table v-else :data="visible" row-key="ruleKey" @row-click="openDetail">
       <el-table-column label="规则" min-width="240">
         <template #default="{ row }">
           <div class="rule-name">
             <b>{{ row.displayName }}</b>
-            <span class="mono muted">{{ row.ruleKey }}</span>
           </div>
         </template>
       </el-table-column>
@@ -320,15 +342,21 @@ async function confirmDelete(rule: PermissionRuleView) {
           </AppBadge>
         </template>
       </el-table-column>
-      <el-table-column label="目标" min-width="300">
+      <el-table-column label="关联目标" min-width="210">
         <template #default="{ row }">
-          <span :title="targetText(row)">{{ targetText(row) || '—' }}</span>
+          <button
+            type="button"
+            class="meta-summary"
+            :aria-label="`查看规则 ${row.displayName} 的关联目标`"
+            @click.stop="openDetail(row)"
+          >
+            <span>{{ targetSummary(row) }}</span>
+          </button>
         </template>
       </el-table-column>
-      <el-table-column label="参数匹配" min-width="220">
+      <el-table-column label="调用范围" width="130">
         <template #default="{ row }">
-          <span v-if="row.ruleContent" class="mono content">{{ row.ruleContent }}</span>
-          <span v-else class="muted">所有调用</span>
+          <span>{{ matchSummary(row) }}</span>
         </template>
       </el-table-column>
       <el-table-column label="状态" width="100">
@@ -343,14 +371,72 @@ async function confirmDelete(rule: PermissionRuleView) {
           <span class="muted">{{ formatRelative(row.updatedAtMs) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="140" align="right">
+      <el-table-column label="操作" width="200" align="right">
         <template #default="{ row }">
-          <el-button text size="small" @click="openEdit(row)">编辑</el-button>
-          <el-button text size="small" type="danger" @click="confirmDelete(row)">删除</el-button>
+          <el-button text size="small" @click.stop="openDetail(row)">详情</el-button>
+          <el-button text size="small" @click.stop="openEdit(row)">编辑</el-button>
+          <el-button text size="small" type="danger" @click.stop="confirmDelete(row)">删除</el-button>
         </template>
       </el-table-column>
     </el-table>
   </TableCard>
+
+  <el-drawer v-model="detailOpen" size="640px" :with-header="false" destroy-on-close>
+    <div v-if="selectedRule" class="rule-detail">
+      <header class="dw__hd">
+        <div class="dw__ttl">
+          <div class="rule-detail__title">
+            <h2>{{ selectedRule.displayName }}</h2>
+          </div>
+          <AppBadge :variant="behaviorTone(selectedRule.behavior)">
+            {{ behaviorLabel(selectedRule.behavior) }}
+          </AppBadge>
+          <AppBadge :variant="selectedRule.enabled ? 'ok' : 'off'">
+            {{ selectedRule.enabled ? '启用' : '停用' }}
+          </AppBadge>
+        </div>
+        <el-button @click="detailOpen = false">关闭</el-button>
+      </header>
+
+      <div class="dw__bd">
+        <section class="detail-section">
+          <div class="detail-section__hd">
+            <h3>关联目标</h3>
+            <span class="hint">{{ selectedRule.targets.length }} 项</span>
+          </div>
+          <div class="target-list">
+            <div
+              v-for="target in selectedRule.targets"
+              :key="`${target.targetType}:${target.targetKey}`"
+              class="target-row"
+            >
+              <AppBadge :variant="target.targetType === 'TOOL' ? 'react' : 'managed'">
+                {{ target.targetType === 'TOOL' ? '工具' : '工具组' }}
+              </AppBadge>
+              <span class="mono">{{ targetTitle(target) }}</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="detail-section">
+          <div class="detail-section__hd">
+            <h3>调用范围</h3>
+            <AppBadge :variant="selectedRule.ruleContent ? 'wait' : 'off'">
+              {{ matchSummary(selectedRule) }}
+            </AppBadge>
+          </div>
+          <pre v-if="selectedRule.ruleContent" class="rule-content">{{ selectedRule.ruleContent }}</pre>
+          <p v-else class="hint">该规则匹配目标的所有调用，不限制参数内容。</p>
+        </section>
+
+        <section class="detail-section">
+          <div class="detail-section__hd"><h3>规则说明</h3></div>
+          <p>{{ selectedRule.description || '没有填写规则说明。' }}</p>
+          <p class="hint">最近修改：{{ formatRelative(selectedRule.updatedAtMs) }}</p>
+        </section>
+      </div>
+    </div>
+  </el-drawer>
 
   <el-dialog
     v-model="dialogOpen"
@@ -361,15 +447,14 @@ async function confirmDelete(rule: PermissionRuleView) {
   >
     <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
     <el-form label-position="top" @submit.prevent>
-      <div class="form-2col">
-        <el-form-item label="rule-key" required>
+      <div class="form-2col" :class="{ 'form-2col--single': Boolean(editingKey) }">
+        <el-form-item v-if="!editingKey" label="规则标识" required>
           <el-input
             v-model="form.ruleKey"
             class="mono"
             placeholder="例如 deny-prod-delete"
             :disabled="Boolean(editingKey)"
           />
-          <div class="field-help">创建后不可修改。</div>
         </el-form-item>
         <el-form-item label="展示名" required>
           <el-input v-model="form.displayName" placeholder="例如 禁止生产环境删除" />
@@ -405,7 +490,7 @@ async function confirmDelete(rule: PermissionRuleView) {
           multiple
           filterable
           clearable
-          placeholder="选择一个或多个模型侧工具名"
+          placeholder="选择需要应用规则的工具"
           style="width: 100%"
         >
           <el-option
@@ -413,13 +498,7 @@ async function confirmDelete(rule: PermissionRuleView) {
             :key="item.value"
             :label="item.label"
             :value="item.value"
-          >
-            <span class="option-row">
-              <span>{{ item.label }}</span>
-              <span class="spacer" />
-              <span class="hint mono option-note">{{ item.note }}</span>
-            </span>
-          </el-option>
+          />
         </el-select>
       </el-form-item>
 
@@ -438,13 +517,7 @@ async function confirmDelete(rule: PermissionRuleView) {
             :label="item.label"
             :value="item.value"
             :disabled="item.disabled"
-          >
-            <span class="option-row">
-              <span>{{ item.label }}</span>
-              <span class="spacer" />
-              <span class="hint mono option-note">{{ item.note }}</span>
-            </span>
-          </el-option>
+          />
         </el-select>
       </el-form-item>
 
@@ -461,10 +534,6 @@ async function confirmDelete(rule: PermissionRuleView) {
           参数级匹配只允许绑定具体工具；包含工具组时必须留空。
         </div>
       </el-form-item>
-
-      <AppNote>
-        规则是全局资源级配置。当前页面负责配置与校验，运行期 PermissionContext 编译将在下一阶段接入。
-      </AppNote>
 
       <ul v-if="problems.length > 0" class="problems" role="alert">
         <li v-for="item in problems" :key="item">{{ item }}</li>
@@ -486,6 +555,9 @@ async function confirmDelete(rule: PermissionRuleView) {
 </template>
 
 <style scoped>
+:deep(.el-table__body tr) {
+  cursor: pointer;
+}
 .rule-name {
   display: flex;
   flex-direction: column;
@@ -497,16 +569,79 @@ async function confirmDelete(rule: PermissionRuleView) {
   font-size: 14px;
   font-weight: 600;
 }
-.content {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.rule-detail {
+  height: 100%;
+}
+.rule-detail__title {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.rule-detail__title h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.detail-section {
+  padding-top: var(--s4);
+  margin-top: var(--s4);
+  border-top: 1px solid var(--bd-soft);
+}
+.detail-section:first-child {
+  padding-top: 0;
+  margin-top: 0;
+  border-top: 0;
+}
+.detail-section__hd {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  margin-bottom: var(--s3);
+}
+.detail-section__hd h3 {
+  margin: 0;
+}
+.detail-section__hd .hint {
+  margin-left: auto;
+}
+.target-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+.target-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--bd-soft);
+  border-radius: var(--r-sm);
+  background: var(--panel-soft);
+}
+.target-row .mono {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rule-content {
+  margin: 0;
+  padding: var(--s3);
+  max-height: 280px;
+  overflow: auto;
+  border: 1px solid var(--bd-soft);
+  border-radius: var(--r-sm);
+  background: var(--panel-sunken);
+  color: var(--t1);
+  font: 12.5px/1.7 var(--mono);
+  white-space: pre-wrap;
 }
 .form-2col {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0 var(--s4);
+}
+.form-2col--single {
+  grid-template-columns: minmax(0, 1fr);
 }
 .field-help {
   margin-top: 5px;

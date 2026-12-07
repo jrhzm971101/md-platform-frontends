@@ -710,7 +710,7 @@ async function confirmRollback(version: number) {
   <div class="row breadcrumb">
     <el-button size="small" @click="router.push(backTarget.path)">← {{ backTarget.label }}</el-button>
     <span class="hint">/</span>
-    <span class="hint">{{ agentId }}</span>
+    <span class="hint">{{ draft?.agent.displayName || 'Agent 详情' }}</span>
   </div>
 
   <div v-if="isLoading" class="loading">加载中…</div>
@@ -729,8 +729,6 @@ async function confirmRollback(version: number) {
           <AppBadge :variant="isHarness ? 'harness' : 'react'">{{ draft.agent.agentType }}</AppBadge>
           <AppBadge :variant="statusTone()">{{ statusText() }}</AppBadge>
           <span class="hint mono">v{{ draft.agent.version ?? 1 }}</span>
-          <!-- agent-name 降为次要索引：路由、子 agent 引用、channel 兜底、run 记录里出现的都是它 -->
-          <span class="hint mono">{{ draft.agent.agentName }}</span>
         </div>
       </template>
       <template #actions>
@@ -779,7 +777,7 @@ async function confirmRollback(version: number) {
     </PageHeader>
 
     <AppNote v-if="!jsonAllValid" tone="warn" class="mb">
-      有 JSON 配置项还在编辑中（语法不合法）。修好之前不能保存 —— 否则那一列会被写成空。
+      部分 JSON 格式不正确，修正后才能保存。
     </AppNote>
 
     <AppNote v-if="identityProblems.length > 0" tone="warn" class="mb">
@@ -789,18 +787,13 @@ async function confirmRollback(version: number) {
     <el-tabs v-model="activeTab">
       <!-- ============ 身份 ============ -->
       <el-tab-pane label="身份" name="identity">
-        <PaneCard title="主表（md_agent）">
+        <PaneCard title="基本信息">
           <el-form label-position="top">
-            <div class="f2">
-              <el-form-item label="agent-name">
-                <el-input :model-value="draft.agent.agentName" disabled class="mono" />
-              </el-form-item>
-              <el-form-item label="类型">
-                <el-input :model-value="draft.agent.agentType" disabled class="mono" />
-              </el-form-item>
-            </div>
+            <el-form-item label="类型">
+              <el-input :model-value="draft.agent.agentType" disabled class="mono" />
+            </el-form-item>
 
-            <el-form-item label="显示名">
+            <el-form-item label="显示名" required>
               <el-input v-model="draft.agent.displayName" placeholder="例如 企微报表助手" />
             </el-form-item>
 
@@ -828,7 +821,7 @@ async function confirmRollback(version: number) {
               </el-form-item>
             </div>
 
-            <el-form-item label="参与装配">
+            <el-form-item label="启用状态">
               <el-switch v-model="draft.agent.enabled" active-text="启用" inactive-text="停用" />
             </el-form-item>
           </el-form>
@@ -837,7 +830,7 @@ async function confirmRollback(version: number) {
 
       <!-- ============ 引用 ============ -->
       <el-tab-pane label="引用" name="refs">
-        <PaneCard title="引用（md_agent_ref）">
+        <PaneCard title="能力引用">
           <template v-if="ref0">
             <div class="refs">
               <button
@@ -858,17 +851,14 @@ async function confirmRollback(version: number) {
               </button>
             </div>
 
-            <AppNote v-if="ref0.knowledges?.length" class="mt" tone="warn">
-              存在已废弃的 <b>knowledges</b> 引用，装配时不会生效。
-            </AppNote>
           </template>
           <EmptyState v-else title="这条 agent 没有引用行" />
         </PaneCard>
       </el-tab-pane>
       <!-- ============ 运行时 ============ -->
-      <el-tab-pane label="运行时" name="runtime">
+      <el-tab-pane label="运行配置" name="runtime">
         <div class="stack">
-          <PaneCard title="模型与迭代（md_agent_runtime）">
+          <PaneCard title="模型与迭代">
             <el-form v-if="rt" label-position="top">
               <div class="f2">
                 <el-form-item label="主模型（model-ref）">
@@ -885,10 +875,7 @@ async function confirmRollback(version: number) {
                       :label="item.label"
                       :value="item.value"
                       :disabled="item.disabled"
-                    >
-                      <span>{{ item.label }}</span>
-                      <span class="hint mono" style="float: right">{{ item.note }}</span>
-                    </el-option>
+                    />
                   </el-select>
                 </el-form-item>
                 <el-form-item label="兜底模型（fallback-model-ref）">
@@ -905,10 +892,7 @@ async function confirmRollback(version: number) {
                       :label="item.label"
                       :value="item.value"
                       :disabled="item.disabled"
-                    >
-                      <span>{{ item.label }}</span>
-                      <span class="hint mono" style="float: right">{{ item.note }}</span>
-                    </el-option>
+                    />
                   </el-select>
                 </el-form-item>
               </div>
@@ -1041,10 +1025,6 @@ async function confirmRollback(version: number) {
                 </el-select>
               </el-form-item>
             </el-form>
-            <AppNote class="mt">
-              规则优先级为 DENY → ASK → Tool.checkPermissions → ALLOW → PermissionMode。
-              BYPASS 只改变未命中规则时的默认行为，不会绕过显式 DENY。
-            </AppNote>
           </PaneCard>
 
           <PaneCard
@@ -1052,7 +1032,7 @@ async function confirmRollback(version: number) {
             :right="`${permissionToolCount} 个工具 · ${permissionRuleCount} 条命中`"
           >
             <div class="row mb">
-              <span class="hint">预览基于已保存的 Agent 配置编译，不执行任何工具。</span>
+              <span class="hint">查看当前生效的工具与权限结果。</span>
               <span class="spacer" />
               <router-link class="rules-link" to="/permission-rules">维护权限规则</router-link>
             </div>
@@ -1073,7 +1053,6 @@ async function confirmRollback(version: number) {
               >
                 <div class="permission-tool__hd">
                   <span class="mono strong">{{ tool.toolName }}</span>
-                  <span class="hint mono">{{ tool.beanName }}</span>
                   <span class="spacer" />
                   <AppBadge :variant="tool.directlyBound ? 'ok' : 'external'">
                     {{ tool.directlyBound ? '直接绑定' : '工具组成员' }}
@@ -1095,7 +1074,6 @@ async function confirmRollback(version: number) {
                   >
                     <div class="permission-rule__main">
                       <b>{{ rule.displayName }}</b>
-                      <span class="mono muted">{{ rule.ruleKey }}</span>
                       <span class="hint">
                         来源：{{ rule.matchSource }}
                         <template v-if="rule.ruleContent">
@@ -1156,7 +1134,6 @@ async function confirmRollback(version: number) {
                       :disabled="item.disabled"
                     >
                       <span>{{ item.label }}</span>
-                      <span class="hint mono" style="float: right">{{ item.note }}</span>
                     </el-option>
                   </el-select>
                 </el-form-item>
@@ -1213,7 +1190,6 @@ async function confirmRollback(version: number) {
                       :disabled="item.disabled"
                     >
                       <span>{{ item.label }}</span>
-                      <span class="hint mono" style="float: right">{{ item.note }}</span>
                     </el-option>
                   </el-select>
                 </el-form-item>
@@ -1306,7 +1282,7 @@ async function confirmRollback(version: number) {
       <!-- ============ 工作区（HARNESS） ============ -->
       <el-tab-pane v-if="isHarness" label="工作区" name="workspace">
         <div class="stack">
-          <PaneCard title="路径与身份（md_agent_workspace）">
+          <PaneCard title="工作区路径">
             <el-form v-if="ws" label-position="top">
               <div class="f2">
                 <el-form-item label="工作区路径（workspace-root 下）">
@@ -1439,7 +1415,7 @@ async function confirmRollback(version: number) {
 
       <!-- ============ 子 Agent（HARNESS） ============ -->
       <el-tab-pane v-if="isHarness" label="子 Agent" name="subagents">
-        <PaneCard title="子 Agent 声明（md_agent_sub_agent）" :right="`${draft.subAgents?.length ?? 0} 个`">
+        <PaneCard title="子 Agent" :right="`${draft.subAgents?.length ?? 0} 个`">
           <p v-if="(draft.subAgents?.length ?? 0) === 0" class="mt">还没有子 Agent</p>
 
           <div v-for="(row, index) in draft.subAgents ?? []" :key="index" class="sub">
@@ -1451,13 +1427,7 @@ async function confirmRollback(version: number) {
                   :key="item.name"
                   :label="item.displayName"
                   :value="item.name"
-                >
-                  <span class="row">
-                    <span>{{ item.displayName }}</span>
-                    <span class="spacer" />
-                    <span class="hint mono">{{ item.name }}</span>
-                  </span>
-                </el-option>
+                />
               </el-select>
               <el-button text @click="moveSubAgent(index, -1)">↑</el-button>
               <el-button text @click="moveSubAgent(index, 1)">↓</el-button>
@@ -1523,7 +1493,6 @@ async function confirmRollback(version: number) {
                       :disabled="item.disabled"
                     >
                       <span>{{ item.label }}</span>
-                      <span class="hint mono" style="float: right">{{ item.note }}</span>
                     </el-option>
                   </el-select>
                 </el-form-item>
@@ -1537,7 +1506,7 @@ async function confirmRollback(version: number) {
                     <el-option
                       v-for="item in tools ?? []"
                       :key="item.beanName"
-                      :label="`${item.name}（${item.beanName}）`"
+                      :label="item.name"
                       :value="item.beanName"
                     />
                   </el-select>
@@ -1599,8 +1568,6 @@ async function confirmRollback(version: number) {
             >
               <span class="row">
                 <span>{{ item.label }}</span>
-                <span class="spacer" />
-                <span v-if="item.note" class="hint mono">{{ item.note }}</span>
               </span>
             </el-option>
           </el-select>
@@ -1622,8 +1589,6 @@ async function confirmRollback(version: number) {
             >
               <span class="row">
                 <span>{{ item.label }}</span>
-                <span class="spacer" />
-                <span v-if="item.note" class="hint mono">{{ item.note }}</span>
               </span>
             </el-option>
           </el-select>
@@ -1643,9 +1608,15 @@ async function confirmRollback(version: number) {
 
 <style scoped>
 .breadcrumb {
+  flex-wrap: wrap;
   margin-bottom: var(--s4);
 }
+.breadcrumb .hint:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .badges {
+  flex-wrap: wrap;
   margin-top: 6px;
 }
 .refs {
@@ -1732,7 +1703,7 @@ async function confirmRollback(version: number) {
 }
 .toggles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
   gap: var(--s2) var(--s4);
 }
 .toggles__row {
@@ -1828,6 +1799,16 @@ async function confirmRollback(version: number) {
   .f2,
   .f3 {
     grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 900px) {
+  .sub__hd,
+  .permission-tool__hd {
+    flex-wrap: wrap;
+  }
+  .sub__name {
+    flex: 1 1 100%;
+    width: 100%;
   }
 }
 </style>

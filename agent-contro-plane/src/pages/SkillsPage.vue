@@ -229,7 +229,7 @@ function openEdit(row: SkillMetaEntity) {
  */
 const drawerProblems = computed(() => {
   const problems: string[] = [];
-  if (!meta.value?.skillName?.trim()) problems.push('skill-name 不能为空');
+  if (!meta.value?.skillName?.trim()) problems.push('Skill 标识不能为空');
   if (!meta.value?.displayName?.trim()) problems.push('显示名不能为空');
   if (!meta.value?.description?.trim()) problems.push('描述不能为空（官方内容表该列 NOT NULL）');
   if (!body.value.trim()) problems.push('SKILL.md 正文不能为空');
@@ -370,7 +370,7 @@ watch(drawerOpen, (open) => {
 
   <FilterBar :result="{ count: visible.length, total: list.length, noun: '个 Skill' }">
     <template #chips>
-      <FilterChips v-model="statusChip" :items="chips" />
+      <FilterChips v-model="statusChip" :items="chips" label="发布状态" />
     </template>
     <FilterField label="关键字" width="260px">
       <el-input v-model="keyword" placeholder="skill 名 / 展示名 / 描述" clearable />
@@ -418,7 +418,6 @@ watch(drawerOpen, (open) => {
         <AppBadge :variant="statusTone(row)">{{ statusText(row) }}</AppBadge>
       </template>
       <template #tags>
-        <span class="tag-chip mono">{{ row.skillName }}</span>
         <span v-for="tag in row.bizTags ?? []" :key="tag" class="tag-chip">{{ tag }}</span>
       </template>
     </AppCard>
@@ -463,8 +462,8 @@ watch(drawerOpen, (open) => {
         <div v-if="detailLoading" class="loading">读取正文…</div>
         <template v-else-if="meta">
           <el-form label-position="top">
-            <div class="form-2col">
-              <el-form-item label="skill-name">
+            <div class="form-2col" :class="{ 'form-2col--single': !creating }">
+              <el-form-item v-if="creating" label="Skill 标识" required>
                 <el-input
                   v-model="meta.skillName"
                   :disabled="!creating"
@@ -472,12 +471,12 @@ watch(drawerOpen, (open) => {
                   placeholder="例如 batch-audit-and-notify"
                 />
               </el-form-item>
-              <el-form-item label="展示名">
+              <el-form-item label="展示名" required>
                 <el-input v-model="meta.displayName" placeholder="例如 批量审计并通知" />
               </el-form-item>
             </div>
 
-            <el-form-item label="描述">
+            <el-form-item label="描述" required>
               <el-input v-model="meta.description" placeholder="请输入说明" />
             </el-form-item>
 
@@ -593,6 +592,9 @@ watch(drawerOpen, (open) => {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0 var(--s4);
+}
+.form-2col--single {
+  grid-template-columns: minmax(0, 1fr);
 }
 .sec {
   padding-top: var(--s4);

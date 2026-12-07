@@ -182,7 +182,7 @@ const selectedDescription = computed(() => selected.value?.description?.trim() |
 <template>
   <FilterBar :result="{ count: visible.length, total: list.length, noun: '个工具' }">
     <template #chips>
-      <FilterChips v-model="usageChip" :items="chips" />
+      <FilterChips v-model="usageChip" :items="chips" label="引用状态" />
     </template>
     <FilterField label="关键字" width="280px">
       <el-input v-model="keyword" placeholder="工具名 / 说明" clearable />
@@ -202,24 +202,12 @@ const selectedDescription = computed(() => selected.value?.description?.trim() |
     <EmptyState v-if="error" title="读不到工具目录" :hint="(error as Error).message" />
     <EmptyState
       v-else-if="visible.length === 0"
-      :title="list.length === 0 ? '没有扫到任何工具 bean' : '没有符合条件的工具'"
+      :title="list.length === 0 ? '还没有可用工具' : '没有符合条件的工具'"
     />
     <el-table v-else :data="visible" @row-click="openDetail">
       <el-table-column label="工具名" min-width="220">
         <template #default="{ row }">
           <span class="mono strong">{{ row.name }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="bean 名" min-width="240" show-overflow-tooltip>
-        <template #default="{ row }">
-          <span class="mono">{{ row.beanName }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="定义方式" width="120">
-        <template #default="{ row }">
-          <AppBadge :variant="row.kind === 'AGENT_TOOL' ? 'external' : 'react'">
-            {{ row.kind === 'AGENT_TOOL' ? 'ToolBase' : '@Tool' }}
-          </AppBadge>
         </template>
       </el-table-column>
       <el-table-column label="说明" min-width="300" show-overflow-tooltip>
@@ -232,12 +220,12 @@ const selectedDescription = computed(() => selected.value?.description?.trim() |
           <span class="mono">{{ row.parameters?.length ?? 0 }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="引用" min-width="80" align="right">
+      <el-table-column label="引用数" width="90" align="right">
         <template #default="{ row }">
           <span class="mono">{{ mountedOf(row.beanName).length }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="影响规则" min-width="100" align="right">
+      <el-table-column label="规则数" width="90" align="right">
         <template #default="{ row }">
           <button
             type="button"
@@ -258,12 +246,6 @@ const selectedDescription = computed(() => selected.value?.description?.trim() |
         <span class="mono strong">{{ selected.name }}</span>
       </header>
       <div class="dw__bd">
-        <el-form label-position="top">
-          <el-form-item label="引用时要填的值（bean 名）">
-            <el-input :model-value="selected.beanName" disabled class="mono" />
-          </el-form-item>
-        </el-form>
-
         <div class="sec">
           <div class="sec__hd"><h3>说明</h3></div>
           <pre class="doc">{{ selectedDescription }}</pre>
@@ -305,7 +287,6 @@ const selectedDescription = computed(() => selected.value?.description?.trim() |
             <div v-for="rule in affectedRulesOf(selected)" :key="rule.ruleKey" class="rule-item">
               <div class="rule-item__main">
                 <span class="strong">{{ rule.displayName }}</span>
-                <span class="mono muted">{{ rule.ruleKey }}</span>
               </div>
               <AppBadge :variant="ruleBehaviorTone(rule)">{{ ruleBehaviorLabel(rule) }}</AppBadge>
               <span class="rule-source">{{ ruleSource(rule, selected) }}</span>

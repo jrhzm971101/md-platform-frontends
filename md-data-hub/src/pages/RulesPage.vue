@@ -172,7 +172,7 @@ function triggerTone(rule: Rule): 'err' | 'wait' {
 <template>
   <PageHeader
     title="规则管理"
-    subtitle="告警规则决定「什么情况下算异常」。条件支持 AND / OR 组合，连中次数与静默期用来压制抖动和告警风暴。"
+    subtitle="配置告警触发条件与抑制策略。"
   >
     <template #actions>
       <el-button :disabled="!editable" type="primary" @click="create">新建规则</el-button>
@@ -181,7 +181,7 @@ function triggerTone(rule: Rule): 'err' | 'wait' {
 
   <FilterBar :result="{ count: visible.length, total: list.length, noun: '条规则' }">
     <template #chips>
-      <FilterChips v-model="level" :items="levelChips" />
+      <FilterChips v-model="level" :items="levelChips" label="风险级别" />
     </template>
 
     <FilterField label="关键字" width="240px">

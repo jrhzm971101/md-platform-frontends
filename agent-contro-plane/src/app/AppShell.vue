@@ -31,6 +31,7 @@ import {
   Guide,
   HomeFilled,
   Lock,
+  Menu,
   Message,
   Odometer,
   Operation,
@@ -51,8 +52,13 @@ import { readPlatformPermissions } from '@/lib/auth';
 const route = useRoute();
 const router = useRouter();
 const paletteOpen = ref(false);
+const navOpen = ref(false);
+const navButtonRef = ref<HTMLButtonElement | null>(null);
+const navPanelRef = ref<HTMLElement | null>(null);
 const platformPermissions = readPlatformPermissions();
 const sideNavGroups = computed(() => visibleNavGroups(platformPermissions));
+const NAV_FOCUS_DELAY_MS = 220;
+let navFocusTimer: number | undefined;
 
 /*
  * 平台切换抽屉。与搜索弹窗（paletteOpen）同一套路：壳里只放触发器，内容写在这一处。
@@ -221,7 +227,23 @@ function syncTab(): void {
   }
 }
 
-watch(() => route.fullPath, syncTab, { immediate: true });
+watch(
+  () => route.fullPath,
+  () => {
+    navOpen.value = false;
+    syncTab();
+  },
+  { immediate: true },
+);
+
+watch(navOpen, (open) => {
+  window.clearTimeout(navFocusTimer);
+  if (!open) return;
+  navFocusTimer = window.setTimeout(() => {
+    const firstLink = navPanelRef.value?.querySelector<HTMLElement>('.item');
+    firstLink?.focus();
+  }, NAV_FOCUS_DELAY_MS);
+});
 
 /*
  * 标签栏平时只在内存里，浏览器一旦整页刷新（dev 依赖优化、手按 F5、改 vite 配置）
@@ -268,6 +290,11 @@ const isActive = (path: string) =>
   path === '/' ? route.path === '/' : route.path === path || route.path.startsWith(`${path}/`);
 
 function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && navOpen.value) {
+    navOpen.value = false;
+    navButtonRef.value?.focus();
+    return;
+  }
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault();
     paletteOpen.value = true;
@@ -275,13 +302,27 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 onMounted(() => window.addEventListener('keydown', onKeydown));
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown);
+  window.clearTimeout(navFocusTimer);
+});
 </script>
 
 <template>
-  <div class="app">
+  <div class="app" :class="{ 'nav-open': navOpen }">
     <!-- 品牌区放在外壳左上角，和顶栏同一行 -->
     <div class="brand">
+      <button
+        ref="navButtonRef"
+        class="navtoggle"
+        type="button"
+        :aria-label="navOpen ? '关闭主导航' : '打开主导航'"
+        aria-controls="primary-nav"
+        :aria-expanded="navOpen"
+        @click="navOpen = !navOpen"
+      >
+        <el-icon :size="18"><Menu /></el-icon>
+      </button>
       <div class="logo" aria-hidden="true">
         <!-- 品牌标识：AgentScope 官方 mark，与官网左上角、以及 /favicon.svg 是同一份图形 -->
         <img src="/brand-logo.svg" alt="" />
@@ -306,9 +347,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
       </button>
     </div>
 
-    <div class="top">
+    <div class="top" :inert="navOpen">
       <!-- 顶栏只保留全局动作：搜索与门户。页面标签在下方独立成带。 -->
-      <button class="srch" type="button" @click="paletteOpen = true">
+      <button
+        class="srch"
+        type="button"
+        aria-label="搜索 Agent、工具和页面"
+        @click="paletteOpen = true"
+      >
         <el-icon :size="14"><Search /></el-icon>
         <span>搜索 agent / 工具 / MCP…</span>
         <kbd>⌘K</kbd>
@@ -327,6 +373,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
         class="portbtn"
         type="button"
         title="返回统一门户"
+        aria-label="返回统一门户"
         @click="goPortal"
       >
         <el-icon :size="14"><HomeFilled /></el-icon>
@@ -338,7 +385,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
       已打开页面的标签带。与内容区共用左边界，不跨到品牌区与侧栏上方；
       页面标题由内容区自己的 PageHeader 承担，这里不再重复。
     -->
-    <nav ref="tabsRef" class="tabs" role="tablist" aria-label="已打开页面">
+    <nav
+      ref="tabsRef"
+      class="tabs"
+      role="tablist"
+      aria-label="已打开页面"
+      :inert="navOpen"
+    >
       <div
         v-for="tab in tabs"
         :key="tab.key"
@@ -364,8 +417,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
       </div>
     </nav>
 
-    <aside class="side">
-      <nav class="nav" aria-label="主导航">
+    <button
+      class="navscrim"
+      type="button"
+      tabindex="-1"
+      aria-hidden="true"
+      @click="navOpen = false"
+    />
+    <aside class="side" aria-label="侧栏">
+      <nav id="primary-nav" ref="navPanelRef" class="nav" aria-label="主导航">
         <template v-for="group in sideNavGroups" :key="group.title || 'root'">
           <div v-if="group.title" class="grp">{{ group.title }}</div>
           <router-link
@@ -393,7 +453,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
       </div>
     </aside>
 
-    <main class="main">
+    <main class="main" :inert="navOpen">
       <!-- flush：内容区去掉内边距并交出滚动权，由页面自己管整屏布局（对话页用） -->
       <div ref="bodyRef" class="body" :class="{ flush: route.meta.flush }">
         <div class="wrap" :class="{ wide: route.meta.wide }">
@@ -459,7 +519,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
     'side tabs'
     'side main';
   height: 100vh;
+  height: 100dvh;
   background: var(--panel);
+}
+
+.navtoggle,
+.navscrim {
+  display: none;
 }
 
 /* ---------- 侧栏 ---------- */
@@ -720,8 +786,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   display: grid;
   place-items: center;
   flex: 0 0 auto;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -743,6 +809,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 .body {
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
   /* 标题区上方只留一档 20px，页尾留 40px 供滚动收尾；
      原先 32 / 80 的上下留白在大屏上会显得空。 */
   padding: var(--s5) var(--s6) var(--s8);
@@ -769,11 +836,128 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 }
 
 @media (max-width: 900px) {
+  .app {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: var(--top-h) var(--tab-h) minmax(0, 1fr);
+    grid-template-areas:
+      'brand top'
+      'tabs tabs'
+      'main main';
+  }
+  .brand {
+    gap: var(--s2);
+    padding: 0 var(--s3);
+  }
+  .brand__tx {
+    min-width: 0;
+  }
+  .brand__tx b {
+    font-size: 15px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .brand__tx em {
+    display: none;
+  }
+  .logo {
+    width: 34px;
+    height: 34px;
+  }
+  .logo img {
+    width: 22px;
+  }
+  .navtoggle {
+    display: grid;
+    place-items: center;
+    flex: 0 0 auto;
+    width: var(--ctl-h);
+    height: var(--ctl-h);
+    padding: 0;
+    border: 1px solid var(--bd);
+    border-radius: var(--r-sm);
+    background: var(--panel);
+    color: var(--t2);
+    cursor: pointer;
+  }
+  .navtoggle:hover {
+    border-color: var(--bd-strong);
+    background: var(--panel-soft);
+    color: var(--t1);
+  }
+  .switchbtn {
+    display: none;
+  }
+  .top {
+    gap: var(--s2);
+    padding: 0 var(--s3);
+  }
   .srch span {
     display: none;
   }
+  .srch kbd {
+    display: none;
+  }
   .srch {
-    width: auto;
+    width: var(--ctl-h);
+    justify-content: center;
+    padding: 0;
+    cursor: pointer;
+  }
+  .portbtn {
+    width: var(--ctl-h);
+    justify-content: center;
+    padding: 0;
+  }
+  .portbtn span {
+    display: none;
+  }
+  .tabs {
+    padding: 0 var(--s3);
+  }
+  .side {
+    position: fixed;
+    z-index: 100;
+    top: var(--top-h);
+    bottom: 0;
+    left: 0;
+    width: min(84vw, var(--side-w));
+    transform: translateX(-100%);
+    visibility: hidden;
+    box-shadow: var(--sh-pop);
+    transition:
+      transform var(--dur) var(--ease),
+      visibility var(--dur) var(--ease);
+  }
+  .nav-open .side {
+    transform: translateX(0);
+    visibility: visible;
+  }
+  .navscrim {
+    display: block;
+    position: fixed;
+    z-index: 90;
+    inset: var(--top-h) 0 0;
+    padding: 0;
+    border: 0;
+    background: rgba(11, 11, 15, 0.28);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur) var(--ease);
+  }
+  .nav-open .navscrim {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .nav {
+    padding-top: var(--s2);
+  }
+  .item {
+    height: 44px;
+    font-size: 14px;
+  }
+  .body {
+    padding: var(--s4) var(--s4) var(--s7);
   }
 }
 

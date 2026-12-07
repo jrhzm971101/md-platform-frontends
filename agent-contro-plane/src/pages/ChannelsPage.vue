@@ -672,7 +672,7 @@ const reloadMutation = useMutation({
   mutationFn: (channelId: string) => reloadChannel(channelId),
   onSuccess: (view) => {
     if (view.runtime.error) notifyFailure(new Error(view.runtime.error), '重载未成功');
-    else notifySuccess('已重新装配', `${view.channelId}：${runText(view)}`);
+    else notifySuccess('已重新装配', `${view.displayName || '渠道'}：${runText(view)}`);
     if (draft.value && draft.value.channelId === view.channelId) draft.value = toDraft(view);
     invalidateAll(view.channelId);
   },
@@ -705,7 +705,7 @@ const rollbackMutation = useMutation({
 async function confirmDelete(row: ChannelView) {
   try {
     await ElMessageBox.confirm(
-      `删除渠道「${row.channelId}」会同时删掉它的绑定规则与全部版本快照，且运行实例会被停止。`,
+      `删除渠道「${row.displayName || '未命名渠道'}」会同时删掉它的绑定规则与全部版本快照，且运行实例会被停止。`,
       '确认删除',
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
     );
@@ -741,7 +741,7 @@ function confirmRollback(version: number) {
 
   <FilterBar :result="{ count: visible.length, total: list.length, noun: '个渠道' }">
     <template #chips>
-      <FilterChips v-model="kindChip" :items="chips" />
+      <FilterChips v-model="kindChip" :items="chips" label="渠道类型" />
     </template>
     <FilterField label="关键字">
       <el-input v-model="keyword" placeholder="渠道名 / 展示名 / 兜底 Agent" clearable />
@@ -775,7 +775,6 @@ function confirmRollback(version: number) {
                  也是回调式接入时要填进平台后台的回调 URL 末段 —— 仍然要看得见，
                  但"这个渠道叫什么"才是看这张表时先要回答的问题。 -->
             <span class="strong">{{ row.displayName }}</span>
-            <span class="hint mono">{{ row.channelId }}</span>
           </div>
         </template>
       </el-table-column>
@@ -869,8 +868,8 @@ function confirmRollback(version: number) {
         <div class="sec">
           <div class="sec__hd"><h3>基础信息</h3></div>
           <el-form label-position="top">
-            <div class="grid2">
-              <el-form-item label="渠道名（channelId）">
+            <div class="grid2" :class="{ 'grid2--single': !creating }">
+              <el-form-item v-if="creating" label="渠道标识">
                 <el-input
                   v-model="draft.channelId"
                   :disabled="!creating"
@@ -1141,6 +1140,9 @@ function confirmRollback(version: number) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 0 var(--s4);
+}
+.grid2--single {
+  grid-template-columns: minmax(0, 1fr);
 }
 .grid3 {
   display: grid;

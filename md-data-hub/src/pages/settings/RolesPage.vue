@@ -195,7 +195,7 @@ async function remove(role: Role) {
 <template>
   <PageHeader
     title="角色权限"
-    subtitle="角色是权限点的集合，账号通过绑定角色获得权限。账号权限是所绑角色的并集。"
+    subtitle="管理角色与权限组合。"
   >
     <template #actions>
       <el-button :disabled="!editable" type="primary" @click="openCreate">新增角色</el-button>
@@ -204,7 +204,7 @@ async function remove(role: Role) {
 
   <FilterBar :result="{ count: visible.length, total: roles.length, noun: '个角色' }">
     <template #chips>
-      <FilterChips v-model="kind" :items="kindChips" />
+      <FilterChips v-model="kind" :items="kindChips" label="角色类型" />
     </template>
 
     <FilterField label="关键字" width="260px">

@@ -10,7 +10,7 @@ withDefaults(defineProps<{ label: string; width?: string }>(), { width: '208px' 
 </script>
 
 <template>
-  <label class="ff" :style="{ width }">
+  <label class="ff" :style="{ '--ff-width': width }">
     <span class="ff__lb">{{ label }}</span>
     <span class="ff__ctl"><slot /></span>
   </label>
@@ -21,6 +21,8 @@ withDefaults(defineProps<{ label: string; width?: string }>(), { width: '208px' 
   display: flex;
   flex-direction: column;
   gap: 5px;
+  width: var(--ff-width);
+  flex: 0 1 var(--ff-width);
   min-width: 0;
 }
 .ff__lb {
@@ -39,5 +41,12 @@ withDefaults(defineProps<{ label: string; width?: string }>(), { width: '208px' 
 .ff__ctl :deep(.el-date-editor),
 .ff__ctl :deep(.el-input-number) {
   width: 100%;
+}
+
+@media (max-width: 900px) {
+  .ff {
+    flex: 1 1 100%;
+    width: 100%;
+  }
 }
 </style>

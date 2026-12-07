@@ -191,7 +191,7 @@ function openEdit(row: PromptEntity) {
  */
 const drawerProblems = computed(() => {
   const problems: string[] = [];
-  if (!draft.value?.promptKey?.trim()) problems.push('prompt-key 不能为空');
+  if (!draft.value?.promptKey?.trim()) problems.push('提示词标识不能为空');
   if (!draft.value?.displayName?.trim()) problems.push('显示名不能为空');
   if (draft.value?.body === null) problems.push('正文不能是 null（清空正文请留空串）');
   return problems;
@@ -321,7 +321,7 @@ const bodyChars = computed(() => draft.value?.body?.length ?? 0);
 
   <FilterBar :result="{ count: visible.length, total: list.length, noun: '条 Prompt' }">
     <template #chips>
-      <FilterChips v-model="statusChip" :items="chips" />
+      <FilterChips v-model="statusChip" :items="chips" label="发布状态" />
     </template>
     <FilterField label="关键字" width="260px">
       <el-input v-model="keyword" placeholder="prompt-key / 描述 / 标签" clearable />
@@ -366,7 +366,6 @@ const bodyChars = computed(() => draft.value?.body?.length ?? 0);
       </template>
       <template #tags>
         <!-- prompt-key 降为次要索引：agent 引用它时填的是这个值，不是展示名 -->
-        <span class="tag-chip mono">{{ row.promptKey }}</span>
         <span v-for="tag in row.bizTags ?? []" :key="tag" class="tag-chip">{{ tag }}</span>
       </template>
     </AppCard>
@@ -406,7 +405,7 @@ const bodyChars = computed(() => draft.value?.body?.length ?? 0);
       <div class="dw__bd">
         <AppNote v-if="!canSave" tone="warn" class="mb">{{ drawerProblems.join('；') }}</AppNote>
         <el-form label-position="top">
-          <el-form-item label="prompt-key">
+          <el-form-item v-if="creating" label="提示词标识" required>
             <el-input
               v-model="draft.promptKey"
               :disabled="!creating"
@@ -415,7 +414,7 @@ const bodyChars = computed(() => draft.value?.body?.length ?? 0);
             />
           </el-form-item>
 
-          <el-form-item label="显示名">
+          <el-form-item label="显示名" required>
             <el-input v-model="draft.displayName" placeholder="例如 企微报表助手提示词" />
           </el-form-item>
 

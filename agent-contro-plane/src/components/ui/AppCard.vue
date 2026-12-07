@@ -3,13 +3,25 @@
  * 通用卡片：标题行右侧放徽标，底部一行说明。
  * 可点击时才给 hover 反馈 —— 不可点的卡片跟着抬手是骗人的。
  */
-defineProps<{ title?: string; description?: string; clickable?: boolean }>();
+const props = defineProps<{ title?: string; description?: string; clickable?: boolean }>();
+
+function activateByKeyboard(event: KeyboardEvent) {
+  if (!props.clickable || event.target !== event.currentTarget) return;
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  event.preventDefault();
+  (event.currentTarget as HTMLElement).click();
+}
 </script>
 
 <template>
-  <article class="card" :class="{ clickable }" :tabindex="clickable ? 0 : undefined">
+  <article
+    class="card"
+    :class="{ clickable }"
+    :tabindex="clickable ? 0 : undefined"
+    @keydown="activateByKeyboard"
+  >
     <div v-if="title" class="r1">
-      <div class="nm">{{ title }}</div>
+      <div class="nm" :title="title">{{ title }}</div>
       <slot name="badge" />
     </div>
     <div v-if="description" class="ds">{{ description }}</div>
@@ -38,6 +50,10 @@ defineProps<{ title?: string; description?: string; clickable?: boolean }>();
   border-color: var(--pri-line);
   box-shadow: var(--sh-card-hover);
 }
+.card.clickable:focus-visible {
+  outline: 2px solid var(--pri);
+  outline-offset: 2px;
+}
 .r1 {
   display: flex;
   align-items: center;
@@ -48,14 +64,15 @@ defineProps<{ title?: string; description?: string; clickable?: boolean }>();
 .nm {
   font-size: 14.5px;
   font-weight: 600;
+  line-height: 1.45;
   letter-spacing: -0.01em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
 }
 .ds {
   flex: 1;
-  min-height: 40px;
   color: var(--t2);
   font-size: 13.5px;
   line-height: 1.6;

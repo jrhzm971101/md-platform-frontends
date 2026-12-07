@@ -21,7 +21,6 @@ import FilterChips from '@/components/ui/FilterChips.vue';
 import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
-import AppNote from '@/components/ui/AppNote.vue';
 
 type RoleSection = 'platform' | 'data';
 
@@ -42,6 +41,9 @@ const RESOURCE_SECTIONS: Array<{ type: DataRoleResourceType; label: string }> = 
 const queryClient = useQueryClient();
 const section = ref<RoleSection>('platform');
 const keyword = ref('');
+const detailOpen = ref(false);
+const selectedPlatformRole = ref<AgentRole | null>(null);
+const selectedDataRole = ref<DataRole | null>(null);
 
 const {
   data: platformRoles,
@@ -152,6 +154,40 @@ function resourceCounts(role: DataRole): Array<{ type: DataRoleResourceType; cou
   })).filter((item) => item.count > 0);
 }
 
+function platformPermissionSummary(role: AgentRole): string {
+  return role.permissions.length > 0 ? `查看 ${role.permissions.length} 项权限` : '无平台权限';
+}
+
+function dataResourceSummary(role: DataRole): string {
+  const details = resourceCounts(role)
+    .map((item) => `${resourceTypeLabel(item.type)} ${item.count}`)
+    .join(' · ');
+  return details || '未绑定资源';
+}
+
+function openPlatformDetail(role: AgentRole) {
+  selectedPlatformRole.value = role;
+  selectedDataRole.value = null;
+  detailOpen.value = true;
+}
+
+function openDataDetail(role: DataRole) {
+  selectedDataRole.value = role;
+  selectedPlatformRole.value = null;
+  detailOpen.value = true;
+}
+
+function boundUserLabel(userId: number): string {
+  const member = platformMembers.value?.find((item) => item.userId === userId);
+  return member ? memberLabel(member) : `#${userId}`;
+}
+
+function resourcesOfType(role: DataRole, type: DataRoleResourceType): string[] {
+  return role.resources
+    .filter((resource) => resource.resourceType === type)
+    .map((resource) => resource.resourceKey);
+}
+
 // ==================== 数据角色编辑 ====================
 
 interface DataRoleForm {
@@ -220,7 +256,7 @@ function openEditDataRole(role: DataRole) {
 const formProblems = computed(() => {
   const result: string[] = [];
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(form.value.roleKey.trim())) {
-    result.push('数据角色编码只允许字母、数字、下划线、连字符');
+    result.push('数据角色标识只允许字母、数字、下划线、连字符');
   }
   if (!form.value.displayName.trim()) result.push('数据角色名称不能为空');
   if (RESOURCE_SECTIONS.every((item) => form.value.resources[item.type].length === 0)) {
@@ -276,7 +312,7 @@ const removeDataRole = useMutation({
 async function confirmDelete(role: DataRole) {
   try {
     await ElMessageBox.confirm(
-      `确认删除数据角色 ${role.displayName}（${role.roleKey}）？`,
+      `确认删除数据角色 ${role.displayName}？`,
       '删除数据角色',
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
     );
@@ -292,18 +328,25 @@ function resourceTypeLabel(type: DataRoleResourceType): string {
 
 function resourceOptionLabel(item: DataRoleResourceOption): string {
   const source = item.source === 'CODE_SCAN' ? '代码扫描' : item.ownerId ? `创建人 ${item.ownerId}` : '共享';
-  return `${item.displayName || item.resourceKey} · ${item.resourceKey} · ${source}`;
+  return `${item.displayName || item.resourceKey} · ${source}`;
 }
 
 function memberLabel(member: AgentMember): string {
-  return `${member.displayName || member.username} · ${member.username} · #${member.userId}`;
+  return member.displayName || member.username;
+}
+
+function resourceLabel(type: DataRoleResourceType, resourceKey: string): string {
+  const option = resourceOptions.value?.find(
+    (item) => item.resourceType === type && item.resourceKey === resourceKey,
+  );
+  return option?.displayName || resourceKey;
 }
 </script>
 
 <template>
   <PageHeader
     title="角色"
-    subtitle="平台角色来自 IAM，负责平台准入和读写能力；数据角色由 Agent 平台维护，精确控制可访问的 Agent、Prompt 和 Tool。"
+    subtitle="管理平台角色与数据角色的访问范围。"
   >
     <template #actions>
       <el-button
@@ -318,11 +361,6 @@ function memberLabel(member: AgentMember): string {
     </template>
   </PageHeader>
 
-  <AppNote>
-    <b>平台角色：</b>IAM 定义，只读展示。它决定用户能否进入 Agent 平台、能看哪些菜单、是否具备读写或审批能力。<br>
-    <b>数据角色：</b>Agent 本地定义，可增删改查。它只回答“这个角色能访问哪些 Agent、Prompt、工具”，不参与平台准入。
-  </AppNote>
-
   <FilterBar
     :result="{
       count: section === 'platform' ? platformVisible.length : dataVisible.length,
@@ -331,7 +369,7 @@ function memberLabel(member: AgentMember): string {
     }"
   >
     <template #chips>
-      <FilterChips v-model="section" :items="sectionChips" />
+      <FilterChips v-model="section" :items="sectionChips" label="角色类型" />
     </template>
     <FilterField label="关键字" width="320px">
       <el-input v-model="keyword" clearable placeholder="角色名 / 编码 / 资源" />
@@ -351,12 +389,11 @@ function memberLabel(member: AgentMember): string {
       v-else-if="platformVisible.length === 0"
       :title="platformRoles?.length ? '没有符合条件的平台角色' : 'IAM 还没有 Agent 平台角色'"
     />
-    <el-table v-else :data="platformVisible">
+    <el-table v-else :data="platformVisible" @row-click="openPlatformDetail">
       <el-table-column label="平台角色" min-width="220">
         <template #default="{ row }">
           <div class="role-name">
             <b>{{ row.name }}</b>
-            <span class="mono">{{ row.code }}</span>
           </div>
         </template>
       </el-table-column>
@@ -372,14 +409,16 @@ function memberLabel(member: AgentMember): string {
           </AppBadge>
         </template>
       </el-table-column>
-      <el-table-column label="平台权限" min-width="350">
+      <el-table-column label="平台权限" min-width="180">
         <template #default="{ row }">
-          <div class="tags">
-            <AppBadge v-for="permission in row.permissions" :key="permission.id" variant="off">
-              {{ permission.code }}
-            </AppBadge>
-            <span v-if="row.permissions.length === 0" class="muted">无权限</span>
-          </div>
+          <button
+            type="button"
+            class="meta-summary"
+            :aria-label="`查看角色 ${row.name} 的平台权限`"
+            @click.stop="openPlatformDetail(row)"
+          >
+            <span>{{ platformPermissionSummary(row) }}</span>
+          </button>
         </template>
       </el-table-column>
       <el-table-column label="说明" min-width="220" show-overflow-tooltip>
@@ -392,6 +431,11 @@ function memberLabel(member: AgentMember): string {
           <AppBadge :variant="row.status === 1 ? 'ok' : 'err'">
             {{ row.status === 1 ? '启用' : '停用' }}
           </AppBadge>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="100" align="right">
+        <template #default="{ row }">
+          <el-button link type="primary" @click.stop="openPlatformDetail(row)">详情</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -408,47 +452,29 @@ function memberLabel(member: AgentMember): string {
         <el-button type="primary" @click="openCreateDataRole">新建数据角色</el-button>
       </template>
     </EmptyState>
-    <el-table v-else :data="dataVisible">
+    <el-table v-else :data="dataVisible" @row-click="openDataDetail">
       <el-table-column label="数据角色" min-width="220">
         <template #default="{ row }">
           <div class="role-name">
             <b>{{ row.displayName }}</b>
-            <span class="mono">{{ row.roleKey }}</span>
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="资源分布" min-width="260">
+      <el-table-column label="资源概览" min-width="300">
         <template #default="{ row }">
-          <div class="tags">
-            <AppBadge
-              v-for="item in resourceCounts(row)"
-              :key="item.type"
-              variant="off"
-            >
-              {{ resourceTypeLabel(item.type) }} {{ item.count }}
-            </AppBadge>
-          </div>
+          <button
+            type="button"
+            class="meta-summary"
+            :aria-label="`查看数据角色 ${row.displayName} 的资源范围`"
+            @click.stop="openDataDetail(row)"
+          >
+            <span>{{ dataResourceSummary(row) }}</span>
+          </button>
         </template>
       </el-table-column>
       <el-table-column label="绑定用户" width="100" align="right">
         <template #default="{ row }">
           <span class="mono">{{ row.userIds.length }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="资源范围" min-width="330">
-        <template #default="{ row }">
-          <div class="tags">
-            <AppBadge
-              v-for="resource in row.resources.slice(0, 8)"
-              :key="`${resource.resourceType}:${resource.resourceKey}`"
-              variant="off"
-            >
-              {{ resourceTypeLabel(resource.resourceType) }} · {{ resource.resourceKey }}
-            </AppBadge>
-            <span v-if="row.resources.length > 8" class="muted">
-              +{{ row.resources.length - 8 }} 项
-            </span>
-          </div>
         </template>
       </el-table-column>
       <el-table-column label="状态" width="90">
@@ -458,24 +484,127 @@ function memberLabel(member: AgentMember): string {
           </AppBadge>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="140" align="right">
+      <el-table-column label="操作" width="190" align="right">
         <template #default="{ row }">
-          <el-button link type="primary" @click="openEditDataRole(row)">编辑</el-button>
-          <el-button link type="danger" @click="confirmDelete(row)">删除</el-button>
+          <el-button link type="primary" @click.stop="openDataDetail(row)">详情</el-button>
+          <el-button link type="primary" @click.stop="openEditDataRole(row)">编辑</el-button>
+          <el-button link type="danger" @click.stop="confirmDelete(row)">删除</el-button>
         </template>
       </el-table-column>
     </el-table>
   </TableCard>
 
+  <el-drawer v-model="detailOpen" size="720px" :with-header="false" destroy-on-close>
+    <div v-if="selectedPlatformRole" class="role-detail">
+      <header class="dw__hd">
+        <div class="dw__ttl">
+          <div class="role-detail__title">
+            <h2>{{ selectedPlatformRole.name }}</h2>
+          </div>
+          <AppBadge :variant="roleCategory(selectedPlatformRole).tone">
+            {{ roleCategory(selectedPlatformRole).label }}
+          </AppBadge>
+          <AppBadge :variant="selectedPlatformRole.status === 1 ? 'ok' : 'err'">
+            {{ selectedPlatformRole.status === 1 ? '启用' : '停用' }}
+          </AppBadge>
+        </div>
+        <el-button @click="detailOpen = false">关闭</el-button>
+      </header>
+      <div class="dw__bd">
+        <section class="detail-section">
+          <div class="detail-section__hd"><h3>角色说明</h3></div>
+          <p>{{ selectedPlatformRole.description || '没有填写角色说明。' }}</p>
+          <p class="hint">平台能力：{{ platformAccess(selectedPlatformRole) }}</p>
+        </section>
+        <section class="detail-section">
+          <div class="detail-section__hd">
+            <h3>平台权限</h3>
+            <span class="hint">{{ selectedPlatformRole.permissions.length }} 项</span>
+          </div>
+          <div v-if="selectedPlatformRole.permissions.length" class="permission-list">
+            <div
+              v-for="permission in selectedPlatformRole.permissions"
+              :key="permission.id"
+              class="permission-row"
+            >
+              <b>{{ permission.name }}</b>
+            </div>
+          </div>
+          <p v-else class="hint">该角色没有平台权限。</p>
+        </section>
+      </div>
+    </div>
+
+    <div v-else-if="selectedDataRole" class="role-detail">
+      <header class="dw__hd">
+        <div class="dw__ttl">
+          <div class="role-detail__title">
+            <h2>{{ selectedDataRole.displayName }}</h2>
+          </div>
+          <AppBadge :variant="selectedDataRole.enabled ? 'ok' : 'err'">
+            {{ selectedDataRole.enabled ? '启用' : '停用' }}
+          </AppBadge>
+        </div>
+        <el-button @click="detailOpen = false">关闭</el-button>
+      </header>
+      <div class="dw__bd">
+        <section class="detail-section">
+          <div class="detail-section__hd"><h3>角色说明</h3></div>
+          <p>{{ selectedDataRole.description || '没有填写角色说明。' }}</p>
+        </section>
+        <section class="detail-section">
+          <div class="detail-section__hd">
+            <h3>资源范围</h3>
+            <span class="hint">{{ selectedDataRole.resources.length }} 项</span>
+          </div>
+          <div class="resource-groups">
+            <div
+              v-for="item in RESOURCE_SECTIONS"
+              v-show="resourcesOfType(selectedDataRole, item.type).length > 0"
+              :key="item.type"
+              class="resource-group"
+            >
+              <div class="resource-group__hd">
+                <b>{{ item.label }}</b>
+                <span class="hint">{{ resourcesOfType(selectedDataRole, item.type).length }}</span>
+              </div>
+              <div class="row wrap">
+                <span
+                  v-for="resourceKey in resourcesOfType(selectedDataRole, item.type)"
+                  :key="resourceKey"
+                  class="tag-chip mono"
+                >{{ resourceLabel(item.type, resourceKey) }}</span>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section class="detail-section">
+          <div class="detail-section__hd">
+            <h3>绑定用户</h3>
+            <span class="hint">{{ selectedDataRole.userIds.length }} 人</span>
+          </div>
+          <div v-if="selectedDataRole.userIds.length" class="user-list">
+            <span
+              v-for="userId in selectedDataRole.userIds"
+              :key="userId"
+              class="tag-chip"
+            >{{ boundUserLabel(userId) }}</span>
+          </div>
+          <p v-else class="hint">没有绑定用户。</p>
+        </section>
+      </div>
+    </div>
+  </el-drawer>
+
   <el-dialog
     v-model="dialogOpen"
-    :title="editing ? `编辑数据角色 · ${editing.roleKey}` : '新建数据角色'"
+    :title="editing ? `编辑数据角色 · ${editing.displayName}` : '新建数据角色'"
     width="760px"
     destroy-on-close
   >
     <el-form label-position="top">
-      <div class="form-grid">
-        <el-form-item label="角色编码" required>
+      <div class="form-grid" :class="{ 'form-grid--single': Boolean(editing) }">
+        <el-form-item v-if="!editing" label="角色标识" required>
           <el-input
             v-model="form.roleKey"
             :disabled="Boolean(editing)"
@@ -520,9 +649,6 @@ function memberLabel(member: AgentMember): string {
           </div>
         </div>
       </el-form-item>
-      <p class="resource-hint">
-        Tool 和 Middleware 是代码扫描资源，普通用户默认不可见；只有在这里显式绑定后，才由数据角色授予访问。
-      </p>
       <el-form-item label="绑定用户">
         <el-select
           v-model="form.userIds"
@@ -557,10 +683,97 @@ function memberLabel(member: AgentMember): string {
 </template>
 
 <style scoped>
+:deep(.el-table__body tr) {
+  cursor: pointer;
+}
 .role-name {
   display: flex;
   flex-direction: column;
   gap: 3px;
+}
+
+.role-detail {
+  height: 100%;
+}
+
+.role-detail__title {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.role-detail__title h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.detail-section {
+  padding-top: var(--s4);
+  margin-top: var(--s4);
+  border-top: 1px solid var(--bd-soft);
+}
+
+.detail-section:first-child {
+  padding-top: 0;
+  margin-top: 0;
+  border-top: 0;
+}
+
+.detail-section__hd {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  margin-bottom: var(--s3);
+}
+
+.detail-section__hd h3 {
+  margin: 0;
+}
+
+.detail-section__hd .hint {
+  margin-left: auto;
+}
+
+.permission-list,
+.resource-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+}
+
+.permission-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s3);
+  padding: 10px 12px;
+  border: 1px solid var(--bd-soft);
+  border-radius: var(--r-sm);
+  background: var(--panel-soft);
+}
+
+.permission-row b {
+  color: var(--t1);
+  font-size: 13px;
+}
+
+.resource-group {
+  padding: 12px;
+  border: 1px solid var(--bd-soft);
+  border-radius: var(--r-md);
+}
+
+.resource-group__hd {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-bottom: var(--s2);
+}
+
+.user-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
 }
 .role-name b {
   font-size: 13.5px;
@@ -578,6 +791,9 @@ function memberLabel(member: AgentMember): string {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: var(--s4);
+}
+.form-grid--single {
+  grid-template-columns: minmax(0, 1fr);
 }
 .form-error {
   margin: 0;

@@ -197,7 +197,7 @@ const sectionLabel = (template: ReportTemplate) =>
 <template>
   <PageHeader
     title="报表模板配置"
-    subtitle="模板决定一份报表包含哪些章节以及渲染顺序。周期与接收人在「定时推送报表」里配置。"
+    subtitle="维护报表章节与渲染顺序。"
   >
     <template #actions>
       <el-button :disabled="!editable" type="primary" @click="openCreate">新建模板</el-button>
@@ -206,7 +206,7 @@ const sectionLabel = (template: ReportTemplate) =>
 
   <FilterBar :result="{ count: visible.length, total: list.length, noun: '个模板' }">
     <template #chips>
-      <FilterChips v-model="category" :items="categoryChips" />
+      <FilterChips v-model="category" :items="categoryChips" label="模板分类" />
     </template>
 
     <FilterField label="关键字" width="240px">

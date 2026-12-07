@@ -224,7 +224,7 @@ function duplicate(row: IndicatorSummary) {
 <template>
   <PageHeader
     title="指标字典库"
-    subtitle="全平台指标的唯一口径来源。指标一旦被规则引用，改口径会直接影响告警判断，因此所有修改都按草稿流程走。"
+    subtitle="维护指标定义、口径与趋势。"
   >
     <template #actions>
       <el-button @click="reset">重置筛选</el-button>
@@ -234,7 +234,7 @@ function duplicate(row: IndicatorSummary) {
 
   <FilterBar :result="{ count: visible.length, total: list.length, noun: '个指标' }">
     <template #chips>
-      <FilterChips v-model="type" :items="typeChips" />
+      <FilterChips v-model="type" :items="typeChips" label="指标类型" />
     </template>
     <FilterField label="关键字" width="240px">
       <el-input v-model="keyword" placeholder="指标名 / 宽表 / 标签" clearable />
@@ -256,7 +256,7 @@ function duplicate(row: IndicatorSummary) {
 
   <TableCard title="指标清单" :count="visible.length" :loading="isLoading">
     <template #actions>
-      <span class="hint">点击行查看口径、血缘与近 7 天走势</span>
+      <span class="hint">点击查看指标详情</span>
     </template>
 
     <EmptyState
@@ -326,7 +326,7 @@ function duplicate(row: IndicatorSummary) {
     </el-table>
 
     <template #footer>
-      指标口径由数据团队维护；新增的指标默认是「草稿」，需审核发布后才能被告警规则引用。
+      新增指标发布后可供告警规则使用。
     </template>
   </TableCard>
 
@@ -369,7 +369,7 @@ function duplicate(row: IndicatorSummary) {
         <FilterField label="口径 SQL 路径" width="100%">
           <el-input v-model="form.sql" placeholder="etl/ug/reg_success_rate.sql" />
           <span v-if="form.id" class="hint">
-            编辑只允许换目录：脚本名就是指标编码，改了服务端会拒绝
+            编辑时仅可调整目录
           </span>
         </FilterField>
       </div>

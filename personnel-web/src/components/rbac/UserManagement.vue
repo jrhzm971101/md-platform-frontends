@@ -267,6 +267,15 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function globalRoleLabel(role: string): string {
+  const labels: Record<string, string> = {
+    SUPER_ADMIN: '超级管理员',
+    ADMIN: '全局管理员',
+    VIEWER: '普通用户',
+  };
+  return labels[role] ?? '普通用户';
+}
+
 watch(
   () => props.platform,
   () => {
@@ -281,9 +290,7 @@ onMounted(load);
 <template>
   <section class="rbac-header">
     <div>
-      <p class="rbac-kicker">GLOBAL DIRECTORY</p>
       <h1>用户与平台成员</h1>
-      <p>用户主数据由 Personnel 维护；进入业务平台前，需要先成为该平台成员并分配角色。</p>
     </div>
     <div class="rbac-actions">
       <label class="search-box">
@@ -304,8 +311,8 @@ onMounted(load);
       <em>{{ filteredUsers.length }} / {{ users.length }}</em>
     </div>
     <div v-if="loading" class="loading">正在加载用户…</div>
-    <div v-else class="table-wrap">
-      <table class="rbac-table">
+    <div v-else class="table-wrap user-table-wrap">
+      <table class="rbac-table user-table">
         <thead>
           <tr>
             <th>用户</th>
@@ -320,17 +327,17 @@ onMounted(load);
             <td>
               <div class="user-cell">
                 <span class="user-cell__av">{{ user.displayName.slice(0, 1).toUpperCase() }}</span>
-                <span><b>{{ user.displayName }}</b><em>@{{ user.username }}</em></span>
+                <span><b>{{ user.displayName }}</b></span>
               </div>
             </td>
-            <td><span class="tag-chip">{{ user.role }}</span></td>
-            <td>
+            <td data-label="全局身份"><span class="tag-chip">{{ globalRoleLabel(user.role) }}</span></td>
+            <td data-label="状态">
               <span class="state" :class="user.status === 1 ? 'state--ok' : 'state--off'">
                 {{ user.status === 1 ? '启用' : '禁用' }}
               </span>
             </td>
-            <td class="mono muted">{{ formatTime(user.createdAt) }}</td>
-            <td class="right action-cell">
+            <td class="mono muted" data-label="创建时间">{{ formatTime(user.createdAt) }}</td>
+            <td class="right action-cell" data-label="操作">
               <button class="btn btn--text" type="button" @click="openMembership(user)">
                 平台权限
               </button>
@@ -373,12 +380,12 @@ onMounted(load);
       <label class="field">
         <span class="field__label">全局身份</span>
         <select v-model="createForm.role" class="input">
-          <option value="VIEWER">VIEWER · 普通用户</option>
-          <option v-if="isSuperAdmin" value="ADMIN">ADMIN · 全局管理员</option>
-          <option v-if="isSuperAdmin" value="SUPER_ADMIN">SUPER_ADMIN · 超级管理员</option>
+          <option value="VIEWER">普通用户</option>
+          <option v-if="isSuperAdmin" value="ADMIN">全局管理员</option>
+          <option v-if="isSuperAdmin" value="SUPER_ADMIN">超级管理员</option>
         </select>
       </label>
-      <p class="hint">普通用户仍需加入业务平台并分配平台角色，才能使用平台能力。</p>
+      <p class="hint">创建后请为用户分配平台角色。</p>
     </form>
     <template #footer>
       <button class="btn btn--ghost" type="button" @click="createOpen = false">取消</button>
@@ -417,7 +424,7 @@ onMounted(load);
       <span class="field__label">为 {{ editing?.displayName }} 设置新密码 *</span>
       <input v-model="passwordForm.password" class="input" type="password" autocomplete="new-password" />
     </label>
-    <p class="hint">重置后权限版本会递增，旧访问票会逐步失效。</p>
+    <p class="hint">重置后用户需要重新登录。</p>
     <template #footer>
       <button class="btn btn--ghost" type="button" @click="passwordOpen = false">取消</button>
       <button class="btn btn--primary" type="button" :disabled="saving" @click="submitPassword">
@@ -434,7 +441,7 @@ onMounted(load);
   >
     <div class="membership-head">
       <div>
-        <span class="tag-chip">{{ platform }}</span>
+        <span class="tag-chip">当前平台</span>
         <h3>{{ isMember ? '当前平台成员' : '尚未加入该平台' }}</h3>
       </div>
       <span class="state" :class="isMember ? 'state--ok' : 'state--off'">
@@ -450,12 +457,12 @@ onMounted(load);
         <input v-model="membershipRoleCodes" type="checkbox" :value="role.code" />
         <span>
           <b>{{ role.name }}</b>
-          <em>{{ role.code }} · {{ role.permissions.length }} 项权限</em>
+          <em>{{ role.permissions.length }} 项权限</em>
         </span>
       </label>
       <p v-if="!roles.length" class="hint">当前平台还没有可用角色。</p>
     </fieldset>
-    <p v-else class="notice notice--info">缺少当前平台的 `access:role:manage` 权限，只能查看成员关系，不能分配角色。</p>
+    <p v-else class="notice notice--info">当前账号只能查看成员关系，不能分配角色。</p>
 
     <dl v-if="access" class="access-summary">
       <div>

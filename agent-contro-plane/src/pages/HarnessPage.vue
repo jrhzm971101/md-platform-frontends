@@ -161,12 +161,12 @@ const { data: toolGroups } = useQuery({
 const problems = computed(() => {
   const list: string[] = [];
   const name = form.value.agentName.trim();
-  if (!name) list.push('agent-name 不能为空');
+  if (!name) list.push('Agent 标识不能为空');
   else if (!/^[A-Za-z0-9_-]+$/.test(name)) {
     // 带点、斜杠的名字会成为 URL 路径的一部分，后端路径参数会被截断
-    list.push('agent-name 只允许字母、数字、下划线、连字符');
+    list.push('Agent 标识只允许字母、数字、下划线、连字符');
   }
-  if ((agents.value ?? []).some((row) => row.agentName === name)) list.push('agent-name 已存在');
+  if ((agents.value ?? []).some((row) => row.agentName === name)) list.push('Agent 标识已存在');
   // 展示名必填，与 Agents 页同规则（后端 validateAgentContent 也拦）。
   if (!form.value.displayName.trim()) list.push('显示名不能为空');
   if (!form.value.workspacePath.trim()) list.push('工作区路径必填（HARNESS 会读写它）');
@@ -407,7 +407,6 @@ function handleCardCommand(command: unknown) {
       </template>
       <template #tags>
         <!-- agent-name 降为次要索引：子 agent / channel 兜底 / 日志里引用的都是它 -->
-        <span class="tag-chip mono">{{ row.agentName }}</span>
         <span v-if="row.toolGroupKeys?.length" class="tag-chip">工具组 {{ row.toolGroupKeys.length }}</span>
         <span v-if="row.category" class="tag-chip">{{ row.category }}</span>
         <span v-for="tag in row.bizTags ?? []" :key="tag" class="tag-chip">{{ tag }}</span>
@@ -439,7 +438,7 @@ function handleCardCommand(command: unknown) {
 
   <el-dialog v-model="dialogOpen" title="新建 Harness Agent" width="720px" destroy-on-close>
     <el-form label-position="top">
-      <el-form-item label="agent-name">
+      <el-form-item label="Agent 标识">
         <el-input v-model="form.agentName" class="mono" placeholder="例如 workwx_batch_agent" />
       </el-form-item>
 
@@ -463,11 +462,7 @@ function handleCardCommand(command: unknown) {
               :label="item.displayName"
               :value="item.promptKey"
             >
-              <span class="row">
-                <span>{{ item.displayName }}</span>
-                <span class="spacer" />
-                <span class="hint mono">{{ item.promptKey }}</span>
-              </span>
+              <span>{{ item.displayName }}</span>
             </el-option>
           </el-select>
         </el-form-item>
@@ -553,11 +548,7 @@ function handleCardCommand(command: unknown) {
             :value="item.groupKey"
             :disabled="!item.enabled"
           >
-            <span class="row">
               <span>{{ item.displayName }}</span>
-              <span class="spacer" />
-              <span class="hint mono">{{ item.groupKey }} · {{ item.skillName }}</span>
-            </span>
           </el-option>
         </el-select>
       </el-form-item>

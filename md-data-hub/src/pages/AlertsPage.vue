@@ -205,7 +205,7 @@ function statusText(row: AlertEvent) {
 <template>
   <PageHeader
     title="数据异常报警"
-    subtitle="同一规则在短时间内的重复触发会累加命中次数，而不是生成新事件 —— 这样列表里看到的是「几个问题」而不是「几次抖动」。"
+    subtitle="查看平台活动告警及处理状态。"
   >
     <template #actions>
       <el-button :loading="batchAiLoading" :disabled="selected.length === 0" @click="batchAnalyze">
@@ -219,21 +219,13 @@ function statusText(row: AlertEvent) {
 
   <FilterBar :result="{ count: visible.length, total: scoped.length, noun: '条告警' }">
     <template #chips>
-      <div class="tabs">
-        <button
-          v-for="item in tabs"
-          :key="item.key"
-          type="button"
-          class="tab"
-          :class="{ on: tab === item.key }"
-          @click="tab = item.key as typeof tab"
-        >
-          {{ item.label }}
-          <span class="tab__n">{{ item.count }}</span>
-        </button>
-      </div>
-      <div class="tabs__sep" />
-      <FilterChips v-model="level" :items="levelChips" />
+      <FilterChips
+        :model-value="tab"
+        :items="tabs"
+        label="告警范围"
+        @update:model-value="tab = $event as typeof tab"
+      />
+      <FilterChips v-model="level" :items="levelChips" label="告警级别" />
     </template>
 
     <FilterField label="关键字" width="300px">

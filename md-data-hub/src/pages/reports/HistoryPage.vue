@@ -174,7 +174,7 @@ const FORMATS: Array<{ value: 'all' | ReportRecord['format']; label: string }> =
 <template>
   <PageHeader
     title="历史报表检索"
-    subtitle="已生成的报表都在这里，含失败记录与失败原因。报表文件默认保留 90 天。"
+    subtitle="查看已生成的报表与执行结果。"
   >
     <template #actions>
       <el-button type="primary" @click="router.push('/reports/quick')">生成新报表</el-button>
@@ -183,7 +183,7 @@ const FORMATS: Array<{ value: 'all' | ReportRecord['format']; label: string }> =
 
   <FilterBar :result="{ count: visible.length, total: list.length, noun: '份报表' }">
     <template #chips>
-      <FilterChips v-model="status" :items="statusChips" />
+      <FilterChips v-model="status" :items="statusChips" label="生成状态" />
     </template>
 
     <FilterField label="关键字" width="230px">

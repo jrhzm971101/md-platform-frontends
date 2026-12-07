@@ -1,77 +1,72 @@
 <script setup lang="ts">
-/*
- * 分段选择 chips：用于「全部 / 某个维度」这种三元以内的切换。
- * 当前项用浅紫底 + 深紫字，不用实心主色 —— 它只是筛选器，不是主操作。
- */
 export interface ChipItem {
   key: string;
   label: string;
   count?: number;
 }
 
-defineProps<{ items: ChipItem[]; modelValue: string }>();
+withDefaults(defineProps<{ items: ChipItem[]; modelValue: string; label?: string }>(), {
+  label: '筛选',
+});
 defineEmits<{ 'update:modelValue': [value: string] }>();
 </script>
 
 <template>
-  <div class="chips">
-    <button
-      v-for="item in items"
-      :key="item.key"
-      type="button"
-      class="chip"
-      :class="{ on: item.key === modelValue }"
-      @click="$emit('update:modelValue', item.key)"
+  <label class="filter-select">
+    <span class="filter-select__label">{{ label }}</span>
+    <el-select
+      :model-value="modelValue"
+      :aria-label="label"
+      @update:model-value="$emit('update:modelValue', $event)"
     >
-      {{ item.label }}
-      <span v-if="item.count !== undefined" class="chip__n">{{ item.count }}</span>
-    </button>
-  </div>
+      <el-option
+        v-for="item in items"
+        :key="item.key"
+        :label="item.label"
+        :value="item.key"
+      >
+        <span class="option">
+          <span>{{ item.label }}</span>
+          <span v-if="item.count !== undefined" class="option__count">{{ item.count }}</span>
+        </span>
+      </el-option>
+    </el-select>
+  </label>
 </template>
 
 <style scoped>
-.chips {
+.filter-select {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 200px;
+  min-width: 0;
+}
+.filter-select__label {
+  color: var(--t2);
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+}
+.filter-select :deep(.el-select) {
+  width: 100%;
+}
+.option {
   display: flex;
   align-items: center;
-  gap: var(--s1);
-  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--s2);
 }
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 12px;
-  border: 1px solid transparent;
-  border-radius: var(--r-md);
-  background: none;
-  color: var(--t2);
-  font-family: inherit;
-  font-size: 13.5px;
-  cursor: pointer;
-  transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease);
-}
-.chip:hover {
-  background: var(--panel-tint);
-  color: var(--t1);
-}
-.chip.on {
-  background: var(--pri-soft);
-  color: var(--pri-ink);
-  font-weight: 600;
-}
-.chip__n {
-  padding: 0 5px;
-  border-radius: var(--r-xs);
-  background: var(--panel-tint);
+.option__count {
   color: var(--t3);
   font-size: 11.5px;
-  font-weight: 600;
-  line-height: 18px;
   font-variant-numeric: tabular-nums;
 }
-.chip.on .chip__n {
-  background: var(--panel);
-  color: var(--pri-ink);
+@media (max-width: 900px) {
+  .filter-select {
+    flex: 1 1 100%;
+    width: 100%;
+  }
 }
 </style>

@@ -324,7 +324,7 @@ watch(drawerOpen, (open) => {
 
   <FilterBar :result="{ count: visible.length, total: list.length, noun: '个服务' }">
     <template #chips>
-      <FilterChips v-model="stateChip" :items="chips" />
+      <FilterChips v-model="stateChip" :items="chips" label="服务状态" />
     </template>
     <FilterField label="关键字" width="260px">
       <el-input v-model="keyword" placeholder="服务名 / 端点 / 描述" clearable />
@@ -375,7 +375,6 @@ watch(drawerOpen, (open) => {
       </template>
       <template #tags>
         <!-- server-name 降为次要索引：agent 的 mcp-names 引用它时填的是这个值 -->
-        <span class="tag-chip mono">{{ row.serverName }}</span>
         <span v-for="tag in row.bizTags ?? []" :key="tag" class="tag-chip">{{ tag }}</span>
       </template>
     </AppCard>
@@ -416,11 +415,11 @@ watch(drawerOpen, (open) => {
 
       <div class="dw__bd">
         <AppNote v-if="!canSave" tone="warn" class="mb">
-          必填项还没填完：server-name / 显示名 / 端点 URL。
+          请填写服务名称、显示名和端点 URL。
         </AppNote>
         <el-form label-position="top">
-          <div class="form-2col">
-            <el-form-item label="server-name">
+          <div class="form-2col" :class="{ 'form-2col--single': !creating }">
+            <el-form-item v-if="creating" label="服务标识">
               <el-input
                 v-model="draft.serverName"
                 :disabled="!creating"
@@ -595,6 +594,9 @@ watch(drawerOpen, (open) => {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0 var(--s4);
+}
+.form-2col--single {
+  grid-template-columns: minmax(0, 1fr);
 }
 .sec {
   padding-top: var(--s4);

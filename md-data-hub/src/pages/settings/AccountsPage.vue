@@ -229,7 +229,7 @@ function impersonate(account: Account) {
 <template>
   <PageHeader
     title="账号管理"
-    subtitle="账号通过绑定角色获得权限。停用会立刻阻断登录但保留角色绑定，删除则彻底移除。"
+    subtitle="管理账号、角色与访问状态。"
   >
     <template #actions>
       <el-button :disabled="!editable" type="primary" @click="openCreate">新增账号</el-button>
@@ -265,7 +265,7 @@ function impersonate(account: Account) {
 
   <FilterBar :result="{ count: visible.length, total: list.length, noun: '个账号' }">
     <template #chips>
-      <FilterChips v-model="status" :items="statusChips" @update:model-value="onFilterChange" />
+      <FilterChips v-model="status" :items="statusChips" label="账号状态" @update:model-value="onFilterChange" />
     </template>
 
     <FilterField label="关键字" width="240px">

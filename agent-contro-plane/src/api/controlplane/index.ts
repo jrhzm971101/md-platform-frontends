@@ -42,6 +42,7 @@ import type {
   ManagedGateway,
   PermissionRuleUpsert,
   PermissionRuleView,
+  PageResult,
   PromptEntity,
   PublishResult,
   ResourceVersionInfo,
@@ -70,6 +71,9 @@ import type {
   WorkspaceDirView,
   WorkspaceFileView,
   WorkspaceMigrationResult,
+  WorkspaceRuntimeDirView,
+  WorkspaceRuntimeFileView,
+  WorkspaceRuntimeSessionRow,
   WorkspaceUserRow,
 } from './types';
 
@@ -90,6 +94,25 @@ function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
     headers: { 'X-Operator': OPERATOR },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+}
+
+/** 下拉候选等必须拿全量的场景：显式逐页拉取，而不是让页面偷偷退化成一次全表查询。 */
+async function allPages<T>(
+  path: string,
+  query: Record<string, string | number | boolean | undefined | null> = {},
+): Promise<T[]> {
+  const items: T[] = [];
+  let page = 1;
+  const size = 100;
+  while (true) {
+    const result = await request<PageResult<T>>(
+      'GET',
+      buildUrl(path, { ...query, page, size }),
+    );
+    items.push(...result.items);
+    if (items.length >= result.total || result.items.length === 0) return items;
+    page += 1;
+  }
 }
 
 const enc = encodeURIComponent;
@@ -126,7 +149,15 @@ export function violationsOf(error: unknown): string[] {
 // Prompt（md_prompt）
 // ==================================================================================
 
-export const listPrompts = () => request<PromptEntity[]>('GET', '/api/resources/prompts');
+export const listPromptsPage = (query: {
+  keyword?: string;
+  status?: string;
+  ownerAgent?: string;
+  page?: number;
+  size?: number;
+} = {}) => request<PageResult<PromptEntity>>('GET', buildUrl('/api/resources/prompts', query));
+
+export const listPrompts = () => allPages<PromptEntity>('/api/resources/prompts');
 
 export const getPrompt = (key: string) => request<PromptEntity>('GET', `/api/resources/prompts/${enc(key)}`);
 
@@ -156,7 +187,16 @@ export const promptVersions = (key: string) =>
 // ==================================================================================
 
 /** 列表只回治理元数据；正文要回查官方表，列表页不需要。 */
-export const listSkills = () => request<SkillMetaEntity[]>('GET', '/api/resources/skills');
+export const listSkillsPage = (query: {
+  keyword?: string;
+  status?: string;
+  ownerAgent?: string;
+  orphan?: boolean;
+  page?: number;
+  size?: number;
+} = {}) => request<PageResult<SkillMetaEntity>>('GET', buildUrl('/api/resources/skills', query));
+
+export const listSkills = () => allPages<SkillMetaEntity>('/api/resources/skills');
 
 export const getSkill = (name: string) => request<SkillDetail>('GET', `/api/resources/skills/${enc(name)}`);
 
@@ -184,7 +224,16 @@ export const skillVersions = (name: string) =>
 // MCP（md_mcp_server）
 // ==================================================================================
 
-export const listMcpServers = () => request<McpServerEntity[]>('GET', '/api/resources/mcp');
+export const listMcpServersPage = (query: {
+  keyword?: string;
+  enabled?: boolean;
+  transport?: string;
+  mountedAgent?: string;
+  page?: number;
+  size?: number;
+} = {}) => request<PageResult<McpServerEntity>>('GET', buildUrl('/api/resources/mcp', query));
+
+export const listMcpServers = () => allPages<McpServerEntity>('/api/resources/mcp');
 
 export const createMcpServer = (server: McpServerEntity) =>
   request<McpServerEntity>('POST', '/api/resources/mcp', server);
@@ -217,7 +266,17 @@ export const mcpServerVersions = (name: string) =>
 // ==================================================================================
 
 /** 列表：密钥打码 + 引用它的 agent 数 + 近 7 日用量。 */
-export const listModels = () => request<ModelRow[]>('GET', '/api/models');
+export const listModelsPage = (query: {
+  keyword?: string;
+  enabled?: boolean;
+  isDefault?: boolean;
+  purpose?: string;
+  status?: string;
+  page?: number;
+  size?: number;
+} = {}) => request<PageResult<ModelRow>>('GET', buildUrl('/api/models', query));
+
+export const listModels = () => allPages<ModelRow>('/api/models');
 
 /**
  * 调用参数默认值 —— 「没配的那部分去哪了」的答案。
@@ -277,7 +336,16 @@ export const testModelConnection = (modelKey: string) =>
 // Agent（md_agent 主表 + 5 张关联表）
 // ==================================================================================
 
-export const listAgents = () => request<AgentRow[]>('GET', '/api/agents');
+export const listAgentsPage = (query: {
+  keyword?: string;
+  agentType?: string;
+  status?: string;
+  category?: string;
+  page?: number;
+  size?: number;
+} = {}) => request<PageResult<AgentRow>>('GET', buildUrl('/api/agents', query));
+
+export const listAgents = () => allPages<AgentRow>('/api/agents');
 
 /** 详情返回整束行，页面拿它直接回显表单与下拉。 */
 export const getAgent = (name: string) =>
@@ -321,7 +389,14 @@ export const getAgentPermissions = (name: string) =>
 // 工具组（Agent 域授权）
 // ==================================================================================
 
-export const listToolGroups = () => request<ToolGroupView[]>('GET', '/api/tool-groups');
+export const listToolGroupsPage = (query: {
+  keyword?: string;
+  enabled?: boolean;
+  page?: number;
+  size?: number;
+} = {}) => request<PageResult<ToolGroupView>>('GET', buildUrl('/api/tool-groups', query));
+
+export const listToolGroups = () => allPages<ToolGroupView>('/api/tool-groups');
 
 export const getToolGroup = (groupKey: string) =>
   request<ToolGroupView>('GET', `/api/tool-groups/${enc(groupKey)}`);
@@ -340,8 +415,15 @@ export const deleteToolGroup = (groupKey: string) =>
 // PermissionRule
 // ==================================================================================
 
+export const listPermissionRulesPage = (query: {
+  keyword?: string;
+  behavior?: string;
+  page?: number;
+  size?: number;
+} = {}) => request<PageResult<PermissionRuleView>>('GET', buildUrl('/api/permission-rules', query));
+
 export const listPermissionRules = () =>
-  request<PermissionRuleView[]>('GET', '/api/permission-rules');
+  allPages<PermissionRuleView>('/api/permission-rules');
 
 export const getPermissionRule = (ruleKey: string) =>
   request<PermissionRuleView>('GET', `/api/permission-rules/${enc(ruleKey)}`);
@@ -375,7 +457,16 @@ export const getMiddlewareChain = () =>
 // ==================================================================================
 
 /** 渠道列表 = 库内容 + 运行时状态（敏感凭据已打码）。 */
-export const listChannels = () => request<ChannelView[]>('GET', '/api/channels');
+export const listChannelsPage = (query: {
+  keyword?: string;
+  channelType?: string;
+  kind?: string;
+  runState?: string;
+  page?: number;
+  size?: number;
+} = {}) => request<PageResult<ChannelView>>('GET', buildUrl('/api/channels', query));
+
+export const listChannels = () => allPages<ChannelView>('/api/channels');
 
 /**
  * 渠道类型清单 —— 类型下拉与凭据表单的唯一来源。
@@ -519,11 +610,53 @@ export const deleteWorkspaceFile = (agentName: string, userId: string, path: str
   );
 
 // ==================================================================================
+// 工作区运行态文件（/api/workspace/runtime）—— 只有 GET
+// ==================================================================================
+
+/** 某个身份真正发起过的顶层会话，最近活跃的在前。 */
+export const listWorkspaceRuntimeSessions = (agentName: string, userId: string) =>
+  request<WorkspaceRuntimeSessionRow[]>(
+    'GET',
+    buildUrl('/api/workspace/runtime/sessions', { agentName, userId }),
+  );
+
+/** 浏览 MEMORY.md / memory/**；path 为空串表示运行态根。 */
+export const listWorkspaceRuntimeFiles = (
+  agentName: string,
+  userId: string,
+  sessionId: string,
+  path: string,
+) => request<WorkspaceRuntimeDirView>(
+  'GET',
+  buildUrl('/api/workspace/runtime/files', { agentName, userId, sessionId, path }),
+);
+
+/** 读取运行态文件内容。接口没有对应的 PUT / DELETE。 */
+export const readWorkspaceRuntimeFile = (
+  agentName: string,
+  userId: string,
+  sessionId: string,
+  path: string,
+) => request<WorkspaceRuntimeFileView>(
+  'GET',
+  buildUrl('/api/workspace/runtime/file', { agentName, userId, sessionId, path }),
+);
+
+// ==================================================================================
 // TOS 工作区配置（/api/workspace/config）
 // ==================================================================================
 
+export const listWorkspaceConfigAgentsPage = (query: {
+  keyword?: string;
+  page?: number;
+  size?: number;
+} = {}) => request<PageResult<WorkspaceConfigAgentRow>>(
+  'GET',
+  buildUrl('/api/workspace/config/agents', query),
+);
+
 export const listWorkspaceConfigAgents = () =>
-  request<WorkspaceConfigAgentRow[]>('GET', '/api/workspace/config/agents');
+  allPages<WorkspaceConfigAgentRow>('/api/workspace/config/agents');
 
 export const listWorkspaceConfigFiles = (
   agentName: string,
@@ -625,7 +758,12 @@ export const migrateWorkspaceConfig = (body: {
  */
 
 /** 环境列表（每行带分组状态与完整度，不含量）。 */
-export const listEnvironments = () => request<EnvRow[]>('GET', '/api/environments');
+export const listEnvironmentsPage = (query: {
+  keyword?: string;
+  completeness?: string;
+  page?: number;
+  size?: number;
+} = {}) => request<PageResult<EnvRow>>('GET', buildUrl('/api/environments', query));
 
 /** 环境详情（只含主表字段与绑定关系，配置值走实例详情接口）。 */
 export const environmentDetail = (envCode: string) =>
@@ -713,7 +851,14 @@ export const deleteEnvGroup = (groupCode: string) =>
  */
 
 /** 清单：只回治理字段与节点/边数量，不含 spec。 */
-export const listWorkflows = () => request<WorkflowRow[]>('GET', '/api/workflows');
+export const listWorkflowsPage = (query: {
+  keyword?: string;
+  stage?: string;
+  page?: number;
+  size?: number;
+} = {}) => request<PageResult<WorkflowRow>>('GET', buildUrl('/api/workflows', query));
+
+export const listWorkflows = () => allPages<WorkflowRow>('/api/workflows');
 
 /** 详情：整行含 spec，编辑器用它初始化画布与表单。 */
 export const getWorkflow = (workflowKey: string) =>
@@ -773,10 +918,13 @@ export const runWorkflow = (
 ) => request<WorkflowRunRow>('POST', `/api/workflows/${enc(workflowKey)}/runs`, body ?? {});
 
 /** 某个工作流最近的执行（不含节点明细）。 */
-export const listWorkflowRuns = (workflowKey: string, limit?: number) =>
-  request<WorkflowRunRow[]>(
+export const listWorkflowRuns = (
+  workflowKey: string,
+  query: { page?: number; size?: number } = {},
+) =>
+  request<PageResult<WorkflowRunRow>>(
     'GET',
-    buildUrl(`/api/workflows/${enc(workflowKey)}/runs`, { limit }),
+    buildUrl(`/api/workflows/${enc(workflowKey)}/runs`, query),
   );
 
 /** 一次执行的详情：run + 全部节点。 */

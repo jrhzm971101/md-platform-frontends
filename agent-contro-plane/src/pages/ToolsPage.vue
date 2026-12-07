@@ -16,7 +16,7 @@
  * 这两个不是一回事，混用会导致"配了但工具没生效"，所以表格把两者都列出来。
  * 「挂载的 Agent」是本地从 agent 列表的 tools 字段反算的，不额外请求。
  */
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
 import {
   listAgents,
@@ -33,6 +33,7 @@ import FilterChips from '@/components/ui/FilterChips.vue';
 import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
+import DataPager from '@/components/ui/DataPager.vue';
 
 const { data: tools, isLoading, error } = useQuery({
   queryKey: queryKeys.toolCatalog,
@@ -133,6 +134,8 @@ const agentOptions = computed(() =>
 const usageChip = ref('all');
 const keyword = ref('');
 const agentFilter = ref('');
+const page = ref(1);
+const pageSize = ref(10);
 
 const chips = computed(() => [
   { key: 'all', label: '全部', count: list.value.length },
@@ -140,7 +143,7 @@ const chips = computed(() => [
   { key: 'unused', label: '没人引用', count: list.value.filter((t) => mountedOf(t.beanName).length === 0).length },
 ]);
 
-const visible = computed(() => {
+const filteredRows = computed(() => {
   const lower = keyword.value.trim().toLowerCase();
   return list.value.filter((row) => {
     if (usageChip.value === 'used' && mountedOf(row.beanName).length === 0) return false;
@@ -153,6 +156,12 @@ const visible = computed(() => {
       .toLowerCase()
       .includes(lower);
   });
+});
+const visible = computed(() =>
+  filteredRows.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value),
+);
+watch([usageChip, keyword, agentFilter], () => {
+  page.value = 1;
 });
 
 const isFiltered = computed(
@@ -180,7 +189,7 @@ const selectedDescription = computed(() => selected.value?.description?.trim() |
 </script>
 
 <template>
-  <FilterBar :result="{ count: visible.length, total: list.length, noun: '个工具' }">
+  <FilterBar :result="{ count: visible.length, total: filteredRows.length, noun: '个工具' }">
     <template #chips>
       <FilterChips v-model="usageChip" :items="chips" label="引用状态" />
     </template>
@@ -239,6 +248,12 @@ const selectedDescription = computed(() => selected.value?.description?.trim() |
       </el-table-column>
     </el-table>
   </TableCard>
+  <DataPager
+    v-if="!isLoading && !error && filteredRows.length > 0"
+    v-model:page="page"
+    v-model:page-size="pageSize"
+    :total="filteredRows.length"
+  />
 
   <el-drawer v-model="drawerOpen" size="680px" :with-header="false" destroy-on-close>
     <div v-if="selected">

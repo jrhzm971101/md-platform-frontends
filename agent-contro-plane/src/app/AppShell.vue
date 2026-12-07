@@ -39,6 +39,7 @@ import {
   Share,
   Star,
   Tools,
+  Timer,
   TopRight,
   User,
 } from '@element-plus/icons-vue';
@@ -100,6 +101,7 @@ const iconMap = {
   harness: Connection,
   workspace: Folder,
   workflows: Operation,
+  schedules: Timer,
   tools: Tools,
   'tool-groups': Collection,
   'permission-rules': Lock,

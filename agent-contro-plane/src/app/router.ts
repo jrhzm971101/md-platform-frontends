@@ -151,6 +151,19 @@ const routes: RouteRecordRaw[] = [
     props: true,
   },
   {
+    path: '/schedules',
+    name: 'schedules',
+    meta: { wide: true },
+    component: () => import('@/pages/SchedulesPage.vue'),
+  },
+  {
+    path: '/schedules/:scheduleKey',
+    name: 'schedule-detail',
+    meta: { wide: true },
+    component: () => import('@/pages/ScheduleDetailPage.vue'),
+    props: true,
+  },
+  {
     path: '/tools',
     name: 'tools',
     meta: { wide: true },

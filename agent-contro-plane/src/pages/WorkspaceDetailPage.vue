@@ -41,12 +41,14 @@ import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
 import KVList from '@/components/ui/KVList.vue';
+import WorkspaceRuntimePanel from '@/components/workspace/WorkspaceRuntimePanel.vue';
 import type { KVItem } from '@/components/ui/types';
 
 const props = defineProps<{ agentName: string }>();
 const router = useRouter();
 const queryClient = useQueryClient();
 
+const viewMode = ref<'CONFIG' | 'RUNTIME'>('CONFIG');
 const scopeType = ref<WorkspaceConfigScope>('AGENT');
 const scopeUserId = ref('');
 const currentDir = ref('');
@@ -328,7 +330,7 @@ const scopeOptions = computed(() => workspaceUsers.value ?? []);
 </script>
 
 <template>
-      <PageHeader :title="`${displayNameOf(agentName)}配置`">
+  <PageHeader :title="`${displayNameOf(agentName)}工作区`">
     <template #actions>
       <el-button :disabled="busy" @click="refresh">刷新</el-button>
       <el-button @click="router.push(harnessLink(agentName))">编排配置</el-button>
@@ -337,7 +339,24 @@ const scopeOptions = computed(() => workspaceUsers.value ?? []);
     </template>
   </PageHeader>
 
-  <div class="stack">
+  <div class="view-switch">
+    <el-radio-group v-model="viewMode">
+      <el-radio-button value="CONFIG">可维护配置</el-radio-button>
+      <el-radio-button value="RUNTIME">运行态文件</el-radio-button>
+    </el-radio-group>
+    <span class="hint">
+      {{ viewMode === 'CONFIG'
+        ? 'AGENTS.md、tools.json、subagents/、knowledge/ 可维护'
+        : 'MEMORY.md、memory/ 由框架维护，仅供查看' }}
+    </span>
+  </div>
+
+  <WorkspaceRuntimePanel
+    v-if="viewMode === 'RUNTIME'"
+    :agent-name="agentName"
+  />
+
+  <div v-else class="stack">
     <PaneCard v-if="agents && !selectedAgent" title="找不到这个 Agent">
       <EmptyState title="地址里的 Agent 不在 HARNESS 工作区清单中" />
     </PaneCard>
@@ -603,6 +622,15 @@ const scopeOptions = computed(() => workspaceUsers.value ?? []);
   display: flex;
   flex-direction: column;
   gap: var(--s4);
+}
+.view-switch {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s3) var(--s5);
+  background: var(--panel);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-md);
 }
 .scope,
 .migrate {

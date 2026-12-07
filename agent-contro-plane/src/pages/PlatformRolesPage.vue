@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { ElMessageBox } from 'element-plus';
 import {
@@ -21,6 +21,7 @@ import FilterChips from '@/components/ui/FilterChips.vue';
 import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
+import DataPager from '@/components/ui/DataPager.vue';
 
 type RoleSection = 'platform' | 'data';
 
@@ -36,11 +37,14 @@ const RESOURCE_SECTIONS: Array<{ type: DataRoleResourceType; label: string }> = 
   { type: 'CHANNEL', label: '渠道' },
   { type: 'ENVIRONMENT', label: '环境' },
   { type: 'TOOL_GROUP', label: '工具组' },
+  { type: 'SCHEDULE', label: '定时任务' },
 ];
 
 const queryClient = useQueryClient();
 const section = ref<RoleSection>('platform');
 const keyword = ref('');
+const page = ref(1);
+const pageSize = ref(10);
 const detailOpen = ref(false);
 const selectedPlatformRole = ref<AgentRole | null>(null);
 const selectedDataRole = ref<DataRole | null>(null);
@@ -57,14 +61,19 @@ const {
 });
 
 const {
-  data: dataRoles,
+  data: dataRolePage,
   isLoading: dataLoading,
   error: dataError,
   refetch: refetchData,
   isFetching: dataFetching,
 } = useQuery({
-  queryKey: queryKeys.dataRoles,
-  queryFn: platformGovernanceApi.listDataRoles,
+  queryKey: [...queryKeys.dataRoles, 'page', keyword, page, pageSize],
+  queryFn: () => platformGovernanceApi.listDataRolesPage({
+    keyword: keyword.value.trim(),
+    page: page.value,
+    size: pageSize.value,
+  }),
+  placeholderData: (previous) => previous,
 });
 
 const { data: resourceOptions } = useQuery({
@@ -85,7 +94,7 @@ const sectionChips = computed(() => [
   {
     key: 'data',
     label: '数据角色',
-    count: dataRoles.value?.length ?? 0,
+    count: dataRolePage.value?.total ?? 0,
   },
 ]);
 
@@ -106,21 +115,16 @@ const platformVisible = computed(() => {
   );
 });
 
-const dataVisible = computed(() => {
-  const q = keyword.value.trim().toLowerCase();
-  const rows = dataRoles.value ?? [];
-  if (!q) return rows;
-  return rows.filter((role) =>
-    [
-      role.roleKey,
-      role.displayName,
-      role.description ?? '',
-      ...role.resources.map((resource) => `${resource.resourceType} ${resource.resourceKey}`),
-    ]
-      .join(' ')
-      .toLowerCase()
-      .includes(q),
-  );
+const dataRoles = computed(() => dataRolePage.value?.items ?? []);
+const dataVisible = dataRoles;
+const dataTotal = computed(() => dataRolePage.value?.total ?? 0);
+
+const platformPageRows = computed(() =>
+  platformVisible.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value),
+);
+const dataPageRows = dataVisible;
+watch([section, keyword], () => {
+  page.value = 1;
 });
 
 function resetFilter() {
@@ -218,6 +222,7 @@ function blankForm(): DataRoleForm {
       CHANNEL: [],
       ENVIRONMENT: [],
       TOOL_GROUP: [],
+      SCHEDULE: [],
     },
   };
 }
@@ -363,8 +368,8 @@ function resourceLabel(type: DataRoleResourceType, resourceKey: string): string 
 
   <FilterBar
     :result="{
-      count: section === 'platform' ? platformVisible.length : dataVisible.length,
-      total: section === 'platform' ? platformRoles?.length ?? 0 : dataRoles?.length ?? 0,
+      count: section === 'platform' ? platformPageRows.length : dataPageRows.length,
+      total: section === 'platform' ? platformVisible.length : dataTotal,
       noun: '个角色',
     }"
   >
@@ -389,7 +394,7 @@ function resourceLabel(type: DataRoleResourceType, resourceKey: string): string 
       v-else-if="platformVisible.length === 0"
       :title="platformRoles?.length ? '没有符合条件的平台角色' : 'IAM 还没有 Agent 平台角色'"
     />
-    <el-table v-else :data="platformVisible" @row-click="openPlatformDetail">
+    <el-table v-else :data="platformPageRows" @row-click="openPlatformDetail">
       <el-table-column label="平台角色" min-width="220">
         <template #default="{ row }">
           <div class="role-name">
@@ -445,14 +450,14 @@ function resourceLabel(type: DataRoleResourceType, resourceKey: string): string 
     <EmptyState v-if="dataError" title="读不到数据角色" :hint="(dataError as Error).message" />
     <EmptyState
       v-else-if="dataVisible.length === 0"
-      :title="dataRoles?.length ? '没有符合条件的数据角色' : '还没有数据角色'"
+      :title="dataTotal ? '没有符合条件的数据角色' : '还没有数据角色'"
       hint="新建数据角色，并绑定可访问的 Agent、Prompt 和 Tool。"
     >
       <template #action>
         <el-button type="primary" @click="openCreateDataRole">新建数据角色</el-button>
       </template>
     </EmptyState>
-    <el-table v-else :data="dataVisible" @row-click="openDataDetail">
+    <el-table v-else :data="dataPageRows" @row-click="openDataDetail">
       <el-table-column label="数据角色" min-width="220">
         <template #default="{ row }">
           <div class="role-name">
@@ -493,6 +498,19 @@ function resourceLabel(type: DataRoleResourceType, resourceKey: string): string 
       </el-table-column>
     </el-table>
   </TableCard>
+
+  <DataPager
+    v-if="section === 'platform' && !platformLoading && !platformError && platformVisible.length > 0"
+    v-model:page="page"
+    v-model:page-size="pageSize"
+    :total="platformVisible.length"
+  />
+  <DataPager
+    v-else-if="section === 'data' && !dataLoading && !dataError && dataTotal > 0"
+    v-model:page="page"
+    v-model:page-size="pageSize"
+    :total="dataTotal"
+  />
 
   <el-drawer v-model="detailOpen" size="720px" :with-header="false" destroy-on-close>
     <div v-if="selectedPlatformRole" class="role-detail">

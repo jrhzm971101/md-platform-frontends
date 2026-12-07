@@ -36,7 +36,7 @@
  * 页面直接掉进错误边界（这个坑在本项目发生过）。手工映射同时还能顺手做两件事：
  * 把 null 归一成界面好编辑的空值、把 roles 数组摊成逗号串。
  */
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { ElMessageBox } from 'element-plus';
 import { ArrowDown } from '@element-plus/icons-vue';
@@ -46,7 +46,7 @@ import {
   deleteChannel,
   getChannel,
   listAgents,
-  listChannels,
+  listChannelsPage,
   listChannelTypes,
   publishChannel,
   reloadAllChannels,
@@ -76,12 +76,30 @@ import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
 import VersionsPanel from '@/components/controlplane/VersionsPanel.vue';
+import DataPager from '@/components/ui/DataPager.vue';
+import { useDebounce } from '@/lib/useDebounce';
 
 const queryClient = useQueryClient();
 
-const { data: channels, isLoading, error } = useQuery({
-  queryKey: queryKeys.channels,
-  queryFn: listChannels,
+const page = ref(1);
+const pageSize = ref(10);
+const keywordInput = ref('');
+const keyword = useDebounce(keywordInput, 250);
+const kindChip = ref('all');
+const typeFilter = ref('');
+const runFilter = ref('');
+const pageQuery = computed(() => ({
+  keyword: keyword.value ?? '',
+  channelType: typeFilter.value,
+  kind: kindChip.value === 'BOT' || kindChip.value === 'OFFICIAL' ? kindChip.value : '',
+  runState: kindChip.value === 'trouble' ? 'trouble' : runFilter.value,
+  page: page.value,
+  size: pageSize.value,
+}));
+const { data: channelPage, isLoading, error } = useQuery({
+  queryKey: ['channels', 'page', pageQuery],
+  queryFn: () => listChannelsPage(pageQuery.value),
+  placeholderData: (previous) => previous,
 });
 
 /* 类型清单是凭据表单的数据源；它只随后端代码变，所以缓存久一点没关系。 */
@@ -94,7 +112,11 @@ const { data: types } = useQuery({
 /* agent 下拉（绑定目标 + 渠道兜底）。 */
 const { data: agents } = useQuery({ queryKey: queryKeys.agents, queryFn: listAgents });
 
-const list = computed(() => channels.value ?? []);
+const list = computed(() => channelPage.value?.items ?? []);
+const total = computed(() => channelPage.value?.total ?? 0);
+watch([keyword, kindChip, typeFilter, runFilter], () => {
+  page.value = 1;
+});
 const agentNames = computed(() => (agents.value ?? []).map((row) => row.agentName).sort());
 
 /**
@@ -136,60 +158,30 @@ function agentLinkOf(name: string): string {
 
 // ==================== 筛选 ====================
 
-const kindChip = ref('all');
-const typeFilter = ref('');
-const runFilter = ref('');
-const keyword = ref('');
-
 const typeOptions = computed(() =>
-  [...new Set(list.value.map((row) => row.channelType))].sort(),
+  [...new Set((types.value ?? []).map((row) => row.typeId))].sort(),
 );
 
-const chips = computed(() => [
-  { key: 'all', label: '全部', count: list.value.length },
-  {
-    key: 'BOT',
-    label: '长连接机器人',
-    count: list.value.filter((row) => row.kind === 'BOT').length,
-  },
-  {
-    key: 'OFFICIAL',
-    label: '回调式接入',
-    count: list.value.filter((row) => row.kind === 'OFFICIAL').length,
-  },
-  {
-    key: 'trouble',
-    label: '有异常',
-    count: list.value.filter((row) => Boolean(row.runtime.error)).length,
-  },
-]);
+const chips = [
+  { key: 'all', label: '全部' },
+  { key: 'BOT', label: '长连接机器人' },
+  { key: 'OFFICIAL', label: '回调式接入' },
+  { key: 'trouble', label: '有异常' },
+];
 
-const visible = computed(() => {
-  const lower = keyword.value.trim().toLowerCase();
-  return list.value.filter((row) => {
-    if (kindChip.value === 'BOT' && row.kind !== 'BOT') return false;
-    if (kindChip.value === 'OFFICIAL' && row.kind !== 'OFFICIAL') return false;
-    if (kindChip.value === 'trouble' && !row.runtime.error) return false;
-    if (typeFilter.value && row.channelType !== typeFilter.value) return false;
-    if (runFilter.value === 'up' && !(row.runtime.started && row.runtime.alive)) return false;
-    if (runFilter.value === 'down' && row.runtime.started) return false;
-    if (!lower) return true;
-    return `${row.channelId} ${row.displayName ?? ''} ${row.defaultAgentId ?? ''}`
-      .toLowerCase()
-      .includes(lower);
-  });
-});
+const visible = list;
 
 const isFiltered = computed(
   () =>
-    Boolean(keyword.value || typeFilter.value || runFilter.value) || kindChip.value !== 'all',
+    Boolean(keywordInput.value || typeFilter.value || runFilter.value) ||
+    kindChip.value !== 'all',
 );
 
 function reset() {
   kindChip.value = 'all';
   typeFilter.value = '';
   runFilter.value = '';
-  keyword.value = '';
+  keywordInput.value = '';
 }
 
 // ==================== 展示口径（页面用的三处判断，写在这里避免模板里堆三元） ====================
@@ -739,12 +731,12 @@ function confirmRollback(version: number) {
     渠道列表读取失败：{{ error.message }}
   </AppNote>
 
-  <FilterBar :result="{ count: visible.length, total: list.length, noun: '个渠道' }">
+  <FilterBar :result="{ count: visible.length, total, noun: '个渠道' }">
     <template #chips>
       <FilterChips v-model="kindChip" :items="chips" label="渠道类型" />
     </template>
     <FilterField label="关键字">
-      <el-input v-model="keyword" placeholder="渠道名 / 展示名 / 兜底 Agent" clearable />
+      <el-input v-model="keywordInput" placeholder="渠道名 / 展示名 / 兜底 Agent" clearable />
     </FilterField>
     <FilterField label="类型" width="200px">
       <el-select v-model="typeFilter" placeholder="全部类型" clearable>
@@ -828,6 +820,13 @@ function confirmRollback(version: number) {
       </el-table-column>
     </el-table>
   </TableCard>
+
+  <DataPager
+    v-if="!isLoading && !error && total > 0"
+    v-model:page="page"
+    v-model:page-size="pageSize"
+    :total="total"
+  />
 
   <el-drawer v-model="drawerOpen" size="880px" :with-header="false" destroy-on-close>
     <div v-if="draft" class="dw">

@@ -146,6 +146,12 @@ export const queryKeys = {
   chatAgents: ['chat', 'agents'] as const,
   workflows: ['workflows'] as const,
   workflow: (workflowId: string) => ['workflows', workflowId] as const,
+  schedules: (filter: { keyword: string; state: string; agentName: string }) =>
+    ['schedules', filter] as const,
+  schedulesAll: ['schedules'] as const,
+  schedule: (scheduleKey: string) => ['schedules', 'detail', scheduleKey] as const,
+  scheduleRuns: (scheduleKey: string, filter: { status: string; limit: number; offset: number }) =>
+    ['schedules', scheduleKey, 'runs', filter] as const,
   /*
    * 工作流的两个附属列表必须与详情分开成两个键族。
    *
@@ -172,6 +178,20 @@ export const queryKeys = {
     ['workspace', 'dir', agentName, userId, path] as const,
   workspaceFile: (agentName: string, userId: string, path: string) =>
     ['workspace', 'file', agentName, userId, path] as const,
+  workspaceRuntimeSessions: (agentName: string, userId: string) =>
+    ['workspace', 'runtime', 'sessions', agentName, userId] as const,
+  workspaceRuntimeDir: (
+    agentName: string,
+    userId: string,
+    sessionId: string,
+    path: string,
+  ) => ['workspace', 'runtime', 'dir', agentName, userId, sessionId, path] as const,
+  workspaceRuntimeFile: (
+    agentName: string,
+    userId: string,
+    sessionId: string,
+    path: string,
+  ) => ['workspace', 'runtime', 'file', agentName, userId, sessionId, path] as const,
   workspaceConfigAgents: ['workspace', 'config', 'agents'] as const,
   workspaceConfigDir: (agentName: string, scopeType: string, scopeId: string, path: string) =>
     ['workspace', 'config', 'dir', agentName, scopeType, scopeId, path] as const,

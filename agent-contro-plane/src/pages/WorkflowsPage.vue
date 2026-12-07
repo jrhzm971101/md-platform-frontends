@@ -12,14 +12,14 @@
  * 与项目里其余受治理资源同一口径：key 是业务键（出现在表达式、引用、URL 与日志里），
  * 展示一律用 displayName。key 只在副标题里以等宽字体带一眼 —— 排查时要对着日志找它。
  */
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { ElMessageBox } from 'element-plus';
 import {
   createWorkflow,
   deleteWorkflow,
-  listWorkflows,
+  listWorkflowsPage,
   workflowVersions,
 } from '@/api/controlplane';
 import type { WorkflowRow } from '@/api/controlplane/types';
@@ -40,16 +40,34 @@ import FilterChips from '@/components/ui/FilterChips.vue';
 import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
+import DataPager from '@/components/ui/DataPager.vue';
+import { useDebounce } from '@/lib/useDebounce';
 
 const router = useRouter();
 const queryClient = useQueryClient();
 
-const { data: workflows, isLoading, error } = useQuery({
-  queryKey: queryKeys.workflows,
-  queryFn: listWorkflows,
+const page = ref(1);
+const pageSize = ref(10);
+const keywordInput = ref('');
+const keyword = useDebounce(keywordInput, 250);
+const stageChip = ref('all');
+const pageQuery = computed(() => ({
+  keyword: keyword.value ?? '',
+  stage: stageChip.value === 'all' ? '' : stageChip.value,
+  page: page.value,
+  size: pageSize.value,
+}));
+const { data: workflowPage, isLoading, error } = useQuery({
+  queryKey: ['workflows', 'page', pageQuery],
+  queryFn: () => listWorkflowsPage(pageQuery.value),
+  placeholderData: (previous) => previous,
 });
 
-const list = computed(() => workflows.value ?? []);
+const list = computed(() => workflowPage.value?.items ?? []);
+const total = computed(() => workflowPage.value?.total ?? 0);
+watch([keyword, stageChip], () => {
+  page.value = 1;
+});
 
 // ==================== 状态口径 ====================
 //
@@ -60,38 +78,23 @@ const STAGE_TEXT = WORKFLOW_STAGE_TEXT;
 const STAGE_TONE = WORKFLOW_STAGE_TONE;
 type Stage = WorkflowStage;
 
-const countByStage = (stage: Stage) => list.value.filter((row) => stageOf(row) === stage).length;
-
-const chips = computed(() => [
-  { key: 'all', label: '全部', count: list.value.length },
-  { key: 'PUBLISHED', label: '已发布', count: countByStage('PUBLISHED') },
-  { key: 'CHANGED', label: '有改动待发布', count: countByStage('CHANGED') },
-  { key: 'NEVER', label: '未发布过', count: countByStage('NEVER') },
-]);
-
-const stageChip = ref('all');
-const keyword = ref('');
+const chips = [
+  { key: 'all', label: '全部' },
+  { key: 'PUBLISHED', label: '已发布' },
+  { key: 'CHANGED', label: '有改动待发布' },
+  { key: 'NEVER', label: '未发布过' },
+];
 
 /** 是否已经画过东西：0 个节点的工作流点了「运行」不会被拦（后端有版本），但页面上要提醒。 */
 const isEmptyGraph = (row: WorkflowRow) => row.nodeCount === 0;
 
-const visible = computed(() => {
-  const lower = keyword.value.trim().toLowerCase();
-  return list.value.filter((row) => {
-    if (stageChip.value !== 'all' && stageOf(row) !== stageChip.value) return false;
-    if (!lower) return true;
-    // 展示名与 key 都参与检索：一个是页面上看到的，一个是日志里出现的
-    return `${row.displayName} ${row.workflowKey} ${row.description ?? ''}`
-      .toLowerCase()
-      .includes(lower);
-  });
-});
+const visible = list;
 
-const isFiltered = computed(() => Boolean(keyword.value || stageChip.value !== 'all'));
+const isFiltered = computed(() => Boolean(keywordInput.value || stageChip.value !== 'all'));
 
 function reset() {
   stageChip.value = 'all';
-  keyword.value = '';
+  keywordInput.value = '';
 }
 
 // ==================== 新建 ====================
@@ -220,12 +223,12 @@ const runBlockedReasonOf = (row: WorkflowRow) =>
     </template>
   </PageHeader>
 
-  <FilterBar :result="{ count: visible.length, total: list.length, noun: '个工作流' }">
+  <FilterBar :result="{ count: visible.length, total, noun: '个工作流' }">
     <template #chips>
       <FilterChips v-model="stageChip" :items="chips" label="工作流状态" />
     </template>
     <FilterField label="关键字" width="260px">
-      <el-input v-model="keyword" placeholder="名称 / workflow-key / 描述" clearable />
+      <el-input v-model="keywordInput" placeholder="名称 / workflow-key / 描述" clearable />
     </FilterField>
     <template #actions>
       <el-button :disabled="!isFiltered" @click="reset">重置</el-button>
@@ -247,7 +250,7 @@ const runBlockedReasonOf = (row: WorkflowRow) =>
   >
     <EmptyState
       v-if="visible.length === 0"
-      title="还没有工作流"
+      :title="total === 0 && !isFiltered ? '还没有工作流' : '没有符合条件的工作流'"
     />
     <el-table
       v-else
@@ -325,6 +328,13 @@ const runBlockedReasonOf = (row: WorkflowRow) =>
       </el-table-column>
     </el-table>
   </TableCard>
+
+  <DataPager
+    v-if="!isLoading && !error && total > 0"
+    v-model:page="page"
+    v-model:page-size="pageSize"
+    :total="total"
+  />
 
   <el-drawer v-model="creating" title="新建工作流" size="480px">
     <el-form label-position="top">

@@ -29,7 +29,7 @@
  * 但书签与别处贴过的老地址不会自己跟着变，不处理的话它们会静默落在列表页上，
  * 用户只会得出「跳转坏了」。所以这里读到 table 就 replace 过去（关键字一并带上）。
  */
-import { computed, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { useRoute, useRouter } from 'vue-router';
 import { queryKeys } from '@/lib/queryKeys';
@@ -43,6 +43,7 @@ import TableCard from '@/components/ui/TableCard.vue';
 import MetricCard from '@/components/ui/MetricCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
+import DataPager from '@/components/ui/DataPager.vue';
 
 const router = useRouter();
 const route = useRoute();
@@ -57,6 +58,11 @@ const {
 } = useQuery({ queryKey: queryKeys.stateTables, queryFn: fetchStateTables });
 
 const tableList = computed<StateTableRow[]>(() => tables.value ?? []);
+const page = ref(1);
+const pageSize = ref(10);
+const tableRows = computed(() =>
+  tableList.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value),
+);
 
 const totals = computed(() => ({
   tables: tableList.value.filter((item) => item.exists).length,
@@ -153,7 +159,7 @@ function refresh(): void {
       v-else-if="tableList.length === 0"
       title="还没有 agent 声明状态存储"
     />
-    <el-table v-else :data="tableList">
+    <el-table v-else :data="tableRows">
       <el-table-column label="状态表" min-width="260" show-overflow-tooltip>
         <template #default="{ row }">
           <span class="mono strong">{{ row.tableName }}</span>
@@ -195,5 +201,11 @@ function refresh(): void {
     </el-table>
 
   </TableCard>
+  <DataPager
+    v-if="!tablesLoading && !tablesError && tableList.length > 0"
+    v-model:page="page"
+    v-model:page-size="pageSize"
+    :total="tableList.length"
+  />
 </template>
 

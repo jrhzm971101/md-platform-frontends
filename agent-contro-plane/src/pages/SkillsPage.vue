@@ -24,7 +24,7 @@ import {
   deleteSkill,
   getSkill,
   listAgents,
-  listSkills,
+  listSkillsPage,
   publishSkill,
   rollbackSkill,
   saveSkill,
@@ -44,19 +44,42 @@ import AppCard from '@/components/ui/AppCard.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
 import VersionsPanel from '@/components/controlplane/VersionsPanel.vue';
+import DataPager from '@/components/ui/DataPager.vue';
+import { useDebounce } from '@/lib/useDebounce';
 
 const queryClient = useQueryClient();
 
-const { data: skills, isLoading, error } = useQuery({
-  queryKey: queryKeys.skills,
-  queryFn: listSkills,
+const page = ref(1);
+const pageSize = ref(10);
+const keywordInput = ref('');
+const keyword = useDebounce(keywordInput, 250);
+const statusChip = ref('all');
+const ownerFilter = ref('');
+const pageQuery = computed(() => ({
+  keyword: keyword.value ?? '',
+  status: statusChip.value === 'PUBLISHED' || statusChip.value === 'DRAFT'
+    ? statusChip.value
+    : '',
+  ownerAgent: ownerFilter.value,
+  orphan: statusChip.value === 'ORPHAN',
+  page: page.value,
+  size: pageSize.value,
+}));
+const { data: skillPage, isLoading, error } = useQuery({
+  queryKey: ['skills', 'page', pageQuery],
+  queryFn: () => listSkillsPage(pageQuery.value),
+  placeholderData: (previous) => previous,
 });
 const { data: agents } = useQuery({ queryKey: queryKeys.agents, queryFn: listAgents });
 
 /** agent 标识 → 展示名；引用方列表展示的是 agent，给人看的该是名字。 */
 const displayNameOf = computed(() => agentDisplayName(agents.value));
 
-const list = computed(() => skills.value ?? []);
+const list = computed(() => skillPage.value?.items ?? []);
+const total = computed(() => skillPage.value?.total ?? 0);
+watch([keyword, statusChip, ownerFilter], () => {
+  page.value = 1;
+});
 
 /** 反向引用表：skill 名 -> 引用它的 agent 名。 */
 const ownersByName = computed(() => {
@@ -78,10 +101,6 @@ const ownerFilterOptions = computed(() =>
 
 // ==================== 筛选 ====================
 
-const statusChip = ref('all');
-const keyword = ref('');
-const ownerFilter = ref('');
-
 function statusText(row: SkillMetaEntity): string {
   if (row.enabled === false) return '已停用';
   if (row.status === 'PUBLISHED') return '已发布';
@@ -94,35 +113,22 @@ function statusTone(row: SkillMetaEntity): 'ok' | 'off' | 'rw' {
   return row.publishedVersion === null ? 'off' : 'rw';
 }
 
-const chips = computed(() => [
-  { key: 'all', label: '全部', count: list.value.length },
-  { key: 'PUBLISHED', label: '已发布', count: list.value.filter((r) => r.status === 'PUBLISHED').length },
-  { key: 'DRAFT', label: '有改动待发布', count: list.value.filter((r) => r.status === 'DRAFT').length },
-  { key: 'ORPHAN', label: '没人引用', count: list.value.filter((r) => ownersOf(r.skillName).length === 0).length },
-]);
+const chips = [
+  { key: 'all', label: '全部' },
+  { key: 'PUBLISHED', label: '已发布' },
+  { key: 'DRAFT', label: '有改动待发布' },
+  { key: 'ORPHAN', label: '没人引用' },
+];
 
-const visible = computed(() => {
-  const lower = keyword.value.trim().toLowerCase();
-  return list.value.filter((row) => {
-    if (statusChip.value === 'PUBLISHED' || statusChip.value === 'DRAFT') {
-      if (row.status !== statusChip.value) return false;
-    }
-    if (statusChip.value === 'ORPHAN' && ownersOf(row.skillName).length > 0) return false;
-    if (ownerFilter.value && !ownersOf(row.skillName).includes(ownerFilter.value)) return false;
-    if (!lower) return true;
-    return `${row.skillName} ${row.displayName} ${row.description ?? ''}`
-      .toLowerCase()
-      .includes(lower);
-  });
-});
+const visible = list;
 
 const isFiltered = computed(
-  () => Boolean(keyword.value || ownerFilter.value) || statusChip.value !== 'all',
+  () => Boolean(keywordInput.value || ownerFilter.value) || statusChip.value !== 'all',
 );
 
 function reset() {
   statusChip.value = 'all';
-  keyword.value = '';
+  keywordInput.value = '';
   ownerFilter.value = '';
 }
 
@@ -368,12 +374,12 @@ watch(drawerOpen, (open) => {
     </template>
   </PageHeader>
 
-  <FilterBar :result="{ count: visible.length, total: list.length, noun: '个 Skill' }">
+  <FilterBar :result="{ count: visible.length, total, noun: '个 Skill' }">
     <template #chips>
       <FilterChips v-model="statusChip" :items="chips" label="发布状态" />
     </template>
     <FilterField label="关键字" width="260px">
-      <el-input v-model="keyword" placeholder="skill 名 / 展示名 / 描述" clearable />
+      <el-input v-model="keywordInput" placeholder="skill 名 / 展示名 / 描述" clearable />
     </FilterField>
     <FilterField label="被谁引用" width="220px">
       <el-select v-model="ownerFilter" placeholder="全部 Agent" clearable filterable>
@@ -397,10 +403,10 @@ watch(drawerOpen, (open) => {
   </AppCard>
   <EmptyState
     v-else-if="visible.length === 0"
-    :title="list.length === 0 ? '库里还没有 Skill' : '没有符合条件的 Skill'"
+    :title="total === 0 && !isFiltered ? '库里还没有 Skill' : '没有符合条件的 Skill'"
   >
     <template #action>
-      <el-button v-if="list.length === 0" type="primary" @click="openCreate">+ 新建 Skill</el-button>
+      <el-button v-if="total === 0 && !isFiltered" type="primary" @click="openCreate">+ 新建 Skill</el-button>
       <el-button v-else :disabled="!isFiltered" @click="reset">重置筛选</el-button>
     </template>
   </EmptyState>
@@ -422,6 +428,13 @@ watch(drawerOpen, (open) => {
       </template>
     </AppCard>
   </div>
+
+  <DataPager
+    v-if="!isLoading && !error && total > 0"
+    v-model:page="page"
+    v-model:page-size="pageSize"
+    :total="total"
+  />
 
   <el-drawer v-model="drawerOpen" size="820px" :with-header="false" destroy-on-close>
     <div class="dw">

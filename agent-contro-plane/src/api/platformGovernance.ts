@@ -47,7 +47,8 @@ export type DataRoleResourceType =
   | 'WORKFLOW'
   | 'CHANNEL'
   | 'ENVIRONMENT'
-  | 'TOOL_GROUP';
+  | 'TOOL_GROUP'
+  | 'SCHEDULE';
 
 export interface DataRoleResourceRef {
   resourceType: DataRoleResourceType;
@@ -83,6 +84,13 @@ export interface DataRoleResourceOption extends DataRoleResourceRef {
   ownerId: string | null;
   defaultVisible: boolean;
   source: 'DATABASE' | 'CODE_SCAN';
+}
+
+export interface DataRolePage {
+  items: DataRole[];
+  total: number;
+  page: number;
+  size: number;
 }
 
 export interface ToolApprovalTool {
@@ -176,8 +184,15 @@ export const platformGovernanceApi = {
     return iamJson<AgentRole[]>('/iam/roles?platform=agent');
   },
 
-  listDataRoles(): Promise<DataRole[]> {
-    return apiResponse('/api/data-roles').then((response) => response.json() as Promise<DataRole[]>);
+  listDataRolesPage(query: { keyword?: string; page?: number; size?: number } = {}): Promise<DataRolePage> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== null && value !== '') params.set(key, String(value));
+    }
+    const suffix = params.size > 0 ? `?${params.toString()}` : '';
+    return apiResponse(`/api/data-roles${suffix}`).then(
+      (response) => response.json() as Promise<DataRolePage>,
+    );
   },
 
   listDataRoleResources(): Promise<DataRoleResourceOption[]> {

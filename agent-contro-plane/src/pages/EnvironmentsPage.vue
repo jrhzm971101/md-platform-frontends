@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue';
+import { useQuery } from '@tanstack/vue-query';
 /*
  * 环境页按四个职责组织：
  *
@@ -14,34 +16,62 @@ import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
-import type { EnvInstanceRow } from '@/api/controlplane/types';
+import DataPager from '@/components/ui/DataPager.vue';
+import { listEnvironmentsPage } from '@/api/controlplane';
+import type { EnvInstanceRow, EnvRow } from '@/api/controlplane/types';
 import { useEnvironmentCatalog } from '@/features/environments/useEnvironmentCatalog';
-import { useEnvironmentFilters } from '@/features/environments/useEnvironmentFilters';
 import { useEnvironmentEditor } from '@/features/environments/useEnvironmentEditor';
 import { useInstanceManager } from '@/features/environments/useInstanceManager';
 import { useGroupManager } from '@/features/environments/useGroupManager';
+import { useDebounce } from '@/lib/useDebounce';
 
 const catalog = useEnvironmentCatalog();
 const {
-  isLoading,
-  error,
   groupsLoading,
   groupsError,
   instancesLoading,
   instancesError,
-  envList,
   groupList,
   instanceCountOf,
 } = catalog;
 
-const {
-  keywordFilter,
-  completenessFilter,
-  visible,
-  isFiltered,
-  resetFilters,
-  completenessVariant,
-} = useEnvironmentFilters(envList);
+const page = ref(1);
+const pageSize = ref(10);
+const keywordFilter = ref('');
+const keyword = useDebounce(keywordFilter, 250);
+const completenessFilter = ref<'all' | 'full' | 'partial' | 'empty'>('all');
+const query = computed(() => ({
+  keyword: keyword.value ?? '',
+  completeness: completenessFilter.value,
+  page: page.value,
+  size: pageSize.value,
+}));
+const { data: envPage, isLoading, error } = useQuery({
+  queryKey: ['environments', 'page', query],
+  queryFn: () => listEnvironmentsPage(query.value),
+  placeholderData: (previous) => previous,
+});
+const visible = computed(() => envPage.value?.items ?? []);
+const total = computed(() => envPage.value?.total ?? 0);
+const isFiltered = computed(
+  () => Boolean(keywordFilter.value.trim()) || completenessFilter.value !== 'all',
+);
+watch([keyword, completenessFilter], () => {
+  page.value = 1;
+});
+
+function resetFilters() {
+  keywordFilter.value = '';
+  completenessFilter.value = 'all';
+}
+
+function completenessVariant(row: EnvRow): 'ok' | 'wait' | 'off' {
+  if (row.groups.length === 0 || row.groups.every((group) => group.status === 'EMPTY')) {
+    return 'off';
+  }
+  if (row.groups.some((group) => group.status === 'PARTIAL')) return 'wait';
+  return 'ok';
+}
 
 const editor = useEnvironmentEditor(catalog);
 const {
@@ -124,6 +154,23 @@ const {
   onInstanceGroupChange,
 } = instanceManager;
 
+const groupPage = ref(1);
+const groupPageSize = ref(10);
+const groupRows = computed(() =>
+  groupList.value.slice(
+    (groupPage.value - 1) * groupPageSize.value,
+    groupPage.value * groupPageSize.value,
+  ),
+);
+const managerInstancePage = ref(1);
+const managerInstancePageSize = ref(10);
+const managerInstanceRows = computed(() =>
+  managerInstances.value.slice(
+    (managerInstancePage.value - 1) * managerInstancePageSize.value,
+    managerInstancePage.value * managerInstancePageSize.value,
+  ),
+);
+
 closeGroupInInstanceManager = (groupCode) => {
   if (managerGroupCode.value === groupCode) instanceManagerOpen.value = false;
 };
@@ -136,7 +183,7 @@ closeGroupInInstanceManager = (groupCode) => {
     </template>
   </PageHeader>
 
-  <FilterBar :result="{ count: visible.length, total: envList.length, noun: '个环境' }">
+  <FilterBar :result="{ count: visible.length, total, noun: '个环境' }">
     <FilterField label="关键字" width="250px">
       <el-input v-model="keywordFilter" placeholder="环境名 / 编码 / 说明" clearable />
     </FilterField>
@@ -161,7 +208,7 @@ closeGroupInInstanceManager = (groupCode) => {
     />
     <EmptyState
       v-else-if="visible.length === 0"
-      :title="envList.length === 0 ? '还没有环境' : '没有匹配的环境'"
+      :title="total === 0 && !isFiltered ? '还没有环境' : '没有匹配的环境'"
     />
     <el-table v-else :data="visible" row-key="envCode">
       <el-table-column label="环境" min-width="230">
@@ -201,6 +248,13 @@ closeGroupInInstanceManager = (groupCode) => {
 
   </TableCard>
 
+  <DataPager
+    v-if="!isLoading && !error && total > 0"
+    v-model:page="page"
+    v-model:page-size="pageSize"
+    :total="total"
+  />
+
   <TableCard
     id="env-groups"
     class="grp-card"
@@ -223,7 +277,7 @@ closeGroupInInstanceManager = (groupCode) => {
         <el-button type="primary" @click="openCreateGroup">+ 新增分组</el-button>
       </template>
     </EmptyState>
-    <el-table v-else :data="groupList" row-key="groupCode">
+    <el-table v-else :data="groupRows" row-key="groupCode">
       <el-table-column label="分组" min-width="240">
         <template #default="{ row }">
           <div class="row wrap">
@@ -250,6 +304,12 @@ closeGroupInInstanceManager = (groupCode) => {
       </el-table-column>
     </el-table>
   </TableCard>
+  <DataPager
+    v-if="!groupsLoading && !groupsError && groupList.length > 0"
+    v-model:page="groupPage"
+    v-model:page-size="groupPageSize"
+    :total="groupList.length"
+  />
 
   <el-drawer
     v-model="instanceManagerOpen"
@@ -304,7 +364,7 @@ closeGroupInInstanceManager = (groupCode) => {
         </EmptyState>
         <el-table
           v-else
-          :data="managerInstances"
+          :data="managerInstanceRows"
           :row-key="(row: EnvInstanceRow) => `${row.groupCode}/${row.instanceCode}`"
         >
           <el-table-column label="实例" min-width="240">
@@ -330,6 +390,12 @@ closeGroupInInstanceManager = (groupCode) => {
             </template>
           </el-table-column>
         </el-table>
+        <DataPager
+          v-if="managerInstances.length > 0"
+          v-model:page="managerInstancePage"
+          v-model:page-size="managerInstancePageSize"
+          :total="managerInstances.length"
+        />
       </div>
     </div>
   </el-drawer>

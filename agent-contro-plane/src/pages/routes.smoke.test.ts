@@ -59,6 +59,9 @@ import type {
   WorkspaceConfigDirView,
   WorkspaceConfigFileView,
   WorkspaceConfigVersionRow,
+  WorkspaceRuntimeDirView,
+  WorkspaceRuntimeFileView,
+  WorkspaceRuntimeSessionRow,
   WorkflowEntity,
   WorkflowRow,
   WorkflowRunDetail,
@@ -1178,6 +1181,56 @@ const WORKSPACE_CONFIG_VERSIONS: WorkspaceConfigVersionRow[] = [
   },
 ];
 
+const WORKSPACE_RUNTIME_SESSIONS: WorkspaceRuntimeSessionRow[] = [
+  {
+    sessionId: 'conv-runtime-1',
+    userId: 'console',
+    runs: 2,
+    lastActiveMs: 1790663000000,
+  },
+];
+
+const WORKSPACE_RUNTIME_DIR: WorkspaceRuntimeDirView = {
+  agentName: 'smoke_harness',
+  userId: 'console',
+  sessionId: 'conv-runtime-1',
+  path: '',
+  source: 'TOS_SNAPSHOT',
+  snapshotId: 'snapshot-runtime-1',
+  entries: [
+    {
+      name: 'memory',
+      path: 'memory',
+      directory: true,
+      sizeBytes: 0,
+      modifiedAtMs: null,
+      readOnly: true,
+    },
+    {
+      name: 'MEMORY.md',
+      path: 'MEMORY.md',
+      directory: false,
+      sizeBytes: 17,
+      modifiedAtMs: 1790663000000,
+      readOnly: true,
+    },
+  ],
+};
+
+const WORKSPACE_RUNTIME_FILE: WorkspaceRuntimeFileView = {
+  agentName: 'smoke_harness',
+  userId: 'console',
+  sessionId: 'conv-runtime-1',
+  path: 'MEMORY.md',
+  content: '# runtime memory',
+  sizeBytes: 17,
+  modifiedAtMs: 1790663000000,
+  source: 'TOS_SNAPSHOT',
+  snapshotId: 'snapshot-runtime-1',
+  truncated: false,
+  readOnly: true,
+};
+
 /*
  * 环境目录夹具：环境 → 变量分组 → 键 → 值。
  *
@@ -1595,27 +1648,88 @@ const WORKFLOW_RUN_DETAIL: WorkflowRunDetail = {
   nodes: WORKFLOW_RUN_NODES,
 };
 
+const SCHEDULE_ROW = {
+  scheduleKey: 'sch-smoke',
+  displayName: '每日风险日报',
+  description: '每天 9 点运行',
+  agentName: 'test_agent',
+  promptKey: null,
+  taskText: '整理风险日报',
+  scheduleMode: 'CRON',
+  cronExpression: '0 0 9 * * ?',
+  fixedRateMs: null,
+  fixedDelayMs: null,
+  initialDelayMs: 0,
+  zoneId: 'Asia/Shanghai',
+  misfirePolicy: 'DO_NOTHING',
+  concurrencyPolicy: 'SKIP',
+  sessionPolicy: 'SAME_DAY',
+  runTimeoutMs: 1_800_000,
+  state: 'ENABLED',
+  syncError: null,
+  nextFireAtMs: 1_790_049_600_000,
+  lastRunAtMs: 1_790_047_793_967,
+  lastRunStatus: 'SUCCEEDED',
+  lastScheduleRunId: 'sr-smoke',
+  createdBy: 'console',
+  updatedBy: 'console',
+  createdAtMs: 1_790_000_000_000,
+  updatedAtMs: 1_790_047_793_967,
+} as const;
+
+const SCHEDULE_RUN_ROW = {
+  scheduleRunId: 'sr-smoke',
+  scheduleKey: 'sch-smoke',
+  agentName: 'test_agent',
+  traceRunId: 'smoke-run-1',
+  triggerType: 'SCHEDULED',
+  scheduledFireAtMs: 1_790_047_793_967,
+  startedAtMs: 1_790_047_793_967,
+  endedAtMs: 1_790_047_796_967,
+  durationMs: 3_000,
+  status: 'SUCCEEDED',
+  userId: 'schedule:sch-smoke',
+  sessionId: 'schedule-sch-smoke-20261207',
+  errorCode: null,
+  errorMessage: null,
+  outputPreview: '日报生成成功',
+  createdAtMs: 1_790_047_793_967,
+} as const;
+
+const pageOf = <T>(items: readonly T[]) => ({
+  items,
+  total: items.length,
+  page: 1,
+  size: 10,
+});
+
 const RESPONSES: Record<string, unknown> = {
   /* 工作流：四个 pathname 互不为前缀（/runs 与 /versions 各是一段），按精确匹配不会串。 */
-  '/api/workflows': [WORKFLOW_ROW],
+  '/api/workflows': pageOf([WORKFLOW_ROW]),
   '/api/workflows/wf-test': WORKFLOW_DETAIL,
-  '/api/workflows/wf-test/runs': [WORKFLOW_RUN_ROW],
+  '/api/workflows/wf-test/runs': pageOf([WORKFLOW_RUN_ROW]),
   '/api/workflows/wf-test/versions': [],
   '/api/workflow-runs/smoke-wf-1': WORKFLOW_RUN_DETAIL,
+  '/api/schedules': pageOf([SCHEDULE_ROW]),
+  '/api/schedules/sch-smoke': SCHEDULE_ROW,
+  '/api/schedules/sch-smoke/runs': { total: 1, items: [SCHEDULE_RUN_ROW] },
   /* 工作区：TOS 配置 CRUD、旧用户候选与版本历史。 */
-  '/api/workspace/config/agents': WORKSPACE_CONFIG_AGENTS,
+  '/api/workspace/config/agents': pageOf(WORKSPACE_CONFIG_AGENTS),
   '/api/workspace/config/files': WORKSPACE_CONFIG_DIR,
   '/api/workspace/config/file': WORKSPACE_CONFIG_FILE,
   '/api/workspace/config/versions': WORKSPACE_CONFIG_VERSIONS,
   '/api/workspace/users': WORKSPACE_USERS,
+  '/api/workspace/runtime/sessions': WORKSPACE_RUNTIME_SESSIONS,
+  '/api/workspace/runtime/files': WORKSPACE_RUNTIME_DIR,
+  '/api/workspace/runtime/file': WORKSPACE_RUNTIME_FILE,
 
   '/api/overview': OVERVIEW,
-  '/api/models': MODEL_ROWS,
+  '/api/models': pageOf(MODEL_ROWS),
   /* 与 /api/models/{key} 同前缀不同 pathname：夹具按 pathname 精确匹配，不会串 */
   '/api/models/defaults': MODEL_DEFAULTS,
   '/api/models/ds-flash': MODEL_DETAIL,
   '/api/models/ds-flash/versions': [],
-  '/api/agents': [REACT_AGENT, HARNESS_AGENT],
+  '/api/agents': pageOf([REACT_AGENT, HARNESS_AGENT]),
   '/api/agents/test_agent': REACT_BUNDLE,
   '/api/agents/test_agent/permissions': AGENT_PERMISSION,
   '/api/agents/smoke_harness': HARNESS_BUNDLE,
@@ -1626,22 +1740,22 @@ const RESPONSES: Record<string, unknown> = {
   '/api/agents/test_agent/versions': [],
   '/api/agents/smoke_harness/versions': [],
   '/api/agents/tools/available': TOOLS,
-  '/api/tool-groups': TOOL_GROUPS,
-  '/api/permission-rules': PERMISSION_RULES,
+  '/api/tool-groups': pageOf(TOOL_GROUPS),
+  '/api/permission-rules': pageOf(PERMISSION_RULES),
   '/api/tool-approvals': [],
   '/iam/members': { code: 0, msg: '成功', data: [] },
   '/iam/roles': { code: 0, msg: '成功', data: [] },
-  '/api/data-roles': [],
+  '/api/data-roles': pageOf([]),
   '/api/data-roles/resources': [],
-  '/api/resources/prompts': PROMPTS,
-  '/api/resources/skills': SKILLS,
-  '/api/resources/mcp': MCPS,
+  '/api/resources/prompts': pageOf(PROMPTS),
+  '/api/resources/skills': pageOf(SKILLS),
+  '/api/resources/mcp': pageOf(MCPS),
   '/api/resources/middleware': MIDDLEWARE_CHAIN,
   '/api/resources/middleware/catalog': MIDDLEWARE_CATALOG,
-  '/api/channels': CHANNELS,
+  '/api/channels': pageOf(CHANNELS),
   '/api/channels/types': CHANNEL_TYPES,
   '/api/gateway': GATEWAY,
-  '/api/traces': [RUN_SUMMARY],
+  '/api/traces': pageOf([RUN_SUMMARY]),
   '/api/traces/smoke-run-1': RUN_INFO,
   '/api/traces/smoke-run-1/events': { events: RUN_EVENTS, hasEarlier: false },
   '/api/state/database': { database: 'md_agent_state' },
@@ -1656,7 +1770,7 @@ const RESPONSES: Record<string, unknown> = {
    * 环境目录：清单 / 详情 / 分组模板。三个 pathname 互不为前缀，按精确匹配不会串。
    * 详情带明文值，只给 cameroon-uat 一条，点其它行会落到 404 —— 这本身也是一种保护。
    */
-  '/api/environments': ENV_ROWS,
+  '/api/environments': pageOf(ENV_ROWS),
   '/api/environments/cameroon-uat': ENV_DETAIL,
   '/api/environments/ghana-uat': ENV_DETAIL_GHANA,
   '/api/env-groups': ENV_GROUPS,
@@ -1816,6 +1930,12 @@ const CASES: RouteCase[] = [
   { path: '/workspace/smoke_harness', title: '工作区 · smoke_harness', page: 'WorkspaceDetailPage（详情）' },
   { path: '/workflows', title: '工作流', page: 'WorkflowsPage' },
   { path: '/workflows/wf-test', title: '工作流 · wf-test', page: 'WorkflowDesignerPage（设计）' },
+  { path: '/schedules', title: '定时任务', page: 'SchedulesPage（列表）' },
+  {
+    path: '/schedules/sch-smoke',
+    title: '定时任务',
+    page: 'ScheduleDetailPage（详情）',
+  },
   { path: '/tools', title: '工具', page: 'ToolsPage' },
   { path: '/tool-groups', title: '工具组', page: 'ToolGroupsPage' },
   { path: '/users', title: '用户', page: 'PlatformUsersPage' },
@@ -2610,7 +2730,7 @@ describe('工作区页读的是后端的工作区接口', () => {
     vi.unstubAllGlobals();
   });
 
-  it('列表页列 agent 与版本（不列文件），点「维护配置」进详情', async () => {
+  it('列表页列 agent 与版本（不列文件），点「进入工作区」进详情', async () => {
     const wrapper = await mountRoute('/workspace');
     try {
       const text = wrapper.text();
@@ -2623,7 +2743,13 @@ describe('工作区页读的是后端的工作区接口', () => {
       /* 文件清单属于详情页：这一级混进来会让「有哪几个 agent」和「某个 agent 里有什么」互相干扰 */
       expect(wrapper.find('.name').exists(), '文件清单不该出现在列表页上').toBe(false);
 
-      await clickRowButton(wrapper, '冒烟测试 Agent', '维护配置');
+      const push = vi.spyOn(router, 'push');
+      await clickRowButton(wrapper, '冒烟测试 Agent', '进入工作区');
+      expect(push, '行操作没有调用 router.push').toHaveBeenCalled();
+      expect(push).toHaveBeenCalledWith('/workspace/smoke_harness');
+      const navigation = push.mock.results[0]?.value as Promise<unknown>;
+      await expect(navigation).resolves.toBeUndefined();
+      await settle(500);
       expect(router.currentRoute.value.path).toBe('/workspace/smoke_harness');
     } finally {
       wrapper.unmount();
@@ -2704,6 +2830,31 @@ describe('工作区页读的是后端的工作区接口', () => {
       wrapper.unmount();
       /* 下拉是被 teleport 到 body 上的：不收拾掉会漏进下一个用例的断言 */
       document.querySelectorAll('.el-select-dropdown').forEach((node) => node.remove());
+    }
+  });
+
+  it('运行态文件按会话展示 MEMORY.md，只读且没有保存入口', async () => {
+    const wrapper = await mountRoute('/workspace/smoke_harness');
+    try {
+      const runtimeRadio = wrapper.findAll('.el-radio-button')
+        .find((item) => item.text().includes('运行态文件'));
+      expect(runtimeRadio, '没有运行态文件入口').toBeTruthy();
+      await runtimeRadio!.find('input[type="radio"]').setValue(true);
+      await settle();
+
+      expect(wrapper.text()).toContain('MEMORY.md');
+      expect(wrapper.text()).toContain('memory');
+      expect(wrapper.text()).toContain('TOS 会话快照');
+
+      await clickRowButton(wrapper, 'MEMORY.md', '查看');
+      const content = wrapper.find('.reader pre');
+      expect(content.exists(), '没有打开只读正文').toBe(true);
+      expect(content.text()).toBe('# runtime memory');
+      const actionText = wrapper.findAll('.reader button').map((item) => item.text()).join('|');
+      expect(actionText).not.toContain('保存');
+      expect(actionText).not.toContain('删除');
+    } finally {
+      wrapper.unmount();
     }
   });
 });

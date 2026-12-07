@@ -1,6 +1,6 @@
 import { computed } from 'vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
-import { listEnvGroups, listEnvInstances, listEnvironments } from '@/api/controlplane';
+import { listEnvGroups, listEnvInstances } from '@/api/controlplane';
 import type { EnvInstanceRow } from '@/api/controlplane/types';
 import { queryKeys } from '@/lib/queryKeys';
 
@@ -13,10 +13,6 @@ import { queryKeys } from '@/lib/queryKeys';
 export function useEnvironmentCatalog() {
   const queryClient = useQueryClient();
 
-  const { data: list, isLoading, error } = useQuery({
-    queryKey: queryKeys.environments,
-    queryFn: listEnvironments,
-  });
   const { data: groups, isLoading: groupsLoading, error: groupsError } = useQuery({
     queryKey: queryKeys.envGroups,
     queryFn: listEnvGroups,
@@ -26,7 +22,6 @@ export function useEnvironmentCatalog() {
     queryFn: listEnvInstances,
   });
 
-  const envList = computed(() => list.value ?? []);
   const groupList = computed(() => groups.value ?? []);
   const instanceRows = computed(() => instanceData.value ?? []);
   const groupByCode = computed(
@@ -69,13 +64,10 @@ export function useEnvironmentCatalog() {
 
   return {
     queryClient,
-    isLoading,
-    error,
     groupsLoading,
     groupsError,
     instancesLoading,
     instancesError,
-    envList,
     groupList,
     instanceRows,
     groupByCode,

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
 import { platformGovernanceApi, type AgentMember } from '@/api/platformGovernance';
 import { queryKeys } from '@/lib/queryKeys';
@@ -10,6 +10,7 @@ import FilterChips from '@/components/ui/FilterChips.vue';
 import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
+import DataPager from '@/components/ui/DataPager.vue';
 
 const { data, isLoading, isFetching, error, refetch } = useQuery({
   queryKey: queryKeys.platformMembers,
@@ -23,6 +24,8 @@ const { data: roles } = useQuery({
 const rows = computed(() => data.value ?? []);
 const keyword = ref('');
 const status = ref<'all' | 'active' | 'disabled'>('all');
+const page = ref(1);
+const pageSize = ref(10);
 const drawerOpen = ref(false);
 const selected = ref<AgentMember | null>(null);
 
@@ -44,7 +47,7 @@ const chips = computed(() => [
   },
 ]);
 
-const visible = computed(() => {
+const filteredRows = computed(() => {
   const q = keyword.value.trim().toLowerCase();
   return rows.value.filter((row) => {
     if (status.value === 'active' && row.status !== 1) return false;
@@ -55,6 +58,12 @@ const visible = computed(() => {
       .toLowerCase()
       .includes(q);
   });
+});
+const visible = computed(() =>
+  filteredRows.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value),
+);
+watch([keyword, status], () => {
+  page.value = 1;
 });
 
 const isFiltered = computed(() => Boolean(keyword.value.trim()) || status.value !== 'all');
@@ -93,7 +102,7 @@ function permissionName(code: string): string {
     </template>
   </PageHeader>
 
-  <FilterBar :result="{ count: visible.length, total: rows.length, noun: '名成员' }">
+  <FilterBar :result="{ count: visible.length, total: filteredRows.length, noun: '名成员' }">
     <template #chips>
       <FilterChips v-model="status" :items="chips" label="账号状态" />
     </template>
@@ -155,6 +164,12 @@ function permissionName(code: string): string {
       </el-table-column>
     </el-table>
   </TableCard>
+  <DataPager
+    v-if="!isLoading && !error && filteredRows.length > 0"
+    v-model:page="page"
+    v-model:page-size="pageSize"
+    :total="filteredRows.length"
+  />
 
   <el-drawer v-model="drawerOpen" size="620px" :with-header="false" destroy-on-close>
     <template v-if="selected">

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import {
   platformGovernanceApi,
@@ -17,6 +17,7 @@ import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
+import DataPager from '@/components/ui/DataPager.vue';
 
 const queryClient = useQueryClient();
 const { data, isLoading, isFetching, error, refetch } = useQuery({
@@ -29,7 +30,9 @@ const rows = computed(() => data.value ?? []);
 const { data: agents } = useQuery({ queryKey: queryKeys.agents, queryFn: listAgents });
 const displayNameOf = computed(() => agentDisplayName(agents.value));
 const keyword = ref('');
-const visible = computed(() => {
+const page = ref(1);
+const pageSize = ref(10);
+const filteredRows = computed(() => {
   const q = keyword.value.trim().toLowerCase();
   if (!q) return rows.value;
   return rows.value.filter((row) =>
@@ -45,6 +48,12 @@ const visible = computed(() => {
       .toLowerCase()
       .includes(q),
   );
+});
+const visible = computed(() =>
+  filteredRows.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value),
+);
+watch(keyword, () => {
+  page.value = 1;
 });
 
 const drawerOpen = ref(false);
@@ -116,7 +125,7 @@ function expiresAt(value: number): string {
     审批请求 10 分钟后过期，请在失效前处理。
   </AppNote>
 
-  <FilterBar :result="{ count: visible.length, total: rows.length, noun: '条待审批' }">
+  <FilterBar :result="{ count: visible.length, total: filteredRows.length, noun: '条待审批' }">
     <FilterField label="关键字" width="360px">
       <el-input v-model="keyword" clearable placeholder="Agent / 用户 / 会话 / 工具" />
     </FilterField>
@@ -170,6 +179,12 @@ function expiresAt(value: number): string {
       </el-table-column>
     </el-table>
   </TableCard>
+  <DataPager
+    v-if="!isLoading && !error && filteredRows.length > 0"
+    v-model:page="page"
+    v-model:page-size="pageSize"
+    :total="filteredRows.length"
+  />
 
   <el-drawer v-model="drawerOpen" size="760px" :with-header="false" destroy-on-close>
     <template v-if="selected">

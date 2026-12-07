@@ -5,13 +5,13 @@
  * 规则是 Tool/ToolGroup 资源级配置，不直接绑定 Agent。Agent 详情后续会展示
  * 某个 Agent 的最终权限预览；本页只负责规则本身和目标关系。
  */
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { ElMessageBox } from 'element-plus';
 import {
   createPermissionRule,
   deletePermissionRule,
-  listPermissionRules,
+  listPermissionRulesPage,
   listToolCatalog,
   listToolGroups,
   savePermissionRule,
@@ -32,12 +32,26 @@ import FilterChips from '@/components/ui/FilterChips.vue';
 import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
+import DataPager from '@/components/ui/DataPager.vue';
+import { useDebounce } from '@/lib/useDebounce';
 
 const queryClient = useQueryClient();
 
-const { data: rules, isLoading, error } = useQuery({
-  queryKey: queryKeys.permissionRules,
-  queryFn: listPermissionRules,
+const page = ref(1);
+const pageSize = ref(10);
+const keywordInput = ref('');
+const keyword = useDebounce(keywordInput, 250);
+const behaviorFilter = ref<'all' | PermissionBehavior>('all');
+const pageQuery = computed(() => ({
+  keyword: keyword.value ?? '',
+  behavior: behaviorFilter.value === 'all' ? '' : behaviorFilter.value,
+  page: page.value,
+  size: pageSize.value,
+}));
+const { data: rulePage, isLoading, error } = useQuery({
+  queryKey: ['permission-rules', 'page', pageQuery],
+  queryFn: () => listPermissionRulesPage(pageQuery.value),
+  placeholderData: (previous) => previous,
 });
 const { data: tools } = useQuery({
   queryKey: queryKeys.toolCatalog,
@@ -48,45 +62,27 @@ const { data: toolGroups } = useQuery({
   queryFn: listToolGroups,
 });
 
-const keyword = ref('');
-const behaviorFilter = ref<'all' | PermissionBehavior>('all');
 const detailOpen = ref(false);
 const selectedRule = ref<PermissionRuleView | null>(null);
-const list = computed(() => rules.value ?? []);
-
-const chips = computed(() => [
-  { key: 'all', label: '全部', count: list.value.length },
-  { key: 'ALLOW', label: '允许', count: countBehavior('ALLOW') },
-  { key: 'ASK', label: '询问', count: countBehavior('ASK') },
-  { key: 'DENY', label: '拒绝', count: countBehavior('DENY') },
-]);
-
-function countBehavior(behavior: PermissionBehavior): number {
-  return list.value.filter((rule) => rule.behavior === behavior).length;
-}
-
-const visible = computed(() => {
-  const lower = keyword.value.trim().toLowerCase();
-  return list.value.filter((rule) => {
-    if (behaviorFilter.value !== 'all' && rule.behavior !== behaviorFilter.value) return false;
-    if (!lower) return true;
-    return [
-      rule.ruleKey,
-      rule.displayName,
-      rule.description ?? '',
-      rule.ruleContent ?? '',
-      ...rule.targets.map((target) => `${target.targetType} ${target.targetKey}`),
-    ]
-      .join(' ')
-      .toLowerCase()
-      .includes(lower);
-  });
+const list = computed(() => rulePage.value?.items ?? []);
+const total = computed(() => rulePage.value?.total ?? 0);
+watch([keyword, behaviorFilter], () => {
+  page.value = 1;
 });
 
-const filtered = computed(() => behaviorFilter.value !== 'all' || Boolean(keyword.value.trim()));
+const chips = [
+  { key: 'all', label: '全部' },
+  { key: 'ALLOW', label: '允许' },
+  { key: 'ASK', label: '询问' },
+  { key: 'DENY', label: '拒绝' },
+];
+
+const visible = list;
+
+const filtered = computed(() => behaviorFilter.value !== 'all' || Boolean(keywordInput.value.trim()));
 
 function resetFilters() {
-  keyword.value = '';
+  keywordInput.value = '';
   behaviorFilter.value = 'all';
 }
 
@@ -304,12 +300,12 @@ async function confirmDelete(rule: PermissionRuleView) {
     </template>
   </PageHeader>
 
-  <FilterBar :result="{ count: visible.length, total: list.length, noun: '条权限规则' }">
+  <FilterBar :result="{ count: visible.length, total, noun: '条权限规则' }">
     <template #chips>
       <FilterChips v-model="behaviorFilter" :items="chips" label="决策行为" />
     </template>
     <FilterField label="关键字" width="300px">
-      <el-input v-model="keyword" placeholder="规则名 / 目标 / rule-content" clearable />
+      <el-input v-model="keywordInput" placeholder="规则名 / 目标 / rule-content" clearable />
     </FilterField>
     <template #actions>
       <el-button :disabled="!filtered" @click="resetFilters">重置</el-button>
@@ -320,10 +316,10 @@ async function confirmDelete(rule: PermissionRuleView) {
     <EmptyState v-if="error" title="读不到权限规则" :hint="(error as Error).message" />
     <EmptyState
       v-else-if="visible.length === 0"
-      :title="list.length === 0 ? '还没有权限规则' : '没有符合条件的权限规则'"
+      :title="total === 0 && !filtered ? '还没有权限规则' : '没有符合条件的权限规则'"
     >
       <template #action>
-        <el-button v-if="list.length === 0" type="primary" @click="openCreate">+ 新建规则</el-button>
+        <el-button v-if="total === 0 && !filtered" type="primary" @click="openCreate">+ 新建规则</el-button>
         <el-button v-else @click="resetFilters">重置筛选</el-button>
       </template>
     </EmptyState>
@@ -380,6 +376,13 @@ async function confirmDelete(rule: PermissionRuleView) {
       </el-table-column>
     </el-table>
   </TableCard>
+
+  <DataPager
+    v-if="!isLoading && !error && total > 0"
+    v-model:page="page"
+    v-model:page-size="pageSize"
+    :total="total"
+  />
 
   <el-drawer v-model="detailOpen" size="640px" :with-header="false" destroy-on-close>
     <div v-if="selectedRule" class="rule-detail">

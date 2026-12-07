@@ -7,7 +7,7 @@
  * 三层信息叠在一屏里，谁都不够宽 —— 所以拆成两层：
  * 列表页负责定位，详情页 /traces/:runId 独占整屏画调用树。
  */
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
 import { useRoute, useRouter } from 'vue-router';
 import { queryKeys } from '@/lib/queryKeys';
@@ -24,9 +24,13 @@ import FilterField from '@/components/ui/FilterField.vue';
 import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import StatusDot from '@/components/ui/StatusDot.vue';
+import DataPager from '@/components/ui/DataPager.vue';
+import { useDebounce } from '@/lib/useDebounce';
 
 const router = useRouter();
 const live = ref(true);
+const page = ref(1);
+const pageSize = ref(10);
 
 const statusText: Record<string, string> = {
   running: '运行中',
@@ -44,14 +48,6 @@ const statusText: Record<string, string> = {
  * 列表回答「最近发生了什么」，事件流回答「这一条正在怎么跑」，两者职责不同。
  * 关掉实时刷新后连轮询一起停 —— 否则读数在眼前自己变，会以为是页面在抖。
  */
-const { data: runs, isLoading, error: loadError } = useQuery({
-  queryKey: queryKeys.traceRuns,
-  queryFn: fetchTraceRuns,
-  refetchInterval: () => (live.value ? 3_000 : false),
-});
-
-const list = computed(() => runs.value ?? []);
-
 /**
  * agent 列表，只用来把 run 上的 agentId 翻成展示名。
  *
@@ -88,8 +84,30 @@ function agentLinkOf(name: string): string {
 const route = useRoute();
 const statusValue = ref(queryString(route.query, 'status') || 'all');
 const agentId = ref(queryString(route.query, 'agent'));
-const keyword = ref(queryString(route.query, 'keyword'));
+const keywordInput = ref(queryString(route.query, 'keyword'));
+const keyword = useDebounce(keywordInput, 250);
 const range = ref<[Date, Date] | null>(null);
+const traceQuery = computed(() => ({
+  keyword: keyword.value ?? '',
+  status: statusValue.value === 'all' ? '' : statusValue.value,
+  agentName: agentId.value,
+  from: range.value?.[0]?.getTime(),
+  to: range.value?.[1]?.getTime(),
+  page: page.value,
+  size: pageSize.value,
+}));
+const { data: runPage, isLoading, error: loadError } = useQuery({
+  queryKey: ['trace-runs', 'page', traceQuery],
+  queryFn: () => fetchTraceRuns(traceQuery.value),
+  placeholderData: (previous) => previous,
+  refetchInterval: () => (live.value ? 3_000 : false),
+});
+
+const list = computed(() => runPage.value?.items ?? []);
+const total = computed(() => runPage.value?.total ?? 0);
+watch([keyword, statusValue, agentId, range], () => {
+  page.value = 1;
+});
 
 /* 选日期时两端补成当天 00:00:00 / 23:59:59，否则「选今天」会漏掉 00:00 之后的所有执行。 */
 const defaultTime: [Date, Date] = [new Date(2000, 0, 1, 0, 0, 0), new Date(2000, 0, 1, 23, 59, 59)];
@@ -101,44 +119,25 @@ const shortcuts = [
   { text: '近 30 天', value: () => [new Date(Date.now() - 30 * 24 * 3_600_000), new Date()] },
 ];
 
-const chips = computed(() => [
-  { key: 'all', label: '全部', count: list.value.length },
-  { key: 'running', label: '运行中', count: countBy('running'), tone: 'run' as const },
-  { key: 'success', label: '成功', count: countBy('success'), tone: 'ok' as const },
-  { key: 'failed', label: '失败', count: countBy('failed'), tone: 'err' as const },
-  { key: 'timeout', label: '超时', count: countBy('timeout'), tone: 'err' as const },
-  { key: 'rejected', label: '已拒绝', count: countBy('rejected'), tone: 'err' as const },
-  { key: 'cancelled', label: '已取消', count: countBy('cancelled'), tone: 'wait' as const },
-]);
-
-function countBy(status: string): number {
-  return list.value.filter((run) => run.status === status).length;
-}
+const chips = [
+  { key: 'all', label: '全部' },
+  { key: 'running', label: '运行中', tone: 'run' as const },
+  { key: 'success', label: '成功', tone: 'ok' as const },
+  { key: 'failed', label: '失败', tone: 'err' as const },
+  { key: 'timeout', label: '超时', tone: 'err' as const },
+  { key: 'rejected', label: '已拒绝', tone: 'err' as const },
+  { key: 'cancelled', label: '已取消', tone: 'wait' as const },
+];
 
 /*
  * 筛选项只列「当前这批 run 里真的出现过的」agent —— 而不是全部 agent：
  * 选一个最近没跑过的 agent 只会得到空表。value 保持 agentId，筛选比的也是它。
  */
-const agentOptions = computed(() => [...new Set(list.value.map((run) => run.agentId))].sort());
+const agentOptions = computed(() =>
+  [...new Set((agents.value ?? []).map((row) => row.agentName))].sort(),
+);
 
-const visible = computed(() => {
-  const key = keyword.value.trim().toLowerCase();
-  const from = range.value?.[0]?.getTime() ?? null;
-  const to = range.value?.[1]?.getTime() ?? null;
-
-  return list.value.filter((run) => {
-    if (statusValue.value !== 'all' && run.status !== statusValue.value) return false;
-    if (agentId.value && run.agentId !== agentId.value) return false;
-    if (from !== null || to !== null) {
-      const started = Date.parse(run.startedAt);
-      if (Number.isNaN(started)) return false;
-      if (from !== null && started < from) return false;
-      if (to !== null && started > to) return false;
-    }
-    if (!key) return true;
-    return `${run.runId} ${run.agentId} ${run.sessionId}`.toLowerCase().includes(key);
-  });
-});
+const visible = list;
 
 /* 契约只说「新的在前」，前端还是自己排一遍 —— 排序是这页的基本承诺，不该依赖上游。 */
 const rows = computed(() =>
@@ -146,13 +145,13 @@ const rows = computed(() =>
 );
 
 const isFiltered = computed(
-  () => Boolean(keyword.value || agentId.value || range.value || statusValue.value !== 'all'),
+  () => Boolean(keywordInput.value || agentId.value || range.value || statusValue.value !== 'all'),
 );
 
 function reset() {
   statusValue.value = 'all';
   agentId.value = '';
-  keyword.value = '';
+  keywordInput.value = '';
   range.value = null;
 }
 
@@ -168,12 +167,12 @@ function openRun(run: RunSummary) {
     </template>
   </PageHeader>
 
-  <FilterBar :result="{ count: rows.length, total: list.length, noun: '次执行' }">
+  <FilterBar :result="{ count: rows.length, total, noun: '次执行' }">
     <template #chips>
       <FilterChips v-model="statusValue" :items="chips" label="运行状态" />
     </template>
     <FilterField label="关键字" width="260px">
-      <el-input v-model="keyword" placeholder="runId / Agent / 会话" clearable />
+      <el-input v-model="keywordInput" placeholder="runId / Agent / 会话" clearable />
     </FilterField>
     <FilterField label="Agent" width="200px">
       <el-select v-model="agentId" placeholder="全部 Agent" clearable filterable>
@@ -273,4 +272,10 @@ function openRun(run: RunSummary) {
       </el-table-column>
     </el-table>
   </TableCard>
+  <DataPager
+    v-if="!isLoading && !loadError && total > 0"
+    v-model:page="page"
+    v-model:page-size="pageSize"
+    :total="total"
+  />
 </template>

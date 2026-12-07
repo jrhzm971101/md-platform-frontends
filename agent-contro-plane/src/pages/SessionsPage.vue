@@ -148,7 +148,7 @@ const shortcuts = [
 ];
 
 const page = ref(1);
-const pageSize = ref(20);
+const pageSize = ref(10);
 const offset = computed(() => (page.value - 1) * pageSize.value);
 
 /* 任何筛选变化都回到第一页：停在原页码很容易落到一页空数据上，用户会以为还没加载。 */

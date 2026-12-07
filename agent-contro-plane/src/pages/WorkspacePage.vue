@@ -1,14 +1,14 @@
 <script setup lang="ts">
 /**
- * 工作区 · TOS 可维护配置列表。
+ * 工作区列表。
  *
- * 页面只读配置仓库清单，不直接访问磁盘或某个运行中的 Sandbox。正文在 TOS，
- * MySQL 保存当前 revision、文件版本和审计信息。
+ * 进入详情后可切换“可维护配置”和“运行态文件”：前者维护 TOS 配置仓库，
+ * 后者只读查看 MEMORY.md / memory/。
  */
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
 import { useRouter } from 'vue-router';
-import { listAgents, listWorkspaceConfigAgents } from '@/api/controlplane';
+import { listAgents, listWorkspaceConfigAgentsPage } from '@/api/controlplane';
 import type { WorkspaceConfigAgentRow } from '@/api/controlplane/types';
 import { messageOf } from '@/features/controlplane/feedback';
 import { queryKeys } from '@/lib/queryKeys';
@@ -17,16 +17,21 @@ import { formatRelative } from '@/lib/format';
 import { agentDisplayName } from '@/lib/agentDisplay';
 import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
+import DataPager from '@/components/ui/DataPager.vue';
 
 const router = useRouter();
+const page = ref(1);
+const pageSize = ref(10);
 
-const { data: agents, isLoading, error } = useQuery({
-  queryKey: queryKeys.workspaceConfigAgents,
-  queryFn: listWorkspaceConfigAgents,
+const { data: agentPage, isLoading, error } = useQuery({
+  queryKey: ['workspace-config-agents', 'page', page, pageSize],
+  queryFn: () => listWorkspaceConfigAgentsPage({ page: page.value, size: pageSize.value }),
+  placeholderData: (previous) => previous,
 });
 const { data: agentCatalog } = useQuery({ queryKey: queryKeys.agents, queryFn: listAgents });
 
-const agentRows = computed<WorkspaceConfigAgentRow[]>(() => agents.value ?? []);
+const agentRows = computed<WorkspaceConfigAgentRow[]>(() => agentPage.value?.items ?? []);
+const total = computed(() => agentPage.value?.total ?? 0);
 const displayNameOf = computed(() => agentDisplayName(agentCatalog.value));
 
 function openAgent(row: WorkspaceConfigAgentRow): void {
@@ -43,8 +48,8 @@ function openAgent(row: WorkspaceConfigAgentRow): void {
     />
     <EmptyState
       v-else-if="agentRows.length === 0"
-      title="还没有可维护的工作区"
-      hint="先创建 Harness Agent，再维护工作区配置。"
+      title="还没有工作区"
+      hint="先创建 Harness Agent，再维护配置或查看运行态文件。"
     />
     <el-table v-else :data="agentRows">
       <el-table-column label="Agent" min-width="220" show-overflow-tooltip>
@@ -70,9 +75,15 @@ function openAgent(row: WorkspaceConfigAgentRow): void {
       </el-table-column>
       <el-table-column label="操作" width="110" align="right">
         <template #default="{ row }">
-          <el-button link type="primary" @click="openAgent(row)">维护配置</el-button>
+          <el-button link type="primary" @click="openAgent(row)">进入工作区</el-button>
         </template>
       </el-table-column>
     </el-table>
   </TableCard>
+  <DataPager
+    v-if="!isLoading && !error && total > 0"
+    v-model:page="page"
+    v-model:page-size="pageSize"
+    :total="total"
+  />
 </template>

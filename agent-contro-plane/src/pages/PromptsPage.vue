@@ -22,14 +22,14 @@ import {
   createPrompt,
   deletePrompt,
   listAgents,
-  listPrompts,
+  listPromptsPage,
   promptVersions,
   publishPrompt,
   rollbackPrompt,
   savePrompt,
 } from '@/api/controlplane';
 import { ApiError } from '@/lib/apiClient';
-import type { PromptEntity, ResourceStatus } from '@/api/controlplane/types';
+import type { PromptEntity } from '@/api/controlplane/types';
 import { notifyFailure, notifyPublish, notifySuccess } from '@/features/controlplane/feedback';
 import { queryKeys } from '@/lib/queryKeys';
 import { agentDisplayName } from '@/lib/agentDisplay';
@@ -42,12 +42,28 @@ import AppCard from '@/components/ui/AppCard.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
 import VersionsPanel from '@/components/controlplane/VersionsPanel.vue';
+import DataPager from '@/components/ui/DataPager.vue';
+import { useDebounce } from '@/lib/useDebounce';
 
 const queryClient = useQueryClient();
 
-const { data: prompts, isLoading, error } = useQuery({
-  queryKey: queryKeys.prompts,
-  queryFn: listPrompts,
+const page = ref(1);
+const pageSize = ref(10);
+const keywordInput = ref('');
+const keyword = useDebounce(keywordInput, 250);
+const statusChip = ref('all');
+const ownerFilter = ref('');
+const pageQuery = computed(() => ({
+  keyword: keyword.value ?? '',
+  status: statusChip.value === 'all' ? '' : statusChip.value,
+  ownerAgent: ownerFilter.value,
+  page: page.value,
+  size: pageSize.value,
+}));
+const { data: promptPage, isLoading, error } = useQuery({
+  queryKey: ['prompts', 'page', pageQuery],
+  queryFn: () => listPromptsPage(pageQuery.value),
+  placeholderData: (previous) => previous,
 });
 
 /* agent 列表同时是「引用方」的数据源，见文件头。 */
@@ -56,7 +72,11 @@ const { data: agents } = useQuery({ queryKey: queryKeys.agents, queryFn: listAge
 /** agent 标识 → 展示名；引用方列表与筛选下拉都展示 agent，给人看的该是名字。 */
 const displayNameOf = computed(() => agentDisplayName(agents.value));
 
-const list = computed(() => prompts.value ?? []);
+const list = computed(() => promptPage.value?.items ?? []);
+const total = computed(() => promptPage.value?.total ?? 0);
+watch([keyword, statusChip, ownerFilter], () => {
+  page.value = 1;
+});
 
 /** 反向引用表：prompt-key -> 引用它的 agent 名。 */
 const ownersByKey = computed(() => {
@@ -79,10 +99,6 @@ const ownerOptions = computed(() =>
 
 // ==================== 筛选 ====================
 
-const statusChip = ref('all');
-const keyword = ref('');
-const ownerFilter = ref('');
-
 /**
  * 状态口语化。
  *
@@ -99,35 +115,21 @@ function statusTone(row: PromptEntity): 'ok' | 'rw' | 'off' {
   return row.publishedVersion === null ? 'off' : 'rw';
 }
 
-const countByStatus = (status: ResourceStatus) =>
-  list.value.filter((row) => row.status === status).length;
+const chips = [
+  { key: 'all', label: '全部' },
+  { key: 'PUBLISHED', label: '已发布' },
+  { key: 'DRAFT', label: '有改动待发布' },
+];
 
-const chips = computed(() => [
-  { key: 'all', label: '全部', count: list.value.length },
-  { key: 'PUBLISHED', label: '已发布', count: countByStatus('PUBLISHED') },
-  { key: 'DRAFT', label: '有改动待发布', count: countByStatus('DRAFT') },
-]);
-
-const visible = computed(() => {
-  const lower = keyword.value.trim().toLowerCase();
-  return list.value.filter((row) => {
-    if (statusChip.value !== 'all' && row.status !== statusChip.value) return false;
-    if (ownerFilter.value && !ownersOf(row.promptKey).includes(ownerFilter.value)) return false;
-    if (!lower) return true;
-    // 展示名与 prompt-key 都参与检索：一个是页面上看到的名字，一个是 agent 引用它时填的值
-    return `${row.displayName} ${row.promptKey} ${row.description ?? ''} ${(row.bizTags ?? []).join(' ')}`
-      .toLowerCase()
-      .includes(lower);
-  });
-});
+const visible = list;
 
 const isFiltered = computed(
-  () => Boolean(keyword.value || ownerFilter.value || statusChip.value !== 'all'),
+  () => Boolean(keywordInput.value || ownerFilter.value || statusChip.value !== 'all'),
 );
 
 function reset() {
   statusChip.value = 'all';
-  keyword.value = '';
+  keywordInput.value = '';
   ownerFilter.value = '';
 }
 
@@ -319,12 +321,12 @@ const bodyChars = computed(() => draft.value?.body?.length ?? 0);
     </template>
   </PageHeader>
 
-  <FilterBar :result="{ count: visible.length, total: list.length, noun: '条 Prompt' }">
+  <FilterBar :result="{ count: visible.length, total, noun: '条 Prompt' }">
     <template #chips>
       <FilterChips v-model="statusChip" :items="chips" label="发布状态" />
     </template>
     <FilterField label="关键字" width="260px">
-      <el-input v-model="keyword" placeholder="prompt-key / 描述 / 标签" clearable />
+      <el-input v-model="keywordInput" placeholder="prompt-key / 描述 / 标签" clearable />
     </FilterField>
     <FilterField label="被谁引用" width="220px">
       <el-select v-model="ownerFilter" placeholder="全部 Agent" clearable filterable>
@@ -344,10 +346,10 @@ const bodyChars = computed(() => draft.value?.body?.length ?? 0);
   </AppCard>
   <EmptyState
     v-else-if="visible.length === 0"
-    :title="list.length === 0 ? '库里还没有 Prompt' : '没有符合条件的 Prompt'"
+    :title="total === 0 && !isFiltered ? '库里还没有 Prompt' : '没有符合条件的 Prompt'"
   >
     <template #action>
-      <el-button v-if="list.length === 0" type="primary" @click="openCreate">+ 新建 Prompt</el-button>
+      <el-button v-if="total === 0 && !isFiltered" type="primary" @click="openCreate">+ 新建 Prompt</el-button>
       <el-button v-else :disabled="!isFiltered" @click="reset">重置筛选</el-button>
     </template>
   </EmptyState>
@@ -370,6 +372,13 @@ const bodyChars = computed(() => draft.value?.body?.length ?? 0);
       </template>
     </AppCard>
   </div>
+
+  <DataPager
+    v-if="!isLoading && !error && total > 0"
+    v-model:page="page"
+    v-model:page-size="pageSize"
+    :total="total"
+  />
 
   <el-drawer v-model="drawerOpen" size="760px" :with-header="false" destroy-on-close>
     <div v-if="draft" class="dw">

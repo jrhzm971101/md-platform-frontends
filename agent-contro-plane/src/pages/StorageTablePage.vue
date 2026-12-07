@@ -93,7 +93,7 @@ const keywordInput = ref(typeof route.query.keyword === 'string' ? route.query.k
 const keyword = useDebounce(keywordInput, 300);
 
 const page = ref(1);
-const pageSize = ref(20);
+const pageSize = ref(10);
 const offset = computed(() => (page.value - 1) * pageSize.value);
 
 /* 换表或改关键字后停在原页码，很容易落到一页空数据上，一律回到第一页。 */

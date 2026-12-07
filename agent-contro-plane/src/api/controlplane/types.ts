@@ -31,6 +31,14 @@
 /** 资源生命周期：DRAFT（改动只在库里）→ PUBLISHED（曾是装配源）。 */
 export type ResourceStatus = 'DRAFT' | 'PUBLISHED';
 
+/** 管理列表统一分页响应。 */
+export interface PageResult<T> {
+  items: T[];
+  total: number;
+  page: number;
+  size: number;
+}
+
 /** agent 类型；决定装配期走 react 链还是 harness 链。 */
 export type AgentType = 'REACT' | 'HARNESS';
 
@@ -1042,6 +1050,51 @@ export interface WorkspaceFileView {
 export interface WorkspaceDeleteResult {
   path: string;
   deleted: boolean;
+}
+
+// ==================================================================================
+// 工作区运行态文件（/api/workspace/runtime）
+// ==================================================================================
+
+/** 运行态文件按会话隔离；页面必须先选身份，再选具体会话。 */
+export interface WorkspaceRuntimeSessionRow {
+  sessionId: string;
+  userId: string;
+  runs: number;
+  lastActiveMs: number;
+}
+
+export interface WorkspaceRuntimeEntry {
+  name: string;
+  path: string;
+  directory: boolean;
+  sizeBytes: number;
+  modifiedAtMs: number | null;
+  readOnly: true;
+}
+
+export interface WorkspaceRuntimeDirView {
+  agentName: string;
+  userId: string;
+  sessionId: string;
+  path: string;
+  source: 'TOS_SNAPSHOT' | 'LOCAL' | 'MYSQL_KV';
+  snapshotId: string | null;
+  entries: WorkspaceRuntimeEntry[];
+}
+
+export interface WorkspaceRuntimeFileView {
+  agentName: string;
+  userId: string;
+  sessionId: string;
+  path: string;
+  content: string;
+  sizeBytes: number;
+  modifiedAtMs: number | null;
+  source: 'TOS_SNAPSHOT' | 'LOCAL' | 'MYSQL_KV';
+  snapshotId: string | null;
+  truncated: boolean;
+  readOnly: true;
 }
 
 // ==================================================================================

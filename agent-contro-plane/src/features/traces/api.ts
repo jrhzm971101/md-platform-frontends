@@ -29,10 +29,46 @@ export interface FetchRunEventsOptions {
   before?: number;
 }
 
+export interface TraceRunPage {
+  items: RunSummary[];
+  total: number;
+  page: number;
+  size: number;
+}
+
+export interface FetchTraceRunsOptions {
+  keyword?: string;
+  status?: string;
+  agentName?: string;
+  from?: number;
+  to?: number;
+  page?: number;
+  size?: number;
+}
+
 /** run 列表；演示数据与真实接口由同一个 VITE_TRACES_MOCK 开关决定。 */
-export async function fetchTraceRuns(): Promise<RunSummary[]> {
-  if (TRACES_SOURCE_MOCK) return mockDelay(mockTraceRuns);
-  return apiJson<RunSummary[]>(buildUrl('/api/traces', { limit: 200 }));
+export async function fetchTraceRuns(options: FetchTraceRunsOptions = {}): Promise<TraceRunPage> {
+  const page = Math.max(1, options.page ?? 1);
+  const size = Math.max(1, options.size ?? 10);
+  if (TRACES_SOURCE_MOCK) {
+    const keyword = options.keyword?.trim().toLowerCase() ?? '';
+    const filtered = mockTraceRuns.filter((run) => {
+      if (options.status && options.status !== 'all' && run.status !== options.status) return false;
+      if (options.agentName && run.agentId !== options.agentName) return false;
+      const started = Date.parse(run.startedAt);
+      if (options.from !== undefined && started < options.from) return false;
+      if (options.to !== undefined && started > options.to) return false;
+      return !keyword
+        || `${run.runId} ${run.agentId} ${run.sessionId}`.toLowerCase().includes(keyword);
+    });
+    return mockDelay({
+      items: filtered.slice((page - 1) * size, page * size),
+      total: filtered.length,
+      page,
+      size,
+    });
+  }
+  return apiJson<TraceRunPage>(buildUrl('/api/traces', { ...options }));
 }
 
 /** run 级元信息，页面用它渲染顶部概览，不用自己从事件里凑。 */

@@ -19,13 +19,14 @@
  * 先给空值（prompt 可以现在选，工具/技能/MCP 到详情页再加），因为"一条原子接口写完整行束"
  * 比"编排页先插一半、详情页再补另一半"安全得多：后者会在两次写之间留下不成形的 agent。
  */
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { useRouter } from 'vue-router';
 import { ArrowDown } from '@element-plus/icons-vue';
 import {
   createAgent,
   listAgents,
+  listAgentsPage,
   listModels,
   listPrompts,
   listToolGroups,
@@ -45,31 +46,39 @@ import FilterField from '@/components/ui/FilterField.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppCard from '@/components/ui/AppCard.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
+import DataPager from '@/components/ui/DataPager.vue';
+import { useDebounce } from '@/lib/useDebounce';
 
 const router = useRouter();
 const queryClient = useQueryClient();
 
-const { data: agents, isLoading, error } = useQuery({
+const page = ref(1);
+const pageSize = ref(10);
+const keywordInput = ref('');
+const keyword = useDebounce(keywordInput, 250);
+const pageQuery = computed(() => ({
+  keyword: keyword.value ?? '',
+  agentType: 'HARNESS',
+  page: page.value,
+  size: pageSize.value,
+}));
+const { data: agentPage, isLoading, error } = useQuery({
+  queryKey: ['agents', 'harness', pageQuery],
+  queryFn: () => listAgentsPage(pageQuery.value),
+  placeholderData: (previous) => previous,
+});
+const { data: agents } = useQuery({
   queryKey: queryKeys.agents,
   queryFn: listAgents,
 });
 
 /** 这一页只管 HARNESS；REACT 在 Agents 页。 */
-const harnessAgents = computed(() =>
-  (agents.value ?? []).filter((row) => row.agentType === 'HARNESS'),
-);
-
-const keyword = ref('');
-const visible = computed(() => {
-  const lower = keyword.value.trim().toLowerCase();
-  if (!lower) return harnessAgents.value;
-  // 展示名与 agent-name 都参与检索：前者是页面上看到的名字，后者是子 agent 声明、
-  // channel 兜底、日志里出现的名字（见 AgentsPage 同名注释）。
-  return harnessAgents.value.filter((row) =>
-    `${row.displayName} ${row.agentName} ${row.description ?? ''} ${(row.bizTags ?? []).join(' ')} ${(row.toolGroupKeys ?? []).join(' ')}`
-      .toLowerCase()
-      .includes(lower),
-  );
+const harnessAgents = computed(() => agentPage.value?.items ?? []);
+const total = computed(() => agentPage.value?.total ?? 0);
+const visible = harnessAgents;
+const isFiltered = computed(() => Boolean(keyword.value));
+watch([keywordInput], () => {
+  page.value = 1;
 });
 
 /**
@@ -367,12 +376,12 @@ function handleCardCommand(command: unknown) {
     </template>
   </PageHeader>
 
-  <FilterBar :result="{ count: visible.length, total: harnessAgents.length, noun: '个 Harness Agent' }">
+  <FilterBar :result="{ count: visible.length, total, noun: '个 Harness Agent' }">
     <FilterField label="关键字" width="260px">
-      <el-input v-model="keyword" placeholder="agent 名 / 描述" clearable />
+      <el-input v-model="keywordInput" placeholder="agent 名 / 描述" clearable />
     </FilterField>
     <template #actions>
-      <el-button :disabled="!keyword" @click="keyword = ''">重置</el-button>
+      <el-button :disabled="!isFiltered" @click="keywordInput = ''">重置</el-button>
     </template>
   </FilterBar>
 
@@ -382,13 +391,13 @@ function handleCardCommand(command: unknown) {
   </AppCard>
   <EmptyState
     v-else-if="visible.length === 0"
-    :title="harnessAgents.length === 0 ? '库里还没有 Harness Agent' : '没有符合条件的 Harness Agent'"
+    :title="total === 0 && !isFiltered ? '库里还没有 Harness Agent' : '没有符合条件的 Harness Agent'"
   >
     <template #action>
-      <el-button v-if="harnessAgents.length === 0" type="primary" @click="openDialog">
+      <el-button v-if="total === 0 && !isFiltered" type="primary" @click="openDialog">
         + 新建 Harness Agent
       </el-button>
-      <el-button v-else @click="keyword = ''">重置筛选</el-button>
+      <el-button v-else @click="keywordInput = ''">重置筛选</el-button>
     </template>
   </EmptyState>
 
@@ -435,6 +444,13 @@ function handleCardCommand(command: unknown) {
       </template>
     </AppCard>
   </div>
+
+  <DataPager
+    v-if="!isLoading && !error && total > 0"
+    v-model:page="page"
+    v-model:page-size="pageSize"
+    :total="total"
+  />
 
   <el-dialog v-model="dialogOpen" title="新建 Harness Agent" width="720px" destroy-on-close>
     <el-form label-position="top">

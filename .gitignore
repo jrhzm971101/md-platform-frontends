@@ -1,6 +1,7 @@
 node_modules/
 dist/
 *.log
+*.tgz
 *.local
 .env.local
 .idea/

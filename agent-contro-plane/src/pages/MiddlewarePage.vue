@@ -8,6 +8,7 @@ import { agentDisplayName } from '@/lib/agentDisplay';
 import PaneCard from '@/components/ui/PaneCard.vue';
 import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
+import DataPager from '@/components/ui/DataPager.vue';
 
 const { data: catalog, isLoading } = useQuery({
   queryKey: queryKeys.middlewareCatalog,
@@ -48,6 +49,22 @@ const globalChain = computed(() => chain.value?.global ?? []);
 const mountedAgents = computed(() =>
   (agents.value ?? []).filter((row) => (row.middleware?.length ?? 0) > 0),
 );
+const catalogPage = ref(1);
+const catalogPageSize = ref(10);
+const agentPage = ref(1);
+const agentPageSize = ref(10);
+const catalogRows = computed(() =>
+  (catalog.value ?? []).slice(
+    (catalogPage.value - 1) * catalogPageSize.value,
+    catalogPage.value * catalogPageSize.value,
+  ),
+);
+const agentRows = computed(() =>
+  mountedAgents.value.slice(
+    (agentPage.value - 1) * agentPageSize.value,
+    agentPage.value * agentPageSize.value,
+  ),
+);
 
 const detail = ref<{ title: string; caption: string; items: string[] } | null>(null);
 const detailOpen = ref(false);
@@ -79,7 +96,7 @@ function openAgent(row: AgentRow) {
           v-if="(catalog?.length ?? 0) === 0"
           title="还没有可用中间件"
         />
-        <el-table v-else :data="catalog">
+        <el-table v-else :data="catalogRows">
           <el-table-column label="中间件" min-width="260">
             <template #default="{ row }">
               <span class="strong">{{ middlewareLabel(row.beanName) }}</span>
@@ -99,13 +116,19 @@ function openAgent(row: AgentRow) {
           </el-table-column>
         </el-table>
       </TableCard>
+      <DataPager
+        v-if="!isLoading && (catalog?.length ?? 0) > 0"
+        v-model:page="catalogPage"
+        v-model:page-size="catalogPageSize"
+        :total="catalog?.length ?? 0"
+      />
 
       <TableCard>
         <EmptyState
           v-if="mountedAgents.length === 0"
           title="还没有 agent 挂中间件"
         />
-        <el-table v-else :data="mountedAgents">
+        <el-table v-else :data="agentRows">
           <el-table-column label="Agent" min-width="200">
             <template #default="{ row }"><span class="strong">{{ row.displayName }}</span></template>
           </el-table-column>
@@ -119,6 +142,12 @@ function openAgent(row: AgentRow) {
           </el-table-column>
         </el-table>
       </TableCard>
+      <DataPager
+        v-if="mountedAgents.length > 0"
+        v-model:page="agentPage"
+        v-model:page-size="agentPageSize"
+        :total="mountedAgents.length"
+      />
     </div>
 
     <div class="stack">

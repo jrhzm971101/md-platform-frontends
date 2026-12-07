@@ -21,7 +21,7 @@
  *   - REACT 不能有 workspace / memory / 子 agent；
  *   - HARNESS 不能有 conflictPolicy 与三项 REACT 专有的 skill 开关（这三项现在在 runtime 表里）。
  */
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { useRouter } from 'vue-router';
 import { ArrowDown } from '@element-plus/icons-vue';
@@ -29,6 +29,7 @@ import {
   createAgent,
   deleteAgent,
   listAgents,
+  listAgentsPage,
   listMcpServers,
   listModels,
   listMiddlewareCatalog,
@@ -53,17 +54,35 @@ import FilterChips from '@/components/ui/FilterChips.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppCard from '@/components/ui/AppCard.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
+import DataPager from '@/components/ui/DataPager.vue';
+import { useDebounce } from '@/lib/useDebounce';
 
 const router = useRouter();
 const queryClient = useQueryClient();
 
-const { data: agents, isLoading, error } = useQuery({
+const page = ref(1);
+const pageSize = ref(10);
+const keywordInput = ref('');
+const keyword = useDebounce(keywordInput, 250);
+const category = ref('');
+const typeChip = ref('all');
+const agentPageQuery = computed(() => ({
+  keyword: keyword.value ?? '',
+  agentType: 'REACT',
+  status: typeChip.value === 'DRAFT' ? 'DRAFT' : '',
+  category: category.value,
+  page: page.value,
+  size: pageSize.value,
+}));
+const { data: agentPage, isLoading, error } = useQuery({
+  queryKey: ['agents', 'page', agentPageQuery],
+  queryFn: () => listAgentsPage(agentPageQuery.value),
+  placeholderData: (previous) => previous,
+});
+const { data: categoryAgents } = useQuery({
   queryKey: queryKeys.agents,
   queryFn: listAgents,
 });
-
-/** 库里全部 agent（含 HARNESS）：只用来判断"库里到底有没有东西"，不直接渲染。 */
-const all = computed(() => agents.value ?? []);
 
 /**
  * 这一页只收 REACT（能力型）。
@@ -76,47 +95,25 @@ const all = computed(() => agents.value ?? []);
  * 资源页要靠它反查引用方（"这个 prompt 被谁引用了"），少了 HARNESS 就会漏掉一半答案。
  * 「这一页显示什么」是页面的事，不是接口的事。
  */
-const list = computed(() => all.value.filter((row) => row.agentType === 'REACT'));
+const list = computed(() => agentPage.value?.items ?? []);
+const total = computed(() => agentPage.value?.total ?? 0);
 
 // ==================== 筛选 ====================
 
-const typeChip = ref('all');
-const category = ref('');
-const keyword = ref('');
-
 const categoryOptions = computed(() =>
-  [...new Set(list.value.map((row) => row.category).filter(Boolean))].sort() as string[],
+  [...new Set((categoryAgents.value ?? []).map((row) => row.category).filter(Boolean))].sort() as string[],
 );
 
 const chips = computed(() => [
-  { key: 'all', label: '全部', count: list.value.length },
+  { key: 'all', label: '全部' },
   // 没有「类型」这一维的 chip：列表里全是 REACT，留一个只会筛掉 0 条。
-  { key: 'DRAFT', label: '有改动待发布', count: list.value.filter((r) => r.status === 'DRAFT').length },
-  {
-    key: 'UNLOADED',
-    label: '未注册实例',
-    count: list.value.filter((r) => !r.loaded).length,
-  },
+  { key: 'DRAFT', label: '有改动待发布' },
 ]);
 
-const visible = computed(() => {
-  const lower = keyword.value.trim().toLowerCase();
-  return list.value.filter((row) => {
-    if (typeChip.value === 'DRAFT' && row.status !== 'DRAFT') return false;
-    if (typeChip.value === 'UNLOADED' && row.loaded) return false;
-    if (category.value && row.category !== category.value) return false;
-    if (!lower) return true;
-    // 展示名与 agent-name 都要能被搜到：前者是页面上看到的名字，后者是别处（配置、日志、
-    // 回调 URL）引用它时用的名字 —— 只按其中一个搜，另一种输入会得到"明明有这个 agent
-    // 却搜不出来"的结论。
-    return `${row.displayName} ${row.agentName} ${row.description ?? ''} ${(row.bizTags ?? []).join(' ')} ${(row.toolGroupKeys ?? []).join(' ')}`
-      .toLowerCase()
-      .includes(lower);
-  });
-});
+const visible = computed(() => list.value);
 
 const isFiltered = computed(
-  () => Boolean(keyword.value || category.value) || typeChip.value !== 'all',
+  () => Boolean(keywordInput.value || category.value) || typeChip.value !== 'all',
 );
 
 /*
@@ -125,14 +122,21 @@ const isFiltered = computed(
  * 把 HARNESS 变出来，那是一条把人引到死路上的提示。
  */
 const emptyTitle = computed(() =>
-  list.value.length === 0 ? '还没有能力型（REACT）Agent' : '没有符合条件的 Agent',
+  total.value === 0 && !isFiltered.value
+    ? '还没有能力型（REACT）Agent'
+    : '没有符合条件的 Agent',
 );
 
 function reset() {
   typeChip.value = 'all';
   category.value = '';
-  keyword.value = '';
+  keywordInput.value = '';
+  page.value = 1;
 }
+
+watch([typeChip, category, keyword], () => {
+  page.value = 1;
+});
 
 /**
  * 状态口语化：status 只说"有没有未发布改动"，loaded 才说"实例在不在"。
@@ -420,12 +424,12 @@ const removeMutation = useMutation({
     </template>
   </PageHeader>
 
-  <FilterBar :result="{ count: visible.length, total: list.length, noun: '个能力型 Agent' }">
+  <FilterBar :result="{ count: visible.length, total, noun: '个能力型 Agent' }">
     <template #chips>
       <FilterChips v-model="typeChip" :items="chips" label="状态" />
     </template>
     <FilterField label="关键字" width="260px">
-      <el-input v-model="keyword" placeholder="agent 名 / 描述 / 标签" clearable />
+      <el-input v-model="keywordInput" placeholder="agent 名 / 描述 / 标签" clearable />
     </FilterField>
     <FilterField label="能力分组" width="200px">
       <el-select v-model="category" placeholder="全部分组" clearable>
@@ -446,7 +450,7 @@ const removeMutation = useMutation({
     :title="emptyTitle"
   >
     <template #action>
-      <el-button v-if="list.length === 0" type="primary" @click="openWizard">+ 新建 Agent</el-button>
+      <el-button v-if="total === 0 && !isFiltered" type="primary" @click="openWizard">+ 新建 Agent</el-button>
       <el-button v-else :disabled="!isFiltered" @click="reset">重置筛选</el-button>
     </template>
   </EmptyState>
@@ -496,6 +500,13 @@ const removeMutation = useMutation({
       </template>
     </AppCard>
   </div>
+  <DataPager
+    v-if="total > 0"
+    v-model:page="page"
+    v-model:page-size="pageSize"
+    :total="total"
+    :disabled="isLoading"
+  />
 
   <el-dialog v-model="wizardOpen" title="新建 Agent" width="720px" destroy-on-close>
     <el-form label-position="top">

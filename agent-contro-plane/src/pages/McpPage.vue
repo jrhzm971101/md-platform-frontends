@@ -22,7 +22,7 @@ import {
   createMcpServer,
   deleteMcpServer,
   listAgents,
-  listMcpServers,
+  listMcpServersPage,
   mcpServerVersions,
   publishMcpServer,
   rollbackMcpServer,
@@ -44,19 +44,41 @@ import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
 import KeyValueEditor from '@/components/ui/KeyValueEditor.vue';
 import VersionsPanel from '@/components/controlplane/VersionsPanel.vue';
+import DataPager from '@/components/ui/DataPager.vue';
+import { useDebounce } from '@/lib/useDebounce';
 
 const queryClient = useQueryClient();
 
-const { data: servers, isLoading, error } = useQuery({
-  queryKey: queryKeys.mcpServers,
-  queryFn: listMcpServers,
+const page = ref(1);
+const pageSize = ref(10);
+const keywordInput = ref('');
+const keyword = useDebounce(keywordInput, 250);
+const stateChip = ref('all');
+const transportFilter = ref('');
+const mountedFilter = ref('');
+const pageQuery = computed(() => ({
+  keyword: keyword.value ?? '',
+  enabled: stateChip.value === 'on' ? true : stateChip.value === 'off' ? false : undefined,
+  transport: transportFilter.value,
+  mountedAgent: mountedFilter.value,
+  page: page.value,
+  size: pageSize.value,
+}));
+const { data: serverPage, isLoading, error } = useQuery({
+  queryKey: ['mcp-servers', 'page', pageQuery],
+  queryFn: () => listMcpServersPage(pageQuery.value),
+  placeholderData: (previous) => previous,
 });
 const { data: agents } = useQuery({ queryKey: queryKeys.agents, queryFn: listAgents });
 
 /** agent 标识 → 展示名；挂载方列表与筛选下拉都展示 agent，给人看的该是名字。 */
 const displayNameOf = computed(() => agentDisplayName(agents.value));
 
-const list = computed(() => servers.value ?? []);
+const list = computed(() => serverPage.value?.items ?? []);
+const total = computed(() => serverPage.value?.total ?? 0);
+watch([keyword, stateChip, transportFilter, mountedFilter], () => {
+  page.value = 1;
+});
 
 /** 反向引用表：mcp 名 -> 挂载它的 agent 名。 */
 const mountedBy = computed(() => {
@@ -78,46 +100,26 @@ const agentOptions = computed(() =>
 
 // ==================== 筛选 ====================
 
-const stateChip = ref('all');
-const transportFilter = ref('');
-const keyword = ref('');
-const mountedFilter = ref('');
+const transports = ['streamable', 'sse'];
 
-const transports = computed(() =>
-  [...new Set(list.value.map((row) => row.transport).filter(Boolean))].sort() as string[],
-);
+const chips = [
+  { key: 'all', label: '全部' },
+  { key: 'on', label: '启用' },
+  { key: 'off', label: '已停用' },
+];
 
-const chips = computed(() => [
-  { key: 'all', label: '全部', count: list.value.length },
-  { key: 'on', label: '启用', count: list.value.filter((r) => r.enabled !== false).length },
-  { key: 'off', label: '已停用', count: list.value.filter((r) => r.enabled === false).length },
-]);
-
-const visible = computed(() => {
-  const lower = keyword.value.trim().toLowerCase();
-  return list.value.filter((row) => {
-    if (stateChip.value === 'on' && row.enabled === false) return false;
-    if (stateChip.value === 'off' && row.enabled !== false) return false;
-    if (transportFilter.value && row.transport !== transportFilter.value) return false;
-    if (mountedFilter.value && !mountedOf(row.serverName).includes(mountedFilter.value)) return false;
-    if (!lower) return true;
-    // 展示名与 server-name 都参与检索：一个是页面上看到的名字，一个是 agent 引用它时填的值
-    return `${row.displayName} ${row.serverName} ${row.description ?? ''} ${row.url ?? ''}`
-      .toLowerCase()
-      .includes(lower);
-  });
-});
+const visible = list;
 
 const isFiltered = computed(
   () =>
-    Boolean(keyword.value || transportFilter.value || mountedFilter.value) ||
+    Boolean(keywordInput.value || transportFilter.value || mountedFilter.value) ||
     stateChip.value !== 'all',
 );
 
 function reset() {
   stateChip.value = 'all';
   transportFilter.value = '';
-  keyword.value = '';
+  keywordInput.value = '';
   mountedFilter.value = '';
 }
 
@@ -322,12 +324,12 @@ watch(drawerOpen, (open) => {
     </template>
   </PageHeader>
 
-  <FilterBar :result="{ count: visible.length, total: list.length, noun: '个服务' }">
+  <FilterBar :result="{ count: visible.length, total, noun: '个服务' }">
     <template #chips>
       <FilterChips v-model="stateChip" :items="chips" label="服务状态" />
     </template>
     <FilterField label="关键字" width="260px">
-      <el-input v-model="keyword" placeholder="服务名 / 端点 / 描述" clearable />
+      <el-input v-model="keywordInput" placeholder="服务名 / 端点 / 描述" clearable />
     </FilterField>
     <FilterField label="传输方式" width="180px">
       <el-select v-model="transportFilter" placeholder="全部方式" clearable>
@@ -351,10 +353,10 @@ watch(drawerOpen, (open) => {
   </AppCard>
   <EmptyState
     v-else-if="visible.length === 0"
-    :title="list.length === 0 ? '库里还没有 MCP 服务' : '没有符合条件的 MCP 服务'"
+    :title="total === 0 && !isFiltered ? '库里还没有 MCP 服务' : '没有符合条件的 MCP 服务'"
   >
     <template #action>
-      <el-button v-if="list.length === 0" type="primary" @click="openCreate">+ 接入 MCP</el-button>
+      <el-button v-if="total === 0 && !isFiltered" type="primary" @click="openCreate">+ 接入 MCP</el-button>
       <el-button v-else :disabled="!isFiltered" @click="reset">重置筛选</el-button>
     </template>
   </EmptyState>
@@ -379,6 +381,13 @@ watch(drawerOpen, (open) => {
       </template>
     </AppCard>
   </div>
+
+  <DataPager
+    v-if="!isLoading && !error && total > 0"
+    v-model:page="page"
+    v-model:page-size="pageSize"
+    :total="total"
+  />
 
   <el-drawer v-model="drawerOpen" size="780px" :with-header="false" destroy-on-close>
     <div v-if="draft" class="dw">

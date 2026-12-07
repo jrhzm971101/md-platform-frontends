@@ -49,6 +49,8 @@ import {
   listSkills,
   listToolGroups,
   listToolCatalog,
+  listWorkspaceRuntimeFiles,
+  listWorkspaceRuntimeSessions,
   mcpServerVersions,
   promptVersions,
   publishAgent,
@@ -66,6 +68,7 @@ import {
   rollbackChannel,
   rollbackPrompt,
   rollbackSkill,
+  readWorkspaceRuntimeFile,
   saveAgent,
   saveChannel,
   saveGateway,
@@ -96,7 +99,9 @@ interface Call {
 
 const calls: Call[] = [];
 
-function stubFetch(respond: (call: Call) => unknown = () => ({})) {
+function stubFetch(
+  respond: (call: Call) => unknown = () => ({ items: [], total: 0, page: 1, size: 100 }),
+) {
   vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
     const headers = new Headers(init?.headers);
     const call: Call = {
@@ -138,7 +143,7 @@ describe('Prompt 路由', () => {
   it('列表 / 详情', async () => {
     await listPrompts();
     expect(lastCall().method).toBe('GET');
-    expect(lastCall().url).toBe('/api/resources/prompts');
+    expect(lastCall().url).toBe('/api/resources/prompts?page=1&size=100');
 
     await getPrompt('workwx_doc_agent');
     expect(lastCall().url).toBe('/api/resources/prompts/workwx_doc_agent');
@@ -179,7 +184,7 @@ describe('Prompt 路由', () => {
 describe('Skill 路由', () => {
   it('列表只取 meta，详情才取正文', async () => {
     await listSkills();
-    expect(lastCall().url).toBe('/api/resources/skills');
+    expect(lastCall().url).toBe('/api/resources/skills?page=1&size=100');
 
     await getSkill('batch-audit-and-notify');
     expect(lastCall().url).toBe('/api/resources/skills/batch-audit-and-notify');
@@ -236,7 +241,7 @@ describe('MCP 路由', () => {
 describe('Agent 路由', () => {
   it('列表 / 详情 / 新建 / 保存 / 删除', async () => {
     await listAgents();
-    expect(lastCall().url).toBe('/api/agents');
+    expect(lastCall().url).toBe('/api/agents?page=1&size=100');
 
     await getAgent('workwx_batch_agent');
     expect(lastCall().url).toBe('/api/agents/workwx_batch_agent');
@@ -290,7 +295,7 @@ describe('工具组路由', () => {
   it('列表 / 新建 / 保存 / 删除', async () => {
     await listToolGroups();
     expect(lastCall().method).toBe('GET');
-    expect(lastCall().url).toBe('/api/tool-groups');
+    expect(lastCall().url).toBe('/api/tool-groups?page=1&size=100');
 
     await createToolGroup(toolGroup);
     expect(lastCall().method).toBe('POST');
@@ -329,7 +334,7 @@ describe('权限规则路由', () => {
   it('列表 / 详情 / 新建 / 保存 / 删除', async () => {
     await listPermissionRules();
     expect(lastCall().method).toBe('GET');
-    expect(lastCall().url).toBe('/api/permission-rules');
+    expect(lastCall().url).toBe('/api/permission-rules?page=1&size=100');
 
     await getPermissionRule('ask-delete-pod');
     expect(lastCall().url).toBe('/api/permission-rules/ask-delete-pod');
@@ -360,7 +365,7 @@ describe('渠道与网关路由', () => {
   it('列表 / 类型清单 / 详情', async () => {
     await listChannels();
     expect(lastCall().method).toBe('GET');
-    expect(lastCall().url).toBe('/api/channels');
+    expect(lastCall().url).toBe('/api/channels?page=1&size=100');
 
     await listChannelTypes();
     expect(lastCall().url).toBe('/api/channels/types');
@@ -438,6 +443,30 @@ describe('只读目录', () => {
 
     await getMiddlewareChain();
     expect(lastCall().url).toBe('/api/resources/middleware');
+  });
+});
+
+describe('工作区运行态文件只使用 GET', () => {
+  it('会话、目录和正文各自落在 runtime 子路径', async () => {
+    await listWorkspaceRuntimeSessions('smoke_harness', 'console');
+    expect(lastCall().method).toBe('GET');
+    expect(lastCall().url).toBe(
+      '/api/workspace/runtime/sessions?agentName=smoke_harness&userId=console',
+    );
+
+    await listWorkspaceRuntimeFiles('smoke_harness', 'console', 'conv-1', 'memory');
+    expect(lastCall().method).toBe('GET');
+    expect(lastCall().url).toBe(
+      '/api/workspace/runtime/files?agentName=smoke_harness&userId=console'
+      + '&sessionId=conv-1&path=memory',
+    );
+
+    await readWorkspaceRuntimeFile('smoke_harness', 'console', 'conv-1', 'MEMORY.md');
+    expect(lastCall().method).toBe('GET');
+    expect(lastCall().url).toBe(
+      '/api/workspace/runtime/file?agentName=smoke_harness&userId=console'
+      + '&sessionId=conv-1&path=MEMORY.md',
+    );
   });
 });
 

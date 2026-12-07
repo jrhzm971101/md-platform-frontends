@@ -47,7 +47,7 @@ describe('侧边导航分组', () => {
     const itemsOf = (title: string) =>
       navGroups.find((group) => group.title === title)?.items.map((item) => item.key) ?? [];
 
-    expect(itemsOf('编排定义')).toEqual(['models', 'agents', 'harness', 'workflows']);
+    expect(itemsOf('编排定义')).toEqual(['models', 'agents', 'harness', 'workflows', 'schedules']);
     expect(itemsOf('运行状态')).toEqual(['chat', 'traces', 'sessions']);
     expect(itemsOf('运行产物')).toEqual(['workspace', 'storage']);
     expect(itemsOf('平台管理')).toEqual([

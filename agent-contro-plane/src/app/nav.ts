@@ -68,6 +68,12 @@ export const navGroups: NavGroup[] = [
       { key: 'agents', label: 'Agents', path: '/agents' },
       { key: 'harness', label: 'Harness 工作台', path: '/harness' },
       { key: 'workflows', label: '工作流', path: '/workflows' },
+      {
+        key: 'schedules',
+        label: '定时任务',
+        path: '/schedules',
+        permissions: ['agent:use'],
+      },
     ],
   },
   {
@@ -188,6 +194,7 @@ export function titleForPath(path: string): string {
   if (path.startsWith('/workspace/')) return '工作区';
   // 工作流也拆成了「列表 + 设计器」两级，设计器顶栏沿用列表页的领域名（理由同上）
   if (path.startsWith('/workflows/')) return '工作流';
+  if (path.startsWith('/schedules/')) return '定时任务';
   if (path.startsWith('/storage/')) return '状态存储';
   const hit = allNavItems.find((item) => item.path === path);
   return hit?.label ?? '控制台';

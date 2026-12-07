@@ -27,7 +27,7 @@ import {
   deleteModel,
   getModel,
   listAgents,
-  listModels,
+  listModelsPage,
   modelDefaults,
   modelVersions,
   publishModel,
@@ -50,12 +50,31 @@ import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
 import KVList from '@/components/ui/KVList.vue';
 import VersionsPanel from '@/components/controlplane/VersionsPanel.vue';
+import DataPager from '@/components/ui/DataPager.vue';
+import { useDebounce } from '@/lib/useDebounce';
 
 const queryClient = useQueryClient();
 
-const { data: models, isLoading, error } = useQuery({
-  queryKey: queryKeys.models,
-  queryFn: listModels,
+const page = ref(1);
+const pageSize = ref(10);
+const keywordInput = ref('');
+const keyword = useDebounce(keywordInput, 250);
+const stateChip = ref('all');
+const purposeFilter = ref('');
+const statusFilter = ref('');
+const pageQuery = computed(() => ({
+  keyword: keyword.value ?? '',
+  enabled: stateChip.value === 'on' ? true : stateChip.value === 'off' ? false : undefined,
+  isDefault: stateChip.value === 'default' ? true : undefined,
+  purpose: purposeFilter.value,
+  status: statusFilter.value,
+  page: page.value,
+  size: pageSize.value,
+}));
+const { data: modelPage, isLoading, error } = useQuery({
+  queryKey: ['models', 'page', pageQuery],
+  queryFn: () => listModelsPage(pageQuery.value),
+  placeholderData: (previous) => previous,
 });
 const { data: defaults } = useQuery({ queryKey: queryKeys.modelDefaults, queryFn: modelDefaults });
 const { data: agents } = useQuery({ queryKey: queryKeys.agents, queryFn: listAgents });
@@ -63,53 +82,39 @@ const { data: agents } = useQuery({ queryKey: queryKeys.agents, queryFn: listAge
 /** agent 标识 → 展示名：引用方清单里给人看的该是名字，不是注册键。 */
 const displayNameOf = computed(() => agentDisplayName(agents.value));
 
-const list = computed(() => models.value ?? []);
+const list = computed(() => modelPage.value?.items ?? []);
+const total = computed(() => modelPage.value?.total ?? 0);
+watch([keyword, stateChip, purposeFilter, statusFilter], () => {
+  page.value = 1;
+});
 
 // ==================== 筛选 ====================
 
-const stateChip = ref('all');
 const defaultOpen = ref(false);
-const keyword = ref('');
-const purposeFilter = ref('');
-const statusFilter = ref('');
 
 /** 用途下拉的候选来自现有数据：它是分组标签，不是受管资源，所以允许在编辑框里新建。 */
 const purposes = computed(() =>
   [...new Set(list.value.map((row) => row.purpose).filter(Boolean) as string[])].sort(),
 );
 
-const chips = computed(() => [
-  { key: 'all', label: '全部', count: list.value.length },
-  { key: 'on', label: '启用', count: list.value.filter((r) => r.enabled).length },
-  { key: 'off', label: '已停用', count: list.value.filter((r) => !r.enabled).length },
-  { key: 'default', label: '默认模型', count: list.value.filter((r) => r.isDefault).length },
-]);
+const chips = [
+  { key: 'all', label: '全部' },
+  { key: 'on', label: '启用' },
+  { key: 'off', label: '已停用' },
+  { key: 'default', label: '默认模型' },
+];
 
-const visible = computed(() => {
-  const lower = keyword.value.trim().toLowerCase();
-  return list.value.filter((row) => {
-    if (stateChip.value === 'on' && !row.enabled) return false;
-    if (stateChip.value === 'off' && row.enabled) return false;
-    if (stateChip.value === 'default' && !row.isDefault) return false;
-    if (purposeFilter.value && row.purpose !== purposeFilter.value) return false;
-    if (statusFilter.value && row.status !== statusFilter.value) return false;
-    if (!lower) return true;
-    // 展示名、model-key、模型名、端点都参与检索：前两个是页面上看得到的名字，
-    // 后两个是排查"连错端点"时手里唯一的线索。
-    return `${row.displayName} ${row.modelKey} ${row.modelName ?? ''} ${row.baseUrl ?? ''} ${row.provider ?? ''}`
-      .toLowerCase()
-      .includes(lower);
-  });
-});
+const visible = list;
 
 const isFiltered = computed(
   () =>
-    Boolean(keyword.value || purposeFilter.value || statusFilter.value) || stateChip.value !== 'all',
+    Boolean(keywordInput.value || purposeFilter.value || statusFilter.value) ||
+    stateChip.value !== 'all',
 );
 
 function reset() {
   stateChip.value = 'all';
-  keyword.value = '';
+  keywordInput.value = '';
   purposeFilter.value = '';
   statusFilter.value = '';
 }
@@ -458,12 +463,12 @@ const defaultItems = computed(() =>
     </template>
   </PageHeader>
 
-  <FilterBar :result="{ count: visible.length, total: list.length, noun: '个模型' }">
+  <FilterBar :result="{ count: visible.length, total, noun: '个模型' }">
     <template #chips>
       <FilterChips v-model="stateChip" :items="chips" label="状态 / 默认" />
     </template>
     <FilterField label="关键字" width="260px">
-      <el-input v-model="keyword" placeholder="展示名 / model-key / 模型名 / 端点" clearable />
+      <el-input v-model="keywordInput" placeholder="展示名 / model-key / 模型名 / 端点" clearable />
     </FilterField>
     <FilterField label="用途" width="180px">
       <el-select v-model="purposeFilter" placeholder="全部用途" clearable>
@@ -487,10 +492,10 @@ const defaultItems = computed(() =>
   </AppCard>
   <EmptyState
     v-else-if="visible.length === 0"
-    :title="list.length === 0 ? '库里还没有模型' : '没有符合条件的模型'"
+    :title="total === 0 && !isFiltered ? '库里还没有模型' : '没有符合条件的模型'"
   >
     <template #action>
-      <el-button v-if="list.length === 0" type="primary" @click="openCreate">+ 接入模型</el-button>
+      <el-button v-if="total === 0 && !isFiltered" type="primary" @click="openCreate">+ 接入模型</el-button>
       <el-button v-else :disabled="!isFiltered" @click="reset">重置筛选</el-button>
     </template>
   </EmptyState>
@@ -517,6 +522,13 @@ const defaultItems = computed(() =>
       </template>
     </AppCard>
   </div>
+
+  <DataPager
+    v-if="!isLoading && !error && total > 0"
+    v-model:page="page"
+    v-model:page-size="pageSize"
+    :total="total"
+  />
 
   <el-dialog v-model="defaultOpen" title="调用参数默认值" width="720px">
     <KVList v-if="defaultItems.length > 0" label-width="132px" :items="defaultItems" />

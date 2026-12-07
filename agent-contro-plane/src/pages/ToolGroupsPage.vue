@@ -5,7 +5,7 @@
  * <p>工具组页面只负责组本身与组成员，不维护 Agent 绑定。Agent 可以直接挂工具，
  * 也可以在 Agent 新建/详情页选择工具组；装配时两条入口取并集。
  */
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { ElMessageBox } from 'element-plus';
 import {
@@ -14,7 +14,7 @@ import {
   listPermissionRules,
   listSkills,
   listToolCatalog,
-  listToolGroups,
+  listToolGroupsPage,
   saveToolGroup,
 } from '@/api/controlplane';
 import type { PermissionRuleView, ToolGroupUpsert, ToolGroupView } from '@/api/controlplane/types';
@@ -28,12 +28,26 @@ import FilterChips from '@/components/ui/FilterChips.vue';
 import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
+import DataPager from '@/components/ui/DataPager.vue';
+import { useDebounce } from '@/lib/useDebounce';
 
 const queryClient = useQueryClient();
 
-const { data: groups, isLoading, error } = useQuery({
-  queryKey: queryKeys.toolGroups,
-  queryFn: listToolGroups,
+const page = ref(1);
+const pageSize = ref(10);
+const keywordInput = ref('');
+const keyword = useDebounce(keywordInput, 250);
+const state = ref<'all' | 'enabled' | 'disabled'>('all');
+const pageQuery = computed(() => ({
+  keyword: keyword.value ?? '',
+  enabled: state.value === 'enabled' ? true : state.value === 'disabled' ? false : undefined,
+  page: page.value,
+  size: pageSize.value,
+}));
+const { data: groupPage, isLoading, error } = useQuery({
+  queryKey: ['tool-groups', 'page', pageQuery],
+  queryFn: () => listToolGroupsPage(pageQuery.value),
+  placeholderData: (previous) => previous,
 });
 
 const { data: tools } = useQuery({
@@ -50,40 +64,24 @@ const { data: permissionRules } = useQuery({
   queryFn: listPermissionRules,
 });
 
-const list = computed(() => groups.value ?? []);
-
-const keyword = ref('');
-const state = ref<'all' | 'enabled' | 'disabled'>('all');
-
-const chips = computed(() => [
-  { key: 'all', label: '全部', count: list.value.length },
-  { key: 'enabled', label: '启用', count: list.value.filter((row) => row.enabled).length },
-  { key: 'disabled', label: '停用', count: list.value.filter((row) => !row.enabled).length },
-]);
-
-const visible = computed(() => {
-  const lower = keyword.value.trim().toLowerCase();
-  return list.value.filter((row) => {
-    if (state.value === 'enabled' && !row.enabled) return false;
-    if (state.value === 'disabled' && row.enabled) return false;
-    if (!lower) return true;
-    return [
-      row.groupKey,
-      row.displayName,
-      row.description ?? '',
-      ...row.tools.map((tool) => `${tool.toolName} ${tool.beanName}`),
-      ...affectedRulesOfGroup(row).map((entry) => `${entry.rule.displayName} ${entry.source}`),
-    ]
-      .join(' ')
-      .toLowerCase()
-      .includes(lower);
-  });
+const list = computed(() => groupPage.value?.items ?? []);
+const total = computed(() => groupPage.value?.total ?? 0);
+watch([keyword, state], () => {
+  page.value = 1;
 });
 
-const filtered = computed(() => state.value !== 'all' || keyword.value.trim().length > 0);
+const chips = [
+  { key: 'all', label: '全部' },
+  { key: 'enabled', label: '启用' },
+  { key: 'disabled', label: '停用' },
+];
+
+const visible = list;
+
+const filtered = computed(() => state.value !== 'all' || keywordInput.value.trim().length > 0);
 
 function resetFilters() {
-  keyword.value = '';
+  keywordInput.value = '';
   state.value = 'all';
 }
 
@@ -292,12 +290,12 @@ function skillLabel(skillName: string): string {
     </template>
   </PageHeader>
 
-  <FilterBar :result="{ count: visible.length, total: list.length, noun: '个工具组' }">
+  <FilterBar :result="{ count: visible.length, total, noun: '个工具组' }">
     <template #chips>
       <FilterChips v-model="state" :items="chips" label="状态" />
     </template>
     <FilterField label="关键字" width="300px">
-      <el-input v-model="keyword" placeholder="组名、工具或 Agent" clearable />
+      <el-input v-model="keywordInput" placeholder="组名、工具或 Agent" clearable />
     </FilterField>
     <template #actions>
       <el-button :disabled="!filtered" @click="resetFilters">重置</el-button>
@@ -308,10 +306,10 @@ function skillLabel(skillName: string): string {
     <EmptyState v-if="error" title="读不到工具组" :hint="(error as Error).message" />
     <EmptyState
       v-else-if="visible.length === 0"
-      :title="list.length === 0 ? '还没有工具组' : '没有符合条件的工具组'"
+      :title="total === 0 && !filtered ? '还没有工具组' : '没有符合条件的工具组'"
     >
       <template #action>
-        <el-button v-if="list.length === 0" type="primary" @click="openCreate">+ 新建工具组</el-button>
+        <el-button v-if="total === 0 && !filtered" type="primary" @click="openCreate">+ 新建工具组</el-button>
         <el-button v-else @click="resetFilters">重置筛选</el-button>
       </template>
     </EmptyState>
@@ -386,6 +384,13 @@ function skillLabel(skillName: string): string {
       </el-table-column>
     </el-table>
   </TableCard>
+
+  <DataPager
+    v-if="!isLoading && !error && total > 0"
+    v-model:page="page"
+    v-model:page-size="pageSize"
+    :total="total"
+  />
 
   <el-dialog
     v-model="dialogOpen"

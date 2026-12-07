@@ -74,6 +74,7 @@ import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
 import JsonBlock from '@/components/ui/JsonBlock.vue';
 import VersionsPanel from '@/components/controlplane/VersionsPanel.vue';
+import DataPager from '@/components/ui/DataPager.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -95,11 +96,22 @@ const displayNameOf = computed(() => agentDisplayName(agents.value));
 
 // tab 切换时才拉对应数据：设计器的两个附属列表（运行记录 / 版本）不必在进页面时就发两份请求
 const runsEnabled = ref(false);
-const { data: runs, isLoading: runsLoading } = useQuery({
-  queryKey: computed(() => queryKeys.workflowRuns(workflowKey.value)),
-  queryFn: () => listWorkflowRuns(workflowKey.value, 50),
+const runPage = ref(1);
+const runPageSize = ref(10);
+const { data: runPageData, isLoading: runsLoading } = useQuery({
+  queryKey: computed(() => [
+    ...queryKeys.workflowRuns(workflowKey.value),
+    runPage.value,
+    runPageSize.value,
+  ]),
+  queryFn: () => listWorkflowRuns(workflowKey.value, {
+    page: runPage.value,
+    size: runPageSize.value,
+  }),
   enabled: computed(() => workflowKey.value.length > 0 && runsEnabled.value),
 });
+const runs = computed(() => runPageData.value?.items ?? []);
+const runTotal = computed(() => runPageData.value?.total ?? 0);
 
 const versionsEnabled = ref(false);
 const { data: versions, isLoading: versionsLoading } = useQuery({
@@ -1364,7 +1376,7 @@ watch(
       <el-tab-pane label="运行记录" name="runs">
         <TableCard
           title="运行记录"
-          :count="(runs ?? []).length"
+          :count="runTotal"
           :loading="runsLoading"
         >
           <template #actions>
@@ -1387,12 +1399,12 @@ watch(
           </template>
 
           <EmptyState
-            v-if="(runs ?? []).length === 0"
+            v-if="runs.length === 0"
             title="还没有运行过"
           />
           <el-table
             v-else
-            :data="runs ?? []"
+            :data="runs"
             row-key="runId"
             highlight-current-row
             @row-click="openRunFromRow"
@@ -1452,6 +1464,12 @@ watch(
             </el-table-column>
           </el-table>
         </TableCard>
+        <DataPager
+          v-if="!runsLoading && runTotal > 0"
+          v-model:page="runPage"
+          v-model:page-size="runPageSize"
+          :total="runTotal"
+        />
       </el-tab-pane>
 
       <!-- ==================== 版本 ==================== -->

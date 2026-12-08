@@ -20,6 +20,7 @@ import { agentDetailLink, sessionsLink } from '@/lib/links';
 import { formatDuration, formatTokens } from '@/lib/format';
 import { agentDisplayName } from '@/lib/agentDisplay';
 import { useRunEvents } from '@/features/traces/useRunEvents';
+import { usePageActive } from '@/lib/usePageActive';
 import {
   describeTraceNode,
   findTraceNode,
@@ -48,6 +49,7 @@ const props = defineProps<{ runId: string }>();
 const router = useRouter();
 
 const live = ref(true);
+const pageActive = usePageActive();
 const runId = computed(() => props.runId);
 
 /*
@@ -57,12 +59,13 @@ const runId = computed(() => props.runId);
  */
 const { events, loading, loadingMore, hasMore, error, streamReady, loadMore } = useRunEvents(
   runId,
-  { enabled: live },
+  { enabled: computed(() => live.value && pageActive.value) },
 );
 
 const { data: runInfo } = useQuery({
   queryKey: computed(() => queryKeys.traceInfo(runId.value)),
   queryFn: () => fetchRunInfo(runId.value),
+  enabled: pageActive,
 });
 const { data: agents } = useQuery({ queryKey: queryKeys.agents, queryFn: listAgents });
 const displayNameOf = computed(() => agentDisplayName(agents.value));
@@ -250,7 +253,7 @@ function exportJson() {
     <span class="spacer" />
     <span class="hint">
       已加载 {{ events.length }} 条事件 · {{ nodeCount }} 个节点 ·
-      {{ streamReady ? '增量推送中' : '加载中…' }}
+      {{ streamReady && !error ? '增量推送中' : error ? '加载已停止' : '加载中…' }}
     </span>
   </div>
 

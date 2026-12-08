@@ -43,6 +43,7 @@ import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
 import VersionsPanel from '@/components/controlplane/VersionsPanel.vue';
 import DataPager from '@/components/ui/DataPager.vue';
+import FieldLabel from '@/components/ui/FieldLabel.vue';
 import { useDebounce } from '@/lib/useDebounce';
 
 const queryClient = useQueryClient();
@@ -414,7 +415,10 @@ const bodyChars = computed(() => draft.value?.body?.length ?? 0);
       <div class="dw__bd">
         <AppNote v-if="!canSave" tone="warn" class="mb">{{ drawerProblems.join('；') }}</AppNote>
         <el-form label-position="top">
-          <el-form-item v-if="creating" label="提示词标识" required>
+          <el-form-item v-if="creating" required>
+            <template #label>
+              <FieldLabel label="提示词标识" help="智能体引用提示词时使用的稳定标识，创建后不可修改。" />
+            </template>
             <el-input
               v-model="draft.promptKey"
               :disabled="!creating"
@@ -423,15 +427,24 @@ const bodyChars = computed(() => draft.value?.body?.length ?? 0);
             />
           </el-form-item>
 
-          <el-form-item label="显示名" required>
+          <el-form-item required>
+            <template #label>
+              <FieldLabel label="显示名" help="在提示词列表和绑定选择器中展示的名称。" />
+            </template>
             <el-input v-model="draft.displayName" placeholder="例如 企微报表助手提示词" />
           </el-form-item>
 
-          <el-form-item label="描述">
+          <el-form-item>
+            <template #label>
+              <FieldLabel label="描述" help="说明提示词的用途、适用智能体和维护范围。" />
+            </template>
             <el-input v-model="draft.description" placeholder="请输入说明" />
           </el-form-item>
 
-          <el-form-item label="业务标签">
+          <el-form-item>
+            <template #label>
+              <FieldLabel label="业务标签" help="用于筛选和检索提示词的业务标签。" />
+            </template>
             <el-select
               v-model="draft.bizTags"
               multiple

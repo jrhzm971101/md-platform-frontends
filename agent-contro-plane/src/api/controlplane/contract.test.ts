@@ -41,6 +41,7 @@ import {
   getPrompt,
   getSkill,
   listAgents,
+  listAgentOptions,
   listChannels,
   listChannelTypes,
   listMiddlewareCatalog,
@@ -126,6 +127,7 @@ function lastCall(): Call {
 
 beforeEach(() => {
   calls.length = 0;
+  localStorage.setItem('md.user', JSON.stringify({ username: 'alice' }));
   stubFetch();
 });
 
@@ -242,6 +244,9 @@ describe('Agent 路由', () => {
   it('列表 / 详情 / 新建 / 保存 / 删除', async () => {
     await listAgents();
     expect(lastCall().url).toBe('/api/agents?page=1&size=100');
+
+    await listAgentOptions();
+    expect(lastCall().url).toBe('/api/agents/options');
 
     await getAgent('workwx_batch_agent');
     expect(lastCall().url).toBe('/api/agents/workwx_batch_agent');
@@ -473,10 +478,10 @@ describe('工作区运行态文件只使用 GET', () => {
 describe('写请求的公共约定', () => {
   it('每个写请求都带 X-Operator（审计列不能为空）', async () => {
     await savePrompt('p1', prompt);
-    expect(lastCall().operator).toBe('console');
+    expect(lastCall().operator).toBe('alice');
 
     await deleteAgent('a1');
-    expect(lastCall().operator).toBe('console');
+    expect(lastCall().operator).toBe('alice');
   });
 
   it('资源名做 URL 编码：名字是人工输入的，不能赌它不含斜杠或空格', async () => {

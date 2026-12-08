@@ -34,10 +34,12 @@ import {
 import { formatDateTime, formatDuration, formatRelative } from '@/lib/format';
 import { traceLink } from '@/lib/links';
 import { queryKeys } from '@/lib/queryKeys';
+import { usePageActive } from '@/lib/usePageActive';
 
 const route = useRoute();
 const router = useRouter();
 const queryClient = useQueryClient();
+const pageActive = usePageActive();
 const scheduleKey = computed(() => String(route.params.scheduleKey ?? ''));
 const editorOpen = ref(false);
 const runStatus = ref('');
@@ -50,8 +52,8 @@ watch(runStatus, () => {
 const scheduleQuery = useQuery({
   queryKey: computed(() => queryKeys.schedule(scheduleKey.value)),
   queryFn: () => getSchedule(scheduleKey.value),
-  enabled: computed(() => Boolean(scheduleKey.value)),
-  refetchInterval: 15_000,
+  enabled: computed(() => pageActive.value && Boolean(scheduleKey.value)),
+  refetchInterval: () => (pageActive.value ? 15_000 : false),
 });
 
 const runsQuery = useQuery({
@@ -65,8 +67,8 @@ const runsQuery = useQuery({
     limit: runPageSize.value,
     offset: (runPage.value - 1) * runPageSize.value,
   }),
-  enabled: computed(() => Boolean(scheduleKey.value)),
-  refetchInterval: 10_000,
+  enabled: computed(() => pageActive.value && Boolean(scheduleKey.value)),
+  refetchInterval: () => (pageActive.value ? 10_000 : false),
 });
 
 const { data: agents } = useQuery({ queryKey: queryKeys.agents, queryFn: listAgents });

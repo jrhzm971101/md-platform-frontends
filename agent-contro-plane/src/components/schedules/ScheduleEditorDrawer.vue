@@ -12,6 +12,7 @@ import {
 import type { AgentRow, PromptEntity } from '@/api/controlplane/types';
 import { toSchedulePayload } from '@/features/schedules/presentation';
 import { messageOf } from '@/features/controlplane/feedback';
+import FieldLabel from '@/components/ui/FieldLabel.vue';
 
 const props = defineProps<{
   modelValue: boolean;
@@ -140,10 +141,16 @@ async function save(enableAfterCreate: boolean) {
 
     <el-form label-position="top" class="schedule-form">
       <div class="form-grid">
-        <el-form-item label="任务名称" required>
+        <el-form-item required>
+          <template #label>
+            <FieldLabel label="任务名称" help="在定时任务列表中展示的简短业务名称。" />
+          </template>
           <el-input v-model="form.displayName" maxlength="128" show-word-limit />
         </el-form-item>
-        <el-form-item label="执行 Agent" required>
+        <el-form-item required>
+          <template #label>
+            <FieldLabel label="执行智能体" help="到期后由哪个智能体执行任务输入。" />
+          </template>
           <el-select v-model="form.agentName" filterable class="full">
             <el-option
               v-for="agent in agents"
@@ -155,17 +162,29 @@ async function save(enableAfterCreate: boolean) {
         </el-form-item>
       </div>
 
-      <el-form-item label="说明">
+      <el-form-item>
+        <template #label>
+          <FieldLabel label="说明" help="补充任务用途、执行范围和负责人。" />
+        </template>
         <el-input v-model="form.description" type="textarea" :rows="2" maxlength="512" />
       </el-form-item>
 
-      <el-form-item label="任务输入">
+      <el-form-item>
+        <template #label>
+          <FieldLabel
+            label="任务输入"
+            help="可以直接填写每次执行的任务指令，也可以引用平台中维护的提示词。"
+          />
+        </template>
         <el-radio-group v-model="form.inputMode">
           <el-radio-button value="TEXT">直接填写指令</el-radio-button>
-          <el-radio-button value="PROMPT">引用 Prompt</el-radio-button>
+          <el-radio-button value="PROMPT">引用提示词</el-radio-button>
         </el-radio-group>
       </el-form-item>
-      <el-form-item v-if="form.inputMode === 'TEXT'" label="任务指令" required>
+      <el-form-item v-if="form.inputMode === 'TEXT'" required>
+        <template #label>
+          <FieldLabel label="任务指令" help="每次触发时原样交给智能体执行的指令。" />
+        </template>
         <el-input
           v-model="form.taskText"
           type="textarea"
@@ -173,7 +192,10 @@ async function save(enableAfterCreate: boolean) {
           placeholder="例如：整理昨天的风险预警数据并生成日报"
         />
       </el-form-item>
-      <el-form-item v-else label="Prompt" required>
+      <el-form-item v-else required>
+        <template #label>
+          <FieldLabel label="提示词" help="选择每次触发时要引用的提示词版本。" />
+        </template>
         <el-select v-model="form.promptKey" filterable class="full">
           <el-option
             v-for="prompt in prompts"
@@ -186,35 +208,55 @@ async function save(enableAfterCreate: boolean) {
 
       <el-divider content-position="left">触发规则</el-divider>
       <div class="form-grid">
-        <el-form-item label="调度方式">
+        <el-form-item>
+          <template #label>
+            <FieldLabel label="调度方式" help="按日历表达式、固定频率或上一次结束后的固定延迟触发。" />
+          </template>
           <el-select v-model="form.scheduleMode" class="full">
-            <el-option label="Cron" value="CRON" />
+            <el-option label="日历表达式" value="CRON" />
             <el-option label="固定频率" value="FIXED_RATE" />
             <el-option label="固定延迟" value="FIXED_DELAY" />
           </el-select>
         </el-form-item>
-        <el-form-item label="时区">
+        <el-form-item>
+          <template #label>
+            <FieldLabel label="时区" help="日历表达式和每日会话边界的计算时区。" />
+          </template>
           <el-select v-model="form.zoneId" class="full">
-            <el-option label="Asia/Shanghai" value="Asia/Shanghai" />
+            <el-option label="中国标准时间" value="Asia/Shanghai" />
           </el-select>
         </el-form-item>
       </div>
-      <el-form-item v-if="form.scheduleMode === 'CRON'" label="Quartz Cron" required>
+      <el-form-item v-if="form.scheduleMode === 'CRON'" required>
+        <template #label>
+          <FieldLabel
+            label="日历表达式"
+            help="使用 6 段 Quartz 日历表达式；例如 0 0 9 * * ? 表示每天 9 点触发。"
+          />
+        </template>
         <el-input v-model="form.cronExpression" class="mono" placeholder="0 0 9 * * ?" />
-        <div class="hint">6 段 Quartz Cron；每天 9 点为 <span class="mono">0 0 9 * * ?</span></div>
       </el-form-item>
-      <el-form-item v-else label="间隔（秒）" required>
+      <el-form-item v-else required>
+        <template #label>
+          <FieldLabel label="执行间隔（秒）" help="固定频率或固定延迟模式下两次触发之间的秒数。" />
+        </template>
         <el-input-number v-model="form.fixedIntervalSeconds" :min="60" :step="60" />
       </el-form-item>
 
       <div class="form-grid">
-        <el-form-item label="错过的触发">
+        <el-form-item>
+          <template #label>
+            <FieldLabel label="错过的触发" help="服务恢复后如何处理停机期间错过的执行时间。" />
+          </template>
           <el-select v-model="form.misfirePolicy" class="full">
             <el-option label="不补跑" value="DO_NOTHING" />
             <el-option label="补跑一次" value="FIRE_ONCE" />
           </el-select>
         </el-form-item>
-        <el-form-item label="并发策略">
+        <el-form-item>
+          <template #label>
+            <FieldLabel label="并发策略" help="上一次尚未结束时，新的触发时间如何处理。" />
+          </template>
           <el-select v-model="form.concurrencyPolicy" class="full">
             <el-option label="上一次未结束时跳过" value="SKIP" />
             <el-option label="允许并行" value="PARALLEL" />
@@ -222,14 +264,20 @@ async function save(enableAfterCreate: boolean) {
         </el-form-item>
       </div>
       <div class="form-grid">
-        <el-form-item label="会话策略">
+        <el-form-item>
+          <template #label>
+            <FieldLabel label="会话策略" help="决定多次执行之间是否复用同一段上下文。" />
+          </template>
           <el-select v-model="form.sessionPolicy" class="full">
             <el-option label="同一天共享上下文" value="SAME_DAY" />
             <el-option label="每次独立" value="PER_RUN" />
             <el-option label="始终同一会话" value="STABLE" />
           </el-select>
         </el-form-item>
-        <el-form-item label="单次超时（分钟）">
+        <el-form-item>
+          <template #label>
+            <FieldLabel label="单次超时（分钟）" help="单次任务运行超过该时长后会被判定失败或终止。" />
+          </template>
           <el-input-number v-model="form.runTimeoutMinutes" :min="1" :max="360" />
         </el-form-item>
       </div>
@@ -253,7 +301,7 @@ async function save(enableAfterCreate: boolean) {
             </li>
           </ol>
         </template>
-        <span v-else class="muted">保存前可校验 Cron，并查看未来 5 次触发时间。</span>
+        <span v-else class="muted">保存前可校验日历表达式，并查看未来 5 次触发时间。</span>
       </div>
     </el-form>
 

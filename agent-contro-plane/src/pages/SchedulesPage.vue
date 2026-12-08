@@ -34,9 +34,11 @@ import {
 import { formatRelative } from '@/lib/format';
 import { queryKeys } from '@/lib/queryKeys';
 import { useDebounce } from '@/lib/useDebounce';
+import { usePageActive } from '@/lib/usePageActive';
 
 const router = useRouter();
 const queryClient = useQueryClient();
+const pageActive = usePageActive();
 const page = ref(1);
 const pageSize = ref(10);
 const keywordInput = ref('');
@@ -65,7 +67,8 @@ const {
 } = useQuery({
   queryKey: computed(() => queryKeys.schedules(filter.value)),
   queryFn: () => listSchedules(filter.value),
-  refetchInterval: 15_000,
+  enabled: pageActive,
+  refetchInterval: () => (pageActive.value ? 15_000 : false),
 });
 
 const { data: agents } = useQuery({ queryKey: queryKeys.agents, queryFn: listAgents });

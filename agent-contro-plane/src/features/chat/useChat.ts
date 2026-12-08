@@ -10,9 +10,10 @@
  * docs/develop/2026-09-21_chat-page-and-sse.md 的缺口表）。
  */
 import { computed, reactive, watch } from 'vue';
-import { streamChat, streamConfirm } from './api';
+import { cancelChatRun, streamChat, streamConfirm } from './api';
 import { loadConversation } from './history';
 import { CONSOLE_USER_ID } from './model';
+import { readCurrentUsername } from '@/lib/auth';
 import type {
   ChatConfirmation,
   ChatFrame,
@@ -187,9 +188,19 @@ export function useChat(agentId: () => string) {
         break;
       }
       case 'done':
+        /*
+         * 协议终态一到就立即释放输入框，不把“传输连接何时关闭”作为可输入的前置条件。
+         * streamSse 也会在 done 后主动 cancel reader；这里是 UI 层的第二道保险。
+         */
+        target.sending = false;
         if (frame.data.status === 'WAITING') {
           turn.status = 'awaiting';
           turn.activity = '等待确认工具调用';
+        } else if (frame.data.status === 'CANCELLED') {
+          turn.status = 'cancelled';
+          turn.activity = '';
+          turn.error = '';
+          turn.confirmation = null;
         } else {
           turn.status = frame.data.status === 'ERROR' ? 'error' : 'done';
           turn.activity = '';
@@ -198,6 +209,7 @@ export function useChat(agentId: () => string) {
         autoCollapseThinking(turn);
         break;
       case 'error':
+        target.sending = false;
         turn.status = 'error';
         turn.error = text(frame.data.message);
         turn.activity = '';
@@ -251,8 +263,8 @@ export function useChat(agentId: () => string) {
     const controller = new AbortController();
     controllers.set(agent, controller);
     try {
-      // 用户标识显式传出去（见 model.ts 的 CONSOLE_USER_ID）：接入登录后换成登录用户的 id
-      await streamChat(agent, content, target.sessionId, CONSOLE_USER_ID,
+      // 登录用户名决定会话记忆分区；服务端安全开启时仍会以 JWT 覆盖客户端值。
+      await streamChat(agent, content, target.sessionId, readCurrentUsername(),
               (frame) => applyFrame(target, reply, frame), controller.signal);
       // 后端正常收口一定会发 done；这里兜的是「流被中间层掐断」的情况
       // （代理超时、后端重启），不兜的话气泡会永远停在生成中。
@@ -260,7 +272,7 @@ export function useChat(agentId: () => string) {
     } catch (cause) {
       if (cause instanceof Error && cause.name === 'AbortError') {
         // 用户自己按的停止，不是故障：已收到的内容留在页面上
-        reply.status = 'done';
+        settleAbort(reply);
       } else {
         reply.status = 'error';
         reply.error = describe(cause);
@@ -308,7 +320,7 @@ export function useChat(agentId: () => string) {
         agent,
         confirmation.confirmationId,
         target.sessionId,
-        target.userId,
+        target.userId || readCurrentUsername(),
         decisions,
         (frame) => applyFrame(target, reply!, frame, true),
         controller.signal,
@@ -316,7 +328,7 @@ export function useChat(agentId: () => string) {
       if (reply.status === 'streaming') reply.status = 'done';
     } catch (cause) {
       if (cause instanceof Error && cause.name === 'AbortError') {
-        reply.status = 'done';
+        settleAbort(reply);
       } else {
         reply.status = 'error';
         reply.error = describe(cause);
@@ -328,9 +340,63 @@ export function useChat(agentId: () => string) {
     }
   }
 
-  /** 停止当前 agent 的回答。只掐连接，不清已有内容 —— 想清空用 reset。 */
-  function stop(): void {
-    controllers.get(agentId())?.abort();
+  /** 停止当前 agent 的回答：先提交服务端取消，等待 SSE 以 CANCELLED 收口。 */
+  async function stop(): Promise<void> {
+    const agent = agentId();
+    if (!agent) return;
+    const target = store[agent];
+    if (!target) return;
+    let reply: ChatTurn | undefined;
+    for (let i = target.turns.length - 1; i >= 0; i -= 1) {
+      const turn = target.turns[i];
+      if (turn.role === 'assistant' && (turn.status === 'streaming' || turn.status === 'stopping')) {
+        reply = turn;
+        break;
+      }
+    }
+    const controller = controllers.get(agent);
+    /*
+     * 兜底：done 已把消息状态改成完成，但传输层异常地没有结束。
+     * 此时 send() 的 finally 还没跑，页面上仍显示停止按钮；
+     * 这里主动断开旧连接并释放 sending，避免“点停止没有任何反应”。
+     */
+    if (!reply) {
+      controller?.abort();
+      target.sending = false;
+      return;
+    }
+    if (reply.status === 'stopping') return;
+
+    // 极早期停止：run 帧尚未回来，服务端还没有可定位的 run，只能断开本轮请求。
+    if (!reply.runId) {
+      reply.status = 'cancelled';
+      controller?.abort();
+      reply.activity = '';
+      return;
+    }
+
+    reply.status = 'stopping';
+    reply.activity = '正在停止…';
+    target.error = '';
+    try {
+      const view = await cancelChatRun(
+        agent,
+        reply.runId,
+        target.userId || readCurrentUsername() || CONSOLE_USER_ID,
+      );
+      if (view.status === 'CANCELLED') {
+        reply.status = 'cancelled';
+        reply.activity = '';
+        controller?.abort();
+      }
+    } catch (cause) {
+      // 取消请求都没送达时，恢复成仍在执行，让用户可以再次点击或继续等待。
+      if (reply.status === 'stopping') {
+        reply.status = 'streaming';
+        reply.activity = '';
+      }
+      target.error = describe(cause);
+    }
   }
 
   /**
@@ -340,7 +406,7 @@ export function useChat(agentId: () => string) {
    * 会话键一定要清，否则新对话会续进上一个会话的记忆里。
    */
   function reset(): void {
-    stop();
+    abortTransport(agentId());
     const target = store[agentId()];
     if (!target) return;
     // 作废在途的那次回放：新对话开始了，它不该再往空列表里铺上一个会话的内容
@@ -381,7 +447,7 @@ export function useChat(agentId: () => string) {
     const seq = (openSeq.get(agent) ?? 0) + 1;
     openSeq.set(agent, seq);
 
-    stop();
+    abortTransport(agent);
     target.sessionId = targetSessionId;
     target.userId = targetUserId;
     target.turns = [];
@@ -406,6 +472,15 @@ export function useChat(agentId: () => string) {
     pendingConfirmation,
     send, confirm, stop, reset, openSession,
   };
+}
+
+function abortTransport(agent: string): void {
+  if (!agent) return;
+  controllers.get(agent)?.abort();
+}
+
+function settleAbort(turn: ChatTurn): void {
+  if (turn.status !== 'cancelled' && turn.status !== 'stopping') turn.status = 'done';
 }
 
 function parseConfirmation(data: Record<string, unknown>): ChatConfirmation | null {

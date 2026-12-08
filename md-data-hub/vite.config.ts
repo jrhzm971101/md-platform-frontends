@@ -20,6 +20,7 @@ export default defineConfig(({ mode }) => {
     alias: ALIAS,
   },
   server: {
+    host: '0.0.0.0',
     port: 5275,
     proxy: {
       /*

@@ -18,6 +18,7 @@ export default defineConfig(({ mode }) => {
     alias: ALIAS,
   },
   server: {
+    host: '0.0.0.0',
     // 门户是入口页，端口排在业务平台之前（md-data-hub 用 5275）。
     port: 5274,
     proxy: {

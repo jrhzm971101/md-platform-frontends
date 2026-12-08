@@ -33,6 +33,7 @@ import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import DataPager from '@/components/ui/DataPager.vue';
+import FieldLabel from '@/components/ui/FieldLabel.vue';
 import { useDebounce } from '@/lib/useDebounce';
 
 const queryClient = useQueryClient();
@@ -451,7 +452,10 @@ async function confirmDelete(rule: PermissionRuleView) {
     <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
     <el-form label-position="top" @submit.prevent>
       <div class="form-2col" :class="{ 'form-2col--single': Boolean(editingKey) }">
-        <el-form-item v-if="!editingKey" label="规则标识" required>
+        <el-form-item v-if="!editingKey" required>
+          <template #label>
+            <FieldLabel label="规则标识" help="规则引用的稳定系统标识，创建后不可修改。" />
+          </template>
           <el-input
             v-model="form.ruleKey"
             class="mono"
@@ -459,12 +463,18 @@ async function confirmDelete(rule: PermissionRuleView) {
             :disabled="Boolean(editingKey)"
           />
         </el-form-item>
-        <el-form-item label="展示名" required>
+        <el-form-item required>
+          <template #label>
+            <FieldLabel label="展示名" help="在权限规则列表和智能体权限预览中展示的名称。" />
+          </template>
           <el-input v-model="form.displayName" placeholder="例如 禁止生产环境删除" />
         </el-form-item>
       </div>
 
-      <el-form-item label="说明">
+      <el-form-item>
+        <template #label>
+          <FieldLabel label="说明" help="说明规则用途、影响范围和风险，便于后续审计和维护。" />
+        </template>
         <el-input
           v-model="form.description"
           type="textarea"
@@ -475,19 +485,31 @@ async function confirmDelete(rule: PermissionRuleView) {
       </el-form-item>
 
       <div class="form-2col">
-        <el-form-item label="决策行为" required>
+        <el-form-item required>
+          <template #label>
+            <FieldLabel
+              label="决策行为"
+              help="规则命中时允许调用、要求人工确认，或直接拒绝调用。"
+            />
+          </template>
           <el-select v-model="form.behavior" style="width: 100%">
-            <el-option label="允许（ALLOW）" value="ALLOW" />
-            <el-option label="需要确认（ASK）" value="ASK" />
-            <el-option label="拒绝（DENY）" value="DENY" />
+            <el-option label="允许" value="ALLOW" />
+            <el-option label="需要确认" value="ASK" />
+            <el-option label="拒绝" value="DENY" />
           </el-select>
         </el-form-item>
-        <el-form-item label="状态">
+        <el-form-item>
+          <template #label>
+            <FieldLabel label="启用规则" help="停用后规则保留但不再参与工具调用决策。" />
+          </template>
           <el-switch v-model="form.enabled" active-text="启用" inactive-text="停用" />
         </el-form-item>
       </div>
 
-      <el-form-item label="绑定工具">
+      <el-form-item>
+        <template #label>
+          <FieldLabel label="绑定工具" help="选择需要应用这条规则的具体工具。" />
+        </template>
         <el-select
           v-model="form.toolTargets"
           multiple
@@ -505,7 +527,10 @@ async function confirmDelete(rule: PermissionRuleView) {
         </el-select>
       </el-form-item>
 
-      <el-form-item label="绑定工具组">
+      <el-form-item>
+        <template #label>
+          <FieldLabel label="绑定工具组" help="选择需要应用这条规则的一组工具；规则会作用于组内全部成员。" />
+        </template>
         <el-select
           v-model="form.groupTargets"
           multiple
@@ -524,7 +549,13 @@ async function confirmDelete(rule: PermissionRuleView) {
         </el-select>
       </el-form-item>
 
-      <el-form-item label="参数匹配内容（rule-content）">
+      <el-form-item>
+        <template #label>
+          <FieldLabel
+            label="参数匹配条件"
+            help="留空表示匹配目标工具的全部调用；填写后仅在工具参数满足条件时命中。该条件只能用于具体工具。"
+          />
+        </template>
         <el-input
           v-model="form.ruleContent"
           type="textarea"
@@ -533,9 +564,6 @@ async function confirmDelete(rule: PermissionRuleView) {
           :disabled="form.groupTargets.length > 0"
           placeholder="留空表示匹配该目标的全部调用"
         />
-        <div class="field-help">
-          参数级匹配只允许绑定具体工具；包含工具组时必须留空。
-        </div>
       </el-form-item>
 
       <ul v-if="problems.length > 0" class="problems" role="alert">

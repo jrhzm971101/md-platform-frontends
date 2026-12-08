@@ -41,6 +41,7 @@ import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import DataPager from '@/components/ui/DataPager.vue';
+import FieldLabel from '@/components/ui/FieldLabel.vue';
 import { useDebounce } from '@/lib/useDebounce';
 
 const router = useRouter();
@@ -338,7 +339,10 @@ const runBlockedReasonOf = (row: WorkflowRow) =>
 
   <el-drawer v-model="creating" title="新建工作流" size="480px">
     <el-form label-position="top">
-      <el-form-item label="workflow-key">
+      <el-form-item>
+        <template #label>
+          <FieldLabel label="工作流标识" help="工作流在接口、运行记录和引用中使用的稳定标识，创建后不可修改。" />
+        </template>
         <el-input
           v-model="draft.workflowKey"
           class="mono"
@@ -349,11 +353,17 @@ const runBlockedReasonOf = (row: WorkflowRow) =>
         <div v-if="draft.workflowKey.trim() && keyProblem" class="hint warn mt">{{ keyProblem }}</div>
       </el-form-item>
 
-      <el-form-item label="展示名">
+      <el-form-item>
+        <template #label>
+          <FieldLabel label="展示名" help="在工作流列表和设计器中展示的业务名称。" />
+        </template>
         <el-input v-model="draft.displayName" placeholder="例如 月度工时填报核对" />
       </el-form-item>
 
-      <el-form-item label="说明">
+      <el-form-item>
+        <template #label>
+          <FieldLabel label="说明" help="说明工作流的业务目标、触发方式和维护范围。" />
+        </template>
         <el-input
           v-model="draft.description"
           type="textarea"

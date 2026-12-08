@@ -139,7 +139,7 @@ export const queryKeys = {
   traceInfo: (runId: string) => ['traces', 'info', runId] as const,
   /*
    * 对话页的可选 agent 列表。不复用控制面 agents 键：两者形状不同，
-   * 本页要的是后端 AgentController 原样返回的 { name, type }。共用一个键会按 key 去重，
+   * 本页要的是 /api/agents/options 返回的轻量 AgentOption。共用一个键会按 key 去重，
    * 谁先挂载谁把值写进缓存，
    * 另一个拿到形状不对的对象 —— 同一个坑在 traceRuns 上已经踩过一次。
    */

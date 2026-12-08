@@ -77,6 +77,8 @@ import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
 import VersionsPanel from '@/components/controlplane/VersionsPanel.vue';
 import DataPager from '@/components/ui/DataPager.vue';
+import FieldHelp from '@/components/ui/FieldHelp.vue';
+import FieldLabel from '@/components/ui/FieldLabel.vue';
 import { useDebounce } from '@/lib/useDebounce';
 
 const queryClient = useQueryClient();
@@ -252,14 +254,34 @@ interface ChannelDraft {
 }
 
 const TIERS = [
-  { key: 'peer', label: '精确 peer（单聊用户 / 群）' },
-  { key: 'parentPeer', label: '父 peer（线程继承）' },
+  { key: 'peer', label: '精确对话对象（单聊用户 / 群）' },
+  { key: 'parentPeer', label: '父级对话对象（线程继承）' },
   { key: 'guildRoles', label: '服务器 + 角色' },
   { key: 'guild', label: '服务器 / 工作区' },
   { key: 'team', label: '团队' },
   { key: 'account', label: '账号（多机器人区分）' },
-  { key: 'channel', label: '渠道 id' },
+  { key: 'channel', label: '渠道标识' },
 ];
+
+const DM_SCOPE_LABELS: Record<DmScope, string> = {
+  MAIN: '统一会话',
+  PER_PEER: '按对话对象隔离',
+  PER_CHANNEL_PEER: '按渠道和对话对象隔离',
+  PER_ACCOUNT_CHANNEL_PEER: '按账号、渠道和对话对象隔离',
+};
+
+const REPLY_STYLE_LABELS: Record<ReplyStyleName, string> = {
+  WECOM_THINK: '企微思考消息',
+  FEISHU_CARD: '飞书卡片消息',
+};
+
+function dmScopeLabel(value: string): string {
+  return DM_SCOPE_LABELS[value as DmScope] ?? value;
+}
+
+function replyStyleLabel(value: string): string {
+  return REPLY_STYLE_LABELS[value as ReplyStyleName] ?? value;
+}
 
 /*
  * 单聊会话范围与回复风格的可选值<b>不再写在这里</b>：它们随类型而变
@@ -868,7 +890,13 @@ function confirmRollback(version: number) {
           <div class="sec__hd"><h3>基础信息</h3></div>
           <el-form label-position="top">
             <div class="grid2" :class="{ 'grid2--single': !creating }">
-              <el-form-item v-if="creating" label="渠道标识">
+              <el-form-item v-if="creating">
+                <template #label>
+                  <FieldLabel
+                    label="渠道标识"
+                    help="渠道的稳定系统标识，创建后不可修改，也是运行记录使用的名称。"
+                  />
+                </template>
                 <el-input
                   v-model="draft.channelId"
                   :disabled="!creating"
@@ -876,7 +904,13 @@ function confirmRollback(version: number) {
                   placeholder="例如 deployment_agent-bot"
                 />
               </el-form-item>
-              <el-form-item label="类型">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel
+                    label="接入类型"
+                    :help="draftDescriptor?.description ?? '选择消息平台和接入方式；不同方式需要填写不同连接凭据。'"
+                  />
+                </template>
                 <el-select
                   v-model="draft.channelType"
                   :disabled="!creating"
@@ -895,13 +929,19 @@ function confirmRollback(version: number) {
             </div>
 
             <div class="grid2">
-              <el-form-item label="展示名">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel label="展示名" help="在渠道列表中展示的业务名称。" />
+                </template>
                 <el-input v-model="draft.displayName" placeholder="例如 企微主机器人" />
               </el-form-item>
               <el-form-item>
                 <template #label>
                   <span class="row">
-                    <span>兜底 Agent</span>
+                    <FieldLabel
+                      label="兜底智能体"
+                      help="消息没有命中路由规则时交给哪个智能体；留空时使用网关主智能体。"
+                    />
                     <router-link
                       v-if="draft.defaultAgentId"
                       class="hint lk"
@@ -915,7 +955,7 @@ function confirmRollback(version: number) {
                   v-model="draft.defaultAgentId"
                   filterable
                   clearable
-                  placeholder="不填 = 用网关主 Agent"
+                  placeholder="不填时使用网关主智能体"
                   style="width: 100%"
                 >
                   <el-option
@@ -934,12 +974,21 @@ function confirmRollback(version: number) {
               </el-form-item>
             </div>
 
-            <el-form-item label="用途说明">
+            <el-form-item>
+              <template #label>
+                <FieldLabel label="用途说明" help="说明该渠道服务的业务场景、消息来源和负责人。" />
+              </template>
               <el-input v-model="draft.description" placeholder="请输入说明" />
             </el-form-item>
 
             <div class="grid3">
-              <el-form-item label="单聊会话范围（dmScope）">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel
+                    label="单聊会话范围"
+                    help="决定不同私聊消息是否共享上下文；可选值和平台限制由接入类型决定。"
+                  />
+                </template>
                 <el-select
                   v-if="draftCaps.dmScope.options.length > 0"
                   v-model="draft.dmScope"
@@ -950,13 +999,19 @@ function confirmRollback(version: number) {
                   <el-option
                     v-for="item in draftCaps.dmScope.options"
                     :key="item"
-                    :label="item"
+                    :label="dmScopeLabel(item)"
                     :value="item"
                   />
                 </el-select>
                 <div v-else class="na">该类型不适用</div>
               </el-form-item>
-              <el-form-item label="回复风格">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel
+                    label="回复风格"
+                    help="决定消息回复的呈现方式；可选值和平台限制由接入类型决定。"
+                  />
+                </template>
                 <el-select
                   v-if="draftCaps.replyStyle.options.length > 0"
                   v-model="draft.replyStyle"
@@ -967,13 +1022,16 @@ function confirmRollback(version: number) {
                   <el-option
                     v-for="item in draftCaps.replyStyle.options"
                     :key="item"
-                    :label="item"
+                    :label="replyStyleLabel(item)"
                     :value="item"
                   />
                 </el-select>
                 <div v-else class="na">该类型不适用</div>
               </el-form-item>
-              <el-form-item label="启用">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel label="启用渠道" help="停用后不再接收或处理该渠道的新消息。" />
+                </template>
                 <el-switch v-model="draft.enabled" />
               </el-form-item>
             </div>
@@ -985,7 +1043,13 @@ function confirmRollback(version: number) {
             <h3>连接凭据</h3>
           </div>
           <el-form label-position="top">
-            <el-form-item v-for="spec in draftDescriptor?.properties ?? []" :key="spec.key" :label="spec.label">
+            <el-form-item v-for="spec in draftDescriptor?.properties ?? []" :key="spec.key">
+              <template #label>
+                <FieldLabel
+                  :label="spec.label"
+                  :help="spec.hint ?? (spec.secret ? '平台接入所需的敏感凭据，保存后不会明文回显。' : '平台接入所需的连接参数。')"
+                />
+              </template>
               <el-input
                 v-model="draft.properties[spec.key]"
                 :type="spec.secret ? 'password' : 'text'"
@@ -1001,27 +1065,55 @@ function confirmRollback(version: number) {
           <div class="sec__hd">
             <h3>路由绑定</h3>
           </div>
-          <el-table :data="draft.rules" size="small" empty-text="没有绑定规则：这个渠道的消息全部走兜底 Agent">
-            <el-table-column label="条件类型" width="190">
+          <el-table :data="draft.rules" size="small" empty-text="没有绑定规则：这个渠道的消息全部走兜底智能体">
+            <el-table-column width="190">
+              <template #header>
+                条件类型
+                <FieldHelp
+                  label="条件类型"
+                  content="选择匹配时使用的身份层级；越具体的条件优先级越高。"
+                />
+              </template>
               <template #default="{ row }">
                 <el-select v-model="row.tier" style="width: 100%">
                   <el-option v-for="item in TIERS" :key="item.key" :label="item.label" :value="item.key" />
                 </el-select>
               </template>
             </el-table-column>
-            <el-table-column label="值" min-width="180">
+            <el-table-column min-width="180">
+              <template #header>
+                匹配值
+                <FieldHelp
+                  label="匹配值"
+                  content="填写当前条件类型对应的用户、群、服务器、团队或渠道标识。"
+                />
+              </template>
               <template #default="{ row }">
                 <el-input v-model="row.value" class="mono" :placeholder="
                   row.tier === 'peer' ? 'direct:u_42 或 group:chatid' : '匹配值'
                 " />
               </template>
             </el-table-column>
-            <el-table-column label="角色（逗号分隔）" width="170">
+            <el-table-column width="170">
+              <template #header>
+                角色
+                <FieldHelp
+                  label="角色"
+                  content="仅服务器加角色模式使用；多个角色用逗号分隔。"
+                />
+              </template>
               <template #default="{ row }">
                 <el-input v-model="row.roles" class="mono" :disabled="row.tier !== 'guildRoles'" />
               </template>
             </el-table-column>
-            <el-table-column label="交给 Agent" width="190">
+            <el-table-column width="190">
+              <template #header>
+                交给智能体
+                <FieldHelp
+                  label="交给智能体"
+                  content="该绑定条件命中后，由哪个智能体处理消息。"
+                />
+              </template>
               <template #default="{ row }">
                 <el-select v-model="row.agentId" filterable style="width: 100%">
                   <el-option
@@ -1045,7 +1137,7 @@ function confirmRollback(version: number) {
                   <el-option
                     v-for="item in draftCaps.dmScope.options"
                     :key="item"
-                    :label="item"
+                    :label="dmScopeLabel(item)"
                     :value="item"
                   />
                 </el-select>

@@ -22,16 +22,18 @@ import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import DataPager from '@/components/ui/DataPager.vue';
+import FieldHelp from '@/components/ui/FieldHelp.vue';
+import FieldLabel from '@/components/ui/FieldLabel.vue';
 
 type RoleSection = 'platform' | 'data';
 
 const RESOURCE_SECTIONS: Array<{ type: DataRoleResourceType; label: string }> = [
-  { type: 'AGENT', label: 'Agent' },
-  { type: 'PROMPT', label: 'Prompt' },
-  { type: 'SKILL', label: 'Skill' },
-  { type: 'MCP', label: 'MCP 服务' },
-  { type: 'TOOL', label: 'Tool（代码扫描）' },
-  { type: 'MIDDLEWARE', label: 'Middleware（代码扫描）' },
+  { type: 'AGENT', label: '智能体' },
+  { type: 'PROMPT', label: '提示词' },
+  { type: 'SKILL', label: '技能' },
+  { type: 'MCP', label: '外部工具服务' },
+  { type: 'TOOL', label: '代码工具' },
+  { type: 'MIDDLEWARE', label: '中间件' },
   { type: 'MODEL', label: '模型' },
   { type: 'WORKFLOW', label: '工作流' },
   { type: 'CHANNEL', label: '渠道' },
@@ -622,21 +624,36 @@ function resourceLabel(type: DataRoleResourceType, resourceKey: string): string 
   >
     <el-form label-position="top">
       <div class="form-grid" :class="{ 'form-grid--single': Boolean(editing) }">
-        <el-form-item v-if="!editing" label="角色标识" required>
+        <el-form-item v-if="!editing" required>
+          <template #label>
+            <FieldLabel label="角色标识" help="数据角色的稳定系统标识，创建后不可修改。" />
+          </template>
           <el-input
             v-model="form.roleKey"
             :disabled="Boolean(editing)"
             placeholder="例如 CODEFIX_OPERATOR"
           />
         </el-form-item>
-        <el-form-item label="角色名称" required>
+        <el-form-item required>
+          <template #label>
+            <FieldLabel label="角色名称" help="在角色列表和用户授权界面展示的名称。" />
+          </template>
           <el-input v-model="form.displayName" placeholder="例如 代码修复操作员" />
         </el-form-item>
       </div>
-      <el-form-item label="说明">
+      <el-form-item>
+        <template #label>
+          <FieldLabel label="说明" help="说明该角色的职责范围、适用人员和授权边界。" />
+        </template>
         <el-input v-model="form.description" type="textarea" :rows="2" placeholder="该角色负责什么" />
       </el-form-item>
-      <el-form-item label="资源访问范围">
+      <el-form-item>
+        <template #label>
+          <FieldLabel
+            label="资源访问范围"
+            help="选择该数据角色可以访问的具体智能体、提示词、模型、工作流等资源。"
+          />
+        </template>
         <div class="resource-pickers">
           <div
             v-for="resourceSection in RESOURCE_SECTIONS"
@@ -644,7 +661,13 @@ function resourceLabel(type: DataRoleResourceType, resourceKey: string): string 
             class="resource-picker"
           >
             <div class="resource-picker__hd">
-              <b>{{ resourceSection.label }}</b>
+              <b class="row">
+                <span>{{ resourceSection.label }}</span>
+                <FieldHelp
+                  :label="resourceSection.label"
+                  :content="`选择该角色可以访问的${resourceSection.label}资源；未选择的资源默认为无权限。`"
+                />
+              </b>
               <span>已选 {{ form.resources[resourceSection.type].length }}</span>
             </div>
             <el-select
@@ -667,7 +690,10 @@ function resourceLabel(type: DataRoleResourceType, resourceKey: string): string 
           </div>
         </div>
       </el-form-item>
-      <el-form-item label="绑定用户">
+      <el-form-item>
+        <template #label>
+          <FieldLabel label="绑定用户" help="选择拥有该数据角色的平台用户；用户会继承本页配置的资源访问范围。" />
+        </template>
         <el-select
           v-model="form.userIds"
           multiple
@@ -686,7 +712,10 @@ function resourceLabel(type: DataRoleResourceType, resourceKey: string): string 
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="状态">
+      <el-form-item>
+        <template #label>
+          <FieldLabel label="启用角色" help="停用后角色规则保留，但不再向绑定用户授予资源访问权限。" />
+        </template>
         <el-switch v-model="form.enabled" active-text="启用" inactive-text="停用" />
       </el-form-item>
       <p v-if="formProblems.length" class="form-error">{{ formProblems.join('；') }}</p>

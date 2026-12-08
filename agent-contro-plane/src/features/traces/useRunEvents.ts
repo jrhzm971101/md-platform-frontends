@@ -64,6 +64,8 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
   const hasMore = ref(false);
   const streamReady = ref(false);
   const error = ref<string | null>(null);
+  /** 404 / 405 是终态：同一个 runId 再怎么重试也不会变成有数据。 */
+  const terminalError = ref(false);
 
   let cursor = 0;
   const bufferedLive = new Map<number, TraceEvent>();
@@ -77,6 +79,12 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
 
   function setEvents(updater: (current: TraceEvent[]) => TraceEvent[]) {
     events.value = updater(events.value);
+  }
+
+  function terminalStatus(cause: unknown): boolean {
+    if (typeof cause !== 'object' || cause === null || !('status' in cause)) return false;
+    const status = (cause as { status?: unknown }).status;
+    return status === 404 || status === 405;
   }
 
   /**
@@ -112,6 +120,8 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
       error.value = null;
     } catch (cause) {
       if (current === generation) {
+        terminalError.value = terminalStatus(cause);
+        if (terminalError.value) streamReady.value = false;
         error.value = cause instanceof Error ? cause.message : String(cause);
       }
     } finally {
@@ -141,6 +151,7 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
    */
   function pullForward(): Promise<void> {
     if (pulling) return pulling;
+    if (terminalError.value) return Promise.resolve();
     const current = generation;
     const id = runId.value;
     pulling = (async () => {
@@ -179,14 +190,15 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
       } catch (cause) {
         if (current !== generation) return;
         error.value = cause instanceof Error ? cause.message : String(cause);
-        retry = true;
+        terminalError.value = terminalStatus(cause);
+        retry = !terminalError.value;
       } finally {
         if (current === generation) {
           pulling = null;
           loadingMore.value = false;
         }
       }
-      if (retry && current === generation && pullTimer === null) {
+      if (retry && !terminalError.value && current === generation && pullTimer === null) {
         pullTimer = window.setTimeout(() => {
           pullTimer = null;
           void pullForward();
@@ -207,7 +219,7 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
   }
 
   function startStream(): void {
-    if (streamHandle) return;
+    if (streamHandle || terminalError.value) return;
     const id = runId.value;
     streamHandle = streamRunEvents(
       id,
@@ -226,6 +238,8 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
         error.value = null;
       },
       (cause) => {
+        terminalError.value = terminalStatus(cause);
+        if (terminalError.value) streamReady.value = false;
         error.value = cause.message;
       },
       { getAfter: () => cursor, onOpen: () => (error.value = null) },
@@ -254,6 +268,7 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
     hasMore.value = false;
     loadingMore.value = false;
     error.value = null;
+    terminalError.value = false;
   }
 
   watch(
@@ -267,11 +282,12 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
         // refresh 内部自己吞异常，所以 .then 一定执行 —— 它失败时游标还是 0，
         // 补齐正好从 0 开始，是那条兜底的路。
         void refresh().then(() => {
-          if (runId.value && isEnabled()) void pullForward();
+          if (runId.value && isEnabled() && !terminalError.value) void pullForward();
         });
         // 历史先渲染，再挂直播，避免直播事件早于历史到达造成不必要的补洞。
         streamTimer = window.setTimeout(() => {
           streamTimer = null;
+          if (terminalError.value) return;
           streamReady.value = true;
         }, STREAM_READY_DELAY_MS);
       }
@@ -280,7 +296,7 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
   );
 
   watch(streamReady, (ready) => {
-    if (ready) startStream();
+    if (ready && !terminalError.value) startStream();
     else stopStream();
   });
 

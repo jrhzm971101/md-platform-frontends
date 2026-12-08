@@ -45,6 +45,7 @@ import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
 import VersionsPanel from '@/components/controlplane/VersionsPanel.vue';
 import DataPager from '@/components/ui/DataPager.vue';
+import FieldLabel from '@/components/ui/FieldLabel.vue';
 import { useDebounce } from '@/lib/useDebounce';
 
 const queryClient = useQueryClient();
@@ -476,7 +477,10 @@ watch(drawerOpen, (open) => {
         <template v-else-if="meta">
           <el-form label-position="top">
             <div class="form-2col" :class="{ 'form-2col--single': !creating }">
-              <el-form-item v-if="creating" label="Skill 标识" required>
+              <el-form-item v-if="creating" required>
+                <template #label>
+                  <FieldLabel label="技能标识" help="技能引用的稳定系统标识，创建后不可修改。" />
+                </template>
                 <el-input
                   v-model="meta.skillName"
                   :disabled="!creating"
@@ -484,17 +488,26 @@ watch(drawerOpen, (open) => {
                   placeholder="例如 batch-audit-and-notify"
                 />
               </el-form-item>
-              <el-form-item label="展示名" required>
+              <el-form-item required>
+                <template #label>
+                  <FieldLabel label="展示名" help="在技能库、智能体绑定和选择器中展示的名称。" />
+                </template>
                 <el-input v-model="meta.displayName" placeholder="例如 批量审计并通知" />
               </el-form-item>
             </div>
 
-            <el-form-item label="描述" required>
+            <el-form-item required>
+              <template #label>
+                <FieldLabel label="描述" help="说明技能解决的问题、触发场景和预期结果。" />
+              </template>
               <el-input v-model="meta.description" placeholder="请输入说明" />
             </el-form-item>
 
             <div class="form-2col">
-              <el-form-item label="业务标签">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel label="业务标签" help="用于筛选和检索技能的业务标签。" />
+                </template>
                 <el-select
                   v-model="meta.bizTags"
                   multiple
@@ -508,7 +521,10 @@ watch(drawerOpen, (open) => {
                   <el-option v-for="tag in meta.bizTags ?? []" :key="tag" :label="tag" :value="tag" />
                 </el-select>
               </el-form-item>
-              <el-form-item label="启用">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel label="启用技能" help="停用后不能新绑定该技能，已有引用需要调整后才能发布。" />
+                </template>
                 <el-select v-model="meta.enabled" style="width: 100%">
                   <el-option label="启用" :value="true" />
                   <el-option label="停用" :value="false" />
@@ -519,7 +535,7 @@ watch(drawerOpen, (open) => {
 
           <div class="sec">
             <div class="sec__hd">
-              <h3>SKILL.md 正文</h3>
+              <h3>技能说明正文</h3>
               <span class="hint">{{ body.length }} 字符</span>
             </div>
             <el-input v-model="body" type="textarea" :rows="20" resize="vertical" class="mono-input" />

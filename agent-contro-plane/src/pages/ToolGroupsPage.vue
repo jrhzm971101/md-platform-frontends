@@ -29,6 +29,7 @@ import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import DataPager from '@/components/ui/DataPager.vue';
+import FieldLabel from '@/components/ui/FieldLabel.vue';
 import { useDebounce } from '@/lib/useDebounce';
 
 const queryClient = useQueryClient();
@@ -402,7 +403,10 @@ function skillLabel(skillName: string): string {
     <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
     <el-form label-position="top" @submit.prevent>
       <div class="form-2col" :class="{ 'form-2col--single': Boolean(editingKey) }">
-        <el-form-item v-if="!editingKey" label="工具组标识" required>
+        <el-form-item v-if="!editingKey" required>
+          <template #label>
+            <FieldLabel label="工具组标识" help="工具组引用的稳定系统标识，创建后不可修改。" />
+          </template>
           <el-input
             v-model="form.groupKey"
             class="mono"
@@ -410,12 +414,18 @@ function skillLabel(skillName: string): string {
             :disabled="Boolean(editingKey)"
           />
         </el-form-item>
-        <el-form-item label="展示名" required>
+        <el-form-item required>
+          <template #label>
+            <FieldLabel label="展示名" help="在工具组列表和智能体绑定选择器中展示的名称。" />
+          </template>
           <el-input v-model="form.displayName" placeholder="例如 Kubernetes 写操作" />
         </el-form-item>
       </div>
 
-      <el-form-item label="说明">
+      <el-form-item>
+        <template #label>
+          <FieldLabel label="说明" help="说明这组工具的共同用途、能力边界和典型使用场景。" />
+        </template>
         <el-input
           v-model="form.description"
           type="textarea"
@@ -425,11 +435,14 @@ function skillLabel(skillName: string): string {
         />
       </el-form-item>
 
-      <el-form-item label="激活 Skill" required>
+      <el-form-item required>
+        <template #label>
+          <FieldLabel label="激活技能" help="当智能体加载该技能时，本组工具会一起激活并进入可用范围。" />
+        </template>
         <el-select
           v-model="form.skillName"
           filterable
-          placeholder="加载哪个 Skill 时激活本组工具"
+          placeholder="加载哪个技能时激活本组工具"
           style="width: 100%"
         >
           <el-option
@@ -439,12 +452,12 @@ function skillLabel(skillName: string): string {
             :value="item.value"
             />
         </el-select>
-        <div class="field-help">
-          用于激活本组工具的 Skill。
-        </div>
       </el-form-item>
 
-      <el-form-item label="组内工具" required>
+      <el-form-item required>
+        <template #label>
+          <FieldLabel label="组内工具" help="从工具目录中选择需要纳入本组的工具。" />
+        </template>
         <el-select
           v-model="form.toolBeanNames"
           multiple
@@ -460,10 +473,12 @@ function skillLabel(skillName: string): string {
             :value="item.value"
             />
         </el-select>
-        <div class="field-help">从工具目录中选择需要纳入本组的工具。</div>
       </el-form-item>
 
-      <el-form-item label="状态">
+      <el-form-item>
+        <template #label>
+          <FieldLabel label="启用工具组" help="停用后不能新绑定该工具组，已有引用需要调整后才能发布。" />
+        </template>
         <el-switch v-model="form.enabled" active-text="启用" inactive-text="停用" />
       </el-form-item>
 

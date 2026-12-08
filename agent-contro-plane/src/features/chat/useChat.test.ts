@@ -24,6 +24,7 @@ const harness = vi.hoisted(() => ({
   hold: null as null | (() => void),
   /** 让这一轮对话以失败收场（用例决定失败原因），用来验错误文案的落点。 */
   fail: null as null | ((cause: unknown) => void),
+  userId: '',
 }));
 
 const confirmHarness = vi.hoisted(() => ({
@@ -34,18 +35,24 @@ const confirmHarness = vi.hoisted(() => ({
   confirmationId: '',
 }));
 
+const cancelHarness = vi.hoisted(() => ({
+  calls: [] as Array<[string, string, string]>,
+  status: 'CANCEL_REQUESTED',
+}));
+
 vi.mock('./api', () => ({
   streamChat: (
     _agentId: string,
     _message: string,
     _sessionId: string,
-    _userId: string,
+    userId: string,
     onFrame: (frame: unknown) => void,
     signal?: AbortSignal,
   ) => new Promise<void>((resolve, reject) => {
     harness.emit = onFrame;
     harness.hold = resolve;
     harness.fail = reject;
+    harness.userId = userId;
     signal?.addEventListener('abort', () => {
       const aborted = new Error('aborted');
       aborted.name = 'AbortError';
@@ -72,6 +79,22 @@ vi.mock('./api', () => ({
       reject(aborted);
     });
   }),
+  cancelChatRun: (agentId: string, runId: string, userId: string) => {
+    cancelHarness.calls.push([agentId, runId, userId]);
+    return Promise.resolve({
+      runId,
+      agentId,
+      userId,
+      sessionId: 's',
+      status: cancelHarness.status,
+      statusReason: null,
+      ownerInstance: 'owner',
+      cancelRequestedAtMs: Date.now(),
+      leaseExpiresAtMs: null,
+      terminal: cancelHarness.status === 'CANCELLED',
+      cancellable: cancelHarness.status === 'RUNNING' || cancelHarness.status === 'WAITING_APPROVAL',
+    });
+  },
 }));
 
 /*
@@ -132,6 +155,18 @@ function reply(chat: ReturnType<typeof useChat>): ChatTurn {
 }
 
 describe('useChat 帧落地', () => {
+  it('发送对话时使用当前登录用户名，而不是固定 console', async () => {
+    localStorage.setItem('md.user', JSON.stringify({ username: 'admin' }));
+    try {
+      const { pending } = await startTurn(newAgent());
+      expect(harness.userId).toBe('admin');
+      harness.hold?.();
+      await pending;
+    } finally {
+      localStorage.removeItem('md.user');
+    }
+  });
+
   it('run 帧回填会话键、生效用户与 runId', async () => {
     const { chat, pending } = await startTurn(newAgent());
     await feed(frame('run', {
@@ -312,16 +347,44 @@ describe('useChat 错误文案', () => {
 });
 
 describe('useChat 停止', () => {
-  it('用户按停止不算失败：已有内容保留，状态归 done', async () => {
+  it('done 到达后立即释放输入状态，不等待传输层关闭', async () => {
     const { chat, pending } = await startTurn(newAgent());
+    await feed(frame('run', {
+      sessionId: 'done-session', userId: 'console', runId: 'done-run-1',
+    }));
+    await feed(frame('done', { status: 'DONE' }));
+
+    expect(reply(chat).status).toBe('done');
+    // 假流刻意没有 resolve，模拟服务端晚关连接；输入状态仍必须马上恢复。
+    expect(chat.sending.value).toBe(false);
+    harness.hold?.();
+    await pending;
+    expect(chat.sending.value).toBe(false);
+  });
+
+  it('停止先提交持久化取消，SSE 以 CANCELLED 收口后显示已停止', async () => {
+    cancelHarness.calls.length = 0;
+    cancelHarness.status = 'CANCEL_REQUESTED';
+    const agent = newAgent();
+    const { chat, pending } = await startTurn(agent);
+    await feed(frame('run', {
+      sessionId: 'stop-session', userId: 'console', runId: 'stop-run-1',
+    }));
     await feed(frame('delta', { text: '半截回答' }));
 
-    chat.stop();
+    await chat.stop();
+
+    expect(cancelHarness.calls).toEqual([[agent, 'stop-run-1', 'console']]);
+    expect(reply(chat).status).toBe('stopping');
+    expect(reply(chat).activity).toBe('正在停止…');
+
+    await feed(frame('done', { status: 'CANCELLED' }));
+    harness.hold?.();
     await pending;
 
     const turn = reply(chat);
     expect(turn.text).toBe('半截回答');
-    expect(turn.status).toBe('done');
+    expect(turn.status).toBe('cancelled');
     expect(turn.error).toBe('');
     expect(chat.sending.value).toBe(false);
   });

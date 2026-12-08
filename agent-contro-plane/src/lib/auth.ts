@@ -30,6 +30,7 @@ export const AUTH_DISABLED = import.meta.env.VITE_AUTH_DISABLED === 'true';
 /** 与门户共用的存储键。改这里必须同时改 md-portal-homepage/src/lib/session.ts。 */
 const TOKEN_KEY = 'md.token';
 const REFRESH_KEY = 'md.refresh';
+const USER_KEY = 'md.user';
 
 /**
  * 菜单权限通配符。仅由前端根据已经验签通过的 JWT claims 生成；
@@ -57,25 +58,54 @@ export function readToken(): string {
   }
 }
 
-/** 从访问票读取本平台权限码，仅用于菜单/按钮显隐；鉴权仍以后端为准。 */
-export function readPlatformPermissions(): Set<string> | null {
-  const token = readToken();
-  const parts = token.split('.');
+interface StoredPortalUser {
+  username?: unknown;
+  displayName?: unknown;
+}
+
+function jwtPayload(): Record<string, unknown> | null {
+  const parts = readToken().split('.');
   if (parts.length !== 3) return null;
   try {
     const payload = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const decoded = JSON.parse(decodeURIComponent(escape(atob(payload)))) as {
-      role?: string;
-      platform_permissions?: Record<string, unknown>;
-    };
-    if ((decoded.role ?? '').replace(/^ROLE_/, '') === 'SUPER_ADMIN') {
-      return new Set([PLATFORM_PERMISSION_WILDCARD]);
-    }
-    const values = decoded.platform_permissions?.agent;
-    return Array.isArray(values) ? new Set(values.map(String)) : new Set();
+    return JSON.parse(decodeURIComponent(escape(atob(payload)))) as Record<string, unknown>;
   } catch {
     return null;
   }
+}
+
+/**
+ * 当前登录用户名。优先门户写入的 md.user 快照，其次 JWT preferred_username。
+ *
+ * <p>只用于请求归属和页面展示；真正的权限判断仍由后端完成。
+ */
+export function readCurrentUsername(): string {
+  try {
+    const raw = localStorage.getItem(USER_KEY);
+    if (raw) {
+      const user = JSON.parse(raw) as StoredPortalUser;
+      if (typeof user.username === 'string' && user.username.trim()) {
+        return user.username.trim();
+      }
+    }
+  } catch {
+    // 坏快照不阻断请求，继续从 JWT 读取
+  }
+  const preferred = jwtPayload()?.preferred_username;
+  return typeof preferred === 'string' ? preferred.trim() : '';
+}
+
+/** 本平台权限码，仅用于菜单和按钮显隐。 */
+export function readPlatformPermissions(): Set<string> | null {
+  const payload = jwtPayload();
+  if (!payload) return null;
+  const role = typeof payload.role === 'string' ? payload.role.replace(/^ROLE_/, '') : '';
+  if (role === 'SUPER_ADMIN') return new Set([PLATFORM_PERMISSION_WILDCARD]);
+  const values =
+    payload.platform_permissions && typeof payload.platform_permissions === 'object'
+      ? (payload.platform_permissions as Record<string, unknown>).agent
+      : null;
+  return Array.isArray(values) ? new Set(values.map(String)) : new Set();
 }
 
 function readRefresh(): string {

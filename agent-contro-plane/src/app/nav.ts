@@ -65,8 +65,8 @@ export const navGroups: NavGroup[] = [
     // 两个名字都不带 REACT/HARNESS 字样 —— 那是框架实现的名字，不是读者要理解的概念。
     items: [
       { key: 'models', label: '模型', path: '/models' },
-      { key: 'agents', label: 'Agents', path: '/agents' },
-      { key: 'harness', label: 'Harness 工作台', path: '/harness' },
+      { key: 'agents', label: '智能体', path: '/agents' },
+      { key: 'harness', label: '编排工作台', path: '/harness' },
       { key: 'workflows', label: '工作流', path: '/workflows' },
       {
         key: 'schedules',
@@ -85,19 +85,19 @@ export const navGroups: NavGroup[] = [
     items: [
       { key: 'tools', label: '工具', path: '/tools' },
       { key: 'tool-groups', label: '工具组', path: '/tool-groups' },
-      { key: 'skills', label: 'Skills', path: '/skills' },
-      { key: 'prompts', label: 'Prompt', path: '/prompts' },
-      { key: 'mcp', label: 'MCP 服务', path: '/mcp' },
-      { key: 'middleware', label: 'Middleware', path: '/middleware' },
+      { key: 'skills', label: '技能', path: '/skills' },
+      { key: 'prompts', label: '提示词', path: '/prompts' },
+      { key: 'mcp', label: '外部工具服务', path: '/mcp' },
+      { key: 'middleware', label: '中间件', path: '/middleware' },
     ],
   },
   {
     title: '接入',
     items: [
-      { key: 'channels', label: 'Channels', path: '/channels' },
+      { key: 'channels', label: '渠道', path: '/channels' },
       // Gateway 放在 Channels 下面：「渠道进来的消息最终交给谁」由它决定，
       // 读者先看到入口、再看到落点，顺序与排查问题的顺序一致。
-      { key: 'gateway', label: 'Gateway', path: '/gateway' },
+      { key: 'gateway', label: '消息网关', path: '/gateway' },
     ],
   },
   {
@@ -181,10 +181,10 @@ export function visibleNavGroups(granted: ReadonlySet<string> | null): NavGroup[
 
 /** 路由名 → 顶栏标题；导航之外的路由（如 Agent 详情）单独兜底。 */
 export function titleForPath(path: string): string {
-  if (path.startsWith('/agents/')) return 'Agent 详情';
+  if (path.startsWith('/agents/')) return '智能体详情';
   // Harness 详情复用 Agent 详情组件，但标题要说它自己的名字，
   // 否则用户从 Harness 列表点进来会看到顶栏写着「Agent 详情」，像是走错了页面。
-  if (path.startsWith('/harness/')) return 'Harness 工作台';
+  if (path.startsWith('/harness/')) return '编排工作台';
   // 对话页带 agent 参数（/chat/<agentId>），顶栏标题仍是「对话」而不是那个 id
   if (path.startsWith('/chat/')) return '对话';
   if (path.startsWith('/traces/')) return '链路详情';

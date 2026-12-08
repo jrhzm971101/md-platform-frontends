@@ -17,6 +17,8 @@ import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
 import DataPager from '@/components/ui/DataPager.vue';
+import FieldHelp from '@/components/ui/FieldHelp.vue';
+import FieldLabel from '@/components/ui/FieldLabel.vue';
 import { listEnvironmentsPage } from '@/api/controlplane';
 import type { EnvInstanceRow, EnvRow } from '@/api/controlplane/types';
 import { useEnvironmentCatalog } from '@/features/environments/useEnvironmentCatalog';
@@ -432,14 +434,23 @@ closeGroupInInstanceManager = (groupCode) => {
       <div v-if="detailLoading" class="loading">加载中…</div>
       <div v-else class="dw__bd">
         <el-form label-position="top" class="form-grid">
-          <el-form-item v-if="creating" label="环境编码">
+          <el-form-item v-if="creating">
+            <template #label>
+              <FieldLabel label="环境编码" help="环境的稳定系统标识，用于工具和环境绑定；创建后不可修改。" />
+            </template>
             <el-input v-model="head.envCode" :disabled="!creating" placeholder="如 ghana-uat" />
             <div v-if="envCodeIssue" class="hint hint--bad">{{ envCodeIssue }}</div>
           </el-form-item>
-          <el-form-item label="展示名">
+          <el-form-item>
+            <template #label>
+              <FieldLabel label="展示名" help="在环境列表和选择器中展示的名称。" />
+            </template>
             <el-input v-model="head.displayName" placeholder="如 加纳 UAT" />
           </el-form-item>
-          <el-form-item label="说明" class="form-grid__wide">
+          <el-form-item class="form-grid__wide">
+            <template #label>
+              <FieldLabel label="说明" help="说明环境用途、地域、数据范围或维护负责人。" />
+            </template>
             <el-input
               v-model="head.description"
               type="textarea"
@@ -447,7 +458,10 @@ closeGroupInInstanceManager = (groupCode) => {
               placeholder="请输入说明"
             />
           </el-form-item>
-          <el-form-item label="启用" class="form-grid__wide">
+          <el-form-item class="form-grid__wide">
+            <template #label>
+              <FieldLabel label="启用环境" help="停用后该环境不可用于新的智能体调用或定时任务。" />
+            </template>
             <div class="row wrap">
             <el-switch v-model="head.enabled" />
             </div>
@@ -507,7 +521,10 @@ closeGroupInInstanceManager = (groupCode) => {
     :close-on-click-modal="false"
   >
     <el-form label-position="top" class="add-form">
-      <el-form-item label="变量分组">
+      <el-form-item>
+        <template #label>
+          <FieldLabel label="变量分组" help="选择要绑定到当前环境的一组相关变量。" />
+        </template>
         <el-select v-model="addGroupCode" filterable placeholder="请选择分组">
           <el-option
             v-for="group in addableGroups"
@@ -534,7 +551,10 @@ closeGroupInInstanceManager = (groupCode) => {
     :close-on-click-modal="false"
   >
     <el-form label-position="top" class="add-form">
-      <el-form-item label="实例">
+      <el-form-item>
+        <template #label>
+          <FieldLabel label="实例" help="选择该变量分组下要提供给当前环境的具体实例。" />
+        </template>
         <el-select
           v-model="instancePickerCodes"
           multiple
@@ -565,7 +585,10 @@ closeGroupInInstanceManager = (groupCode) => {
     :close-on-click-modal="false"
   >
     <el-form label-position="top" class="add-form">
-      <el-form-item label="分组">
+      <el-form-item>
+        <template #label>
+          <FieldLabel label="所属分组" help="实例必须归属于一个变量分组，并继承该分组的键定义。" />
+        </template>
         <el-select
           v-model="instanceForm.groupCode"
           filterable
@@ -581,7 +604,10 @@ closeGroupInInstanceManager = (groupCode) => {
         </el-select>
       </el-form-item>
 
-      <el-form-item v-if="!editingInstance" label="实例标识">
+      <el-form-item v-if="!editingInstance">
+        <template #label>
+          <FieldLabel label="实例标识" help="实例的稳定系统标识，创建后不可修改。" />
+        </template>
         <el-input
           v-model="instanceForm.instanceCode"
           :disabled="!!editingInstance"
@@ -589,11 +615,17 @@ closeGroupInInstanceManager = (groupCode) => {
         />
       </el-form-item>
 
-      <el-form-item label="展示名">
+      <el-form-item>
+        <template #label>
+          <FieldLabel label="展示名" help="在环境详情和实例选择器中展示的名称。" />
+        </template>
         <el-input v-model="instanceForm.displayName" placeholder="如 报表库 NineData" />
       </el-form-item>
 
-      <el-form-item label="启用">
+      <el-form-item>
+        <template #label>
+          <FieldLabel label="启用实例" help="停用后该实例不可再被环境选择使用。" />
+        </template>
         <el-switch v-model="instanceForm.enabled" />
       </el-form-item>
 
@@ -619,7 +651,13 @@ closeGroupInInstanceManager = (groupCode) => {
           :class="{ 'ic__row--bad': instanceConfigIssues.get(key.keyCode) }"
         >
           <div class="ic__meta">
-            <span class="ic__label">{{ key.label }}</span>
+            <span class="ic__label">
+              {{ key.label }}
+              <FieldHelp
+                :label="key.label"
+                :content="key.description ?? (key.secret ? '该实例的敏感凭据，保存后不会明文回显。' : '该实例的固定配置值。')"
+              />
+            </span>
             <span v-if="key.required" class="tag tag--req">必填</span>
             <span v-if="key.secret" class="tag tag--sec">凭据</span>
             <span v-if="key.reserved" class="tag tag--lock" title="被工具代码引用">工具引用</span>
@@ -628,10 +666,10 @@ closeGroupInInstanceManager = (groupCode) => {
             <el-select
               v-if="key.valueType === 'BOOL'"
               v-model="instanceConfigValues[key.keyCode]"
-              placeholder="选择 true / false"
+              placeholder="选择是或否"
             >
-              <el-option label="true" value="true" />
-              <el-option label="false" value="false" />
+              <el-option label="是" value="true" />
+              <el-option label="否" value="false" />
             </el-select>
             <el-input
               v-else
@@ -665,21 +703,33 @@ closeGroupInInstanceManager = (groupCode) => {
     <div class="gd">
       <el-form label-position="top">
         <div class="gd__grid">
-          <el-form-item v-if="editingGroupCode === null" label="分组标识">
+          <el-form-item v-if="editingGroupCode === null">
+            <template #label>
+              <FieldLabel label="分组标识" help="变量分组的稳定系统标识，创建后不可修改。" />
+            </template>
             <el-input
               v-model="groupForm.groupCode"
               :disabled="editingGroupCode !== null"
               placeholder="如 k8s / biz"
             />
           </el-form-item>
-          <el-form-item label="分组展示名">
+          <el-form-item>
+            <template #label>
+              <FieldLabel label="分组展示名" help="在环境编辑器和实例管理器中展示的名称。" />
+            </template>
             <el-input v-model="groupForm.displayName" placeholder="如 Kubernetes" />
           </el-form-item>
-          <el-form-item label="图标（可选）">
-            <el-input v-model="groupForm.icon" placeholder="图标名或 emoji" />
+          <el-form-item>
+            <template #label>
+              <FieldLabel label="图标" help="可选的分组识别图标，可使用图标名或简短的视觉符号。" />
+            </template>
+            <el-input v-model="groupForm.icon" placeholder="图标名或简短符号" />
           </el-form-item>
         </div>
-        <el-form-item label="说明">
+        <el-form-item>
+          <template #label>
+            <FieldLabel label="说明" help="说明该分组管理的配置类型和适用场景。" />
+          </template>
           <el-input
             v-model="groupForm.description"
             type="textarea"
@@ -698,11 +748,26 @@ closeGroupInInstanceManager = (groupCode) => {
 
         <div class="kg">
           <div class="kg__hd">
-            <span>键名（keyCode）</span>
-            <span>展示名</span>
-            <span>类型</span>
-            <span>必填</span>
-            <span>凭据</span>
+            <span>
+              键名
+              <FieldHelp label="键名" content="工具读取该配置时使用的稳定键名；被工具引用的键不可修改。" />
+            </span>
+            <span>
+              展示名
+              <FieldHelp label="展示名" content="在环境表单中展示给使用者的字段名称。" />
+            </span>
+            <span>
+              类型
+              <FieldHelp label="类型" content="决定值按字符串、整数还是布尔值存储和校验。" />
+            </span>
+            <span>
+              必填
+              <FieldHelp label="必填" content="开启后缺少该值会记为配置不完整，但不会阻止先保存草稿。" />
+            </span>
+            <span>
+              凭据
+              <FieldHelp label="凭据" content="开启后该值会隐藏展示，并按敏感配置处理。" />
+            </span>
             <span>操作</span>
           </div>
           <div

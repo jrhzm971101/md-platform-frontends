@@ -40,6 +40,7 @@ import { queryKeys } from '@/lib/queryKeys';
 import { chatLink, harnessLink } from '@/lib/links';
 import { modelSelectOptions, withCurrentModel } from '@/lib/modelOptions';
 import { STATE_STORE_ON, STATE_STORE_OPTIONS, toStateStorePayload } from '@/lib/stateStore';
+import { createDefaultHarnessMemory } from '@/lib/harnessMemory';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import FilterBar from '@/components/ui/FilterBar.vue';
 import FilterField from '@/components/ui/FilterField.vue';
@@ -47,6 +48,7 @@ import EmptyState from '@/components/ui/EmptyState.vue';
 import AppCard from '@/components/ui/AppCard.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import DataPager from '@/components/ui/DataPager.vue';
+import FieldLabel from '@/components/ui/FieldLabel.vue';
 import { useDebounce } from '@/lib/useDebounce';
 
 const router = useRouter();
@@ -232,6 +234,8 @@ function buildBundle(): AgentDefinitionBundle {
       maxIters: form.value.maxIters,
       maxRetries: null,
       maxContextTokens: null,
+      contextPolicyMode: 'DEFAULT',
+      auxiliaryModelRef: null,
       checkRunning: null,
       stopOnReject: null,
       enableMetaTool: null,
@@ -253,8 +257,8 @@ function buildBundle(): AgentDefinitionBundle {
       retrieveConfig: null,
       permission: null,
     },
-    // 上下文压缩允许为空：不是每个编排型 agent 都需要压缩，留空即"库里没有这行"
-    memory: null,
+    // 简化配置必须有 Memory 行才能保存；高级字段留空，由框架继续使用默认值。
+    memory: createDefaultHarnessMemory(name),
     workspace: {
       agentName: name,
       // 留空则用 agent-name —— 与装配层的默认一致（harness/{agentName}）
@@ -452,25 +456,43 @@ function handleCardCommand(command: unknown) {
     :total="total"
   />
 
-  <el-dialog v-model="dialogOpen" title="新建 Harness Agent" width="720px" destroy-on-close>
+  <el-dialog v-model="dialogOpen" title="新建编排型智能体" width="720px" destroy-on-close>
     <el-form label-position="top">
-      <el-form-item label="Agent 标识">
+      <el-form-item>
+        <template #label>
+          <FieldLabel
+            label="智能体标识"
+            help="智能体的稳定系统标识，创建后不可修改，也是接口和运行记录使用的名称。"
+          />
+        </template>
         <el-input v-model="form.agentName" class="mono" placeholder="例如 workwx_batch_agent" />
       </el-form-item>
 
-      <el-form-item label="显示名">
+      <el-form-item>
+        <template #label>
+          <FieldLabel label="显示名" help="在工作台、对话页和选择器中展示的名称。" />
+        </template>
         <el-input v-model="form.displayName" placeholder="例如 企微批量作业编排" />
       </el-form-item>
 
-      <el-form-item label="描述">
+      <el-form-item>
+        <template #label>
+          <FieldLabel label="描述" help="说明编排目标、适用场景和输入输出边界。" />
+        </template>
         <el-input v-model="form.description" placeholder="请输入说明" />
       </el-form-item>
 
       <div class="form-2col">
-        <el-form-item label="能力分组">
+        <el-form-item>
+          <template #label>
+            <FieldLabel label="能力分组" help="用于在编排型智能体列表中按业务域归类。" />
+          </template>
           <el-input v-model="form.category" placeholder="例如 运维 / 企微" />
         </el-form-item>
-        <el-form-item label="系统提示词（prompt-key）">
+        <el-form-item>
+          <template #label>
+            <FieldLabel label="系统提示词" help="选择编排智能体启动时注入的角色、目标和行为约束。" />
+          </template>
           <el-select v-model="form.promptKey" clearable filterable placeholder="不引用" style="width: 100%">
             <el-option
               v-for="item in prompts ?? []"
@@ -485,23 +507,44 @@ function handleCardCommand(command: unknown) {
       </div>
 
       <div class="form-2col">
-        <el-form-item label="工作区路径（workspace-root 下）">
+        <el-form-item>
+          <template #label>
+            <FieldLabel
+              label="工作区路径"
+              help="相对于平台工作区根目录的路径，用于读写文件和管理运行产物。"
+            />
+          </template>
           <el-input v-model="form.workspacePath" class="mono" placeholder="例如 workwx_batch_agent" />
         </el-form-item>
-        <el-form-item label="harness-agent-id">
+        <el-form-item>
+          <template #label>
+            <FieldLabel
+              label="运行标识"
+              help="编排运行时使用的稳定标识，通常与工作区目录和会话状态表关联。"
+            />
+          </template>
           <el-input v-model="form.harnessAgentId" class="mono" placeholder="agent-name" />
         </el-form-item>
       </div>
 
-      <el-form-item label="工作区文件后端">
+      <el-form-item>
+        <template #label>
+          <FieldLabel
+            label="工作区文件后端"
+            help="选择工作区文件保存在当前服务器磁盘，还是保存到可共享的数据库存储。"
+          />
+        </template>
         <el-select v-model="form.fsBackend" style="width: 100%">
-          <el-option label="本地磁盘 LOCAL" value="LOCAL" />
-          <el-option label="MySQL KV REMOTE" value="REMOTE" />
+          <el-option label="本地磁盘" value="LOCAL" />
+          <el-option label="数据库共享存储" value="REMOTE" />
         </el-select>
       </el-form-item>
 
       <div class="form-2col">
-        <el-form-item label="模型（model-ref）">
+        <el-form-item>
+          <template #label>
+            <FieldLabel label="模型" help="编排智能体进行推理、规划和工具调用时使用的主模型。" />
+          </template>
           <el-select
             v-model="form.modelRef"
             filterable
@@ -521,22 +564,37 @@ function handleCardCommand(command: unknown) {
             </el-option>
           </el-select>
         </el-form-item>
-        <el-form-item label="最大迭代轮数">
+        <el-form-item>
+          <template #label>
+            <FieldLabel label="最大迭代轮数" help="一次任务中允许执行的最大推理与工具调用轮数。" />
+          </template>
           <el-input-number v-model="form.maxIters" :min="1" style="width: 100%" />
         </el-form-item>
       </div>
 
-      <el-form-item label="运行期权限模式">
+      <el-form-item>
+        <template #label>
+          <FieldLabel
+            label="运行期权限模式"
+            help="工具调用未命中显式规则时采用的默认处理方式；显式拒绝始终优先。"
+          />
+        </template>
         <el-select v-model="form.permissionMode" style="width: 100%">
-          <el-option label="BYPASS（兼容现有行为）" value="BYPASS" />
-          <el-option label="DEFAULT（未命中规则时询问）" value="DEFAULT" />
-          <el-option label="DONT_ASK（无人确认时拒绝）" value="DONT_ASK" />
-          <el-option label="EXPLORE（探索模式）" value="EXPLORE" />
-          <el-option label="ACCEPT_EDITS（编辑模式）" value="ACCEPT_EDITS" />
+          <el-option label="兼容现有行为" value="BYPASS" />
+          <el-option label="未命中规则时询问" value="DEFAULT" />
+          <el-option label="无人确认时拒绝" value="DONT_ASK" />
+          <el-option label="探索模式" value="EXPLORE" />
+          <el-option label="编辑模式" value="ACCEPT_EDITS" />
         </el-select>
       </el-form-item>
 
-      <el-form-item label="状态存储标记">
+      <el-form-item>
+        <template #label>
+          <FieldLabel
+            label="状态存储"
+            help="开启后会话上下文会持久化，关闭时每次调用都使用全新上下文。"
+          />
+        </template>
         <!-- 见 AgentsPage 同名字段的说明：这一列只判非空，手输字符串没有意义 -->
         <el-select v-model="form.stateStore" style="width: 100%">
           <el-option
@@ -548,7 +606,10 @@ function handleCardCommand(command: unknown) {
         </el-select>
       </el-form-item>
 
-      <el-form-item label="工具组">
+      <el-form-item>
+        <template #label>
+          <FieldLabel label="工具组" help="按场景绑定的一组工具；后续可在详情页调整直接工具和技能。" />
+        </template>
         <el-select
           v-model="form.toolGroupKeys"
           multiple

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
   PLATFORM_PERMISSION_WILDCARD,
+  readCurrentUsername,
   readPlatformPermissions,
 } from '@/lib/auth';
 
@@ -38,5 +39,18 @@ describe('平台菜单权限', () => {
     expect(readPlatformPermissions()).toEqual(
       new Set(['agent:use', 'approval:review']),
     );
+  });
+
+  it('优先使用门户用户快照中的用户名', () => {
+    localStorage.setItem('md.user', JSON.stringify({ username: 'alice' }));
+    localStorage.setItem('md.token', jwt({ preferred_username: 'fallback' }));
+
+    expect(readCurrentUsername()).toBe('alice');
+  });
+
+  it('没有用户快照时从 JWT preferred_username 读取', () => {
+    localStorage.setItem('md.token', jwt({ preferred_username: 'bob' }));
+
+    expect(readCurrentUsername()).toBe('bob');
   });
 });

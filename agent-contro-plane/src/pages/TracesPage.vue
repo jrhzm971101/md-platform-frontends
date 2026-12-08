@@ -26,9 +26,13 @@ import EmptyState from '@/components/ui/EmptyState.vue';
 import StatusDot from '@/components/ui/StatusDot.vue';
 import DataPager from '@/components/ui/DataPager.vue';
 import { useDebounce } from '@/lib/useDebounce';
+import { usePageActive } from '@/lib/usePageActive';
 
 const router = useRouter();
-const live = ref(true);
+// 仅列表页默认关闭自动轮询；用户明确开启“实时刷新”后再每 3 秒取数。
+// 详情页仍按 SSE 实时更新，不受这里影响。
+const live = ref(false);
+const pageActive = usePageActive();
 const page = ref(1);
 const pageSize = ref(10);
 
@@ -99,8 +103,9 @@ const traceQuery = computed(() => ({
 const { data: runPage, isLoading, error: loadError } = useQuery({
   queryKey: ['trace-runs', 'page', traceQuery],
   queryFn: () => fetchTraceRuns(traceQuery.value),
+  enabled: pageActive,
   placeholderData: (previous) => previous,
-  refetchInterval: () => (live.value ? 3_000 : false),
+  refetchInterval: () => (pageActive.value && live.value ? 3_000 : false),
 });
 
 const list = computed(() => runPage.value?.items ?? []);

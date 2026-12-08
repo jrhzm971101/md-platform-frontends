@@ -36,6 +36,7 @@ import KVList from '@/components/ui/KVList.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
+import FieldLabel from '@/components/ui/FieldLabel.vue';
 import type { KVItem } from '@/components/ui/types';
 
 const queryClient = useQueryClient();
@@ -172,9 +173,15 @@ const statusItems = computed<KVItem[]>(() => {
         <KVList :items="statusItems" label-width="112px" />
       </PaneCard>
 
-      <PaneCard title="主 Agent">
+      <PaneCard title="主智能体">
         <el-form label-position="top">
-          <el-form-item label="主 Agent">
+          <el-form-item>
+            <template #label>
+              <FieldLabel
+                label="主智能体"
+                help="渠道消息未命中绑定规则和兜底智能体时，最终交给哪个编排型智能体。"
+              />
+            </template>
             <el-select
               v-model="mainAgentId"
               filterable
@@ -198,16 +205,19 @@ const statusItems = computed<KVItem[]>(() => {
               </el-option>
             </el-select>
           </el-form-item>
-          <el-form-item label="备注">
+          <el-form-item>
+            <template #label>
+              <FieldLabel label="备注" help="记录网关主智能体的选择原因或维护说明。" />
+            </template>
             <el-input v-model="description" placeholder="备注" style="max-width: 620px" />
           </el-form-item>
         </el-form>
       </PaneCard>
 
-      <PaneCard title="纳管的 Agent">
+      <PaneCard title="纳管的智能体">
         <EmptyState
           v-if="(runtime?.agentIds.length ?? 0) === 0"
-          title="还没有可纳管的 HARNESS Agent"
+          title="还没有可纳管的编排型智能体"
         />
         <div v-else class="row wrap">
           <!--

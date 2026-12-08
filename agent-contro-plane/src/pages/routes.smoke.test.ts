@@ -8,8 +8,8 @@
  *   <li><b>AgentDetailPage 白屏</b>：编辑副本用 structuredClone 复制 vue-query 的 data，
  *       而那是 reactive 代理 —— 结构化克隆算法遇到 Proxy 直接抛 DataCloneError，
  *       页面被 RouteBoundary 接住，用户看到「这个页面渲染失败了」。</li>
- *   <li><b>ChatPage 的 agent 下拉项是 undefined</b>：后端 /api/agents 返回的是
- *       AgentRow（agentName / agentType），而调用方按 {name, type} 读 ——
+ *   <li><b>ChatPage 的 agent 下拉项是 undefined</b>：后端选择器接口返回的是
+ *       AgentOption（agentName / agentType），而调用方按 {name, type} 读 ——
  *       展开下拉时 item.type.toLowerCase() 当场抛错。</li>
  * </ol>
  *
@@ -189,6 +189,8 @@ const REACT_BUNDLE: AgentDefinitionBundle = {
     maxIters: null,
     maxRetries: null,
     maxContextTokens: null,
+    contextPolicyMode: 'DEFAULT',
+    auxiliaryModelRef: null,
     checkRunning: null,
     stopOnReject: null,
     enableMetaTool: null,
@@ -250,6 +252,8 @@ const HARNESS_BUNDLE: AgentDefinitionBundle = {
     dailyFileRetentionDays: null,
     sessionRetentionDays: null,
     flushTrigger: null,
+    memoryFlushMode: 'THROTTLED',
+    memoryFlushIntervalMs: null,
     evictDisabled: null,
     evictMaxResultChars: null,
     evictPreviewChars: null,
@@ -1730,6 +1734,22 @@ const RESPONSES: Record<string, unknown> = {
   '/api/models/ds-flash': MODEL_DETAIL,
   '/api/models/ds-flash/versions': [],
   '/api/agents': pageOf([REACT_AGENT, HARNESS_AGENT]),
+  '/api/agents/options': [
+    {
+      agentName: 'test_agent',
+      displayName: 'Test Agent',
+      agentType: 'REACT',
+      description: 'ReAct test agent',
+      loaded: true,
+    },
+    {
+      agentName: 'smoke_harness',
+      displayName: 'Smoke Harness',
+      agentType: 'HARNESS',
+      description: 'Harness test agent',
+      loaded: true,
+    },
+  ],
   '/api/agents/test_agent': REACT_BUNDLE,
   '/api/agents/test_agent/permissions': AGENT_PERMISSION,
   '/api/agents/smoke_harness': HARNESS_BUNDLE,
@@ -1917,15 +1937,15 @@ const CASES: RouteCase[] = [
   { path: '/traces', title: '执行链路', page: 'TracesPage' },
   { path: '/traces/smoke-run-1', title: '链路详情 · smoke-run-1', page: 'TraceDetailPage' },
   { path: '/sessions', title: '会话记录', page: 'SessionsPage' },
-  { path: '/agents', title: 'Agents', page: 'AgentsPage' },
-  { path: '/agents/test_agent', title: 'Agent 详情 · test_agent', page: 'AgentDetailPage（REACT）' },
-  { path: '/agents/test_agent?tab=runtime', title: 'Agent 详情 · test_agent', page: 'AgentDetailPage（运行时页）' },
-  { path: '/agents/test_agent?tab=permissions', title: 'Agent 详情 · test_agent', page: 'AgentDetailPage（运行期权限页）' },
-  { path: '/agents/test_agent?tab=memory', title: 'Agent 详情 · test_agent', page: 'AgentDetailPage（上下文与记忆页）' },
-  { path: '/harness', title: 'Harness 工作台', page: 'HarnessPage' },
-  { path: '/harness/smoke_harness', title: 'Harness 工作台 · smoke_harness', page: 'AgentDetailPage（HARNESS 入口）' },
-  { path: '/harness/smoke_harness?tab=workspace', title: 'Harness 工作台 · smoke_harness', page: '编排域 · 工作区页' },
-  { path: '/harness/smoke_harness?tab=subagents', title: 'Harness 工作台 · smoke_harness', page: '编排域 · 子 Agent 页' },
+  { path: '/agents', title: '智能体', page: 'AgentsPage' },
+  { path: '/agents/test_agent', title: '智能体详情 · test_agent', page: 'AgentDetailPage（REACT）' },
+  { path: '/agents/test_agent?tab=runtime', title: '智能体详情 · test_agent', page: 'AgentDetailPage（运行时页）' },
+  { path: '/agents/test_agent?tab=permissions', title: '智能体详情 · test_agent', page: 'AgentDetailPage（运行期权限页）' },
+  { path: '/agents/test_agent?tab=memory', title: '智能体详情 · test_agent', page: 'AgentDetailPage（上下文与记忆页）' },
+  { path: '/harness', title: '编排工作台', page: 'HarnessPage' },
+  { path: '/harness/smoke_harness', title: '编排工作台 · smoke_harness', page: 'AgentDetailPage（HARNESS 入口）' },
+  { path: '/harness/smoke_harness?tab=workspace', title: '编排工作台 · smoke_harness', page: '编排域 · 工作区页' },
+  { path: '/harness/smoke_harness?tab=subagents', title: '编排工作台 · smoke_harness', page: '编排域 · 子 Agent 页' },
   { path: '/workspace', title: '工作区', page: 'WorkspacePage（列表）' },
   { path: '/workspace/smoke_harness', title: '工作区 · smoke_harness', page: 'WorkspaceDetailPage（详情）' },
   { path: '/workflows', title: '工作流', page: 'WorkflowsPage' },
@@ -1942,12 +1962,12 @@ const CASES: RouteCase[] = [
   { path: '/roles', title: '角色', page: 'PlatformRolesPage' },
   { path: '/tool-approvals', title: '工具审批', page: 'ToolApprovalsPage' },
   { path: '/permission-rules', title: '权限规则', page: 'PermissionRulesPage' },
-  { path: '/skills', title: 'Skills', page: 'SkillsPage' },
-  { path: '/prompts', title: 'Prompt', page: 'PromptsPage' },
-  { path: '/mcp', title: 'MCP 服务', page: 'McpPage' },
-  { path: '/middleware', title: 'Middleware', page: 'MiddlewarePage' },
-  { path: '/channels', title: 'Channels', page: 'ChannelsPage' },
-  { path: '/gateway', title: 'Gateway', page: 'GatewayPage' },
+  { path: '/skills', title: '技能', page: 'SkillsPage' },
+  { path: '/prompts', title: '提示词', page: 'PromptsPage' },
+  { path: '/mcp', title: '外部工具服务', page: 'McpPage' },
+  { path: '/middleware', title: '中间件', page: 'MiddlewarePage' },
+  { path: '/channels', title: '渠道', page: 'ChannelsPage' },
+  { path: '/gateway', title: '消息网关', page: 'GatewayPage' },
   { path: '/models', title: '模型', page: 'ModelsPage' },
   { path: '/environments', title: '环境', page: 'EnvironmentsPage' },
   { path: '/storage', title: '状态存储', page: 'StoragePage（列表）' },
@@ -2038,7 +2058,7 @@ describe('Agent 运行期权限预览', () => {
     try {
       await flushPromises();
       expect(wrapper.text()).toContain('权限模式');
-      expect(wrapper.text()).toContain('BYPASS');
+      expect(wrapper.text()).toContain('兼容现有行为');
       expect(wrapper.text()).toContain('gitlabCommitDiff');
       expect(wrapper.text()).toContain('维护权限规则');
     } finally {
@@ -2226,11 +2246,122 @@ describe('今天改过的那几处仍在正确位置', () => {
    * 它们曾经落在 HARNESS 专有的「工作区」页里，于是 REACT agent 根本够不着
    * （那个 tab 挂着 v-if="isHarness"）。这条断言钉的是「REACT 打开运行时页就能看到它」。
    */
-  it('REACT 的「运行时」页有技能策略三项', async () => {
+  it('REACT 的高级运行参数默认展示，并保持中文说明', async () => {
     const wrapper = await mountRoute('/agents/test_agent?tab=runtime');
     try {
-      expect(wrapper.text()).toContain('技能策略（REACT 专有）');
-      expect(wrapper.text()).toContain('skill-work-dir');
+      expect(wrapper.find('#runtime-advanced').exists()).toBe(true);
+      expect(wrapper.text()).not.toContain('展开高级运行参数');
+      expect(wrapper.text()).toContain('技能策略');
+      expect(wrapper.text()).toContain('动态技能');
+      expect(wrapper.text()).toContain('技能代码执行');
+      expect(wrapper.text()).toContain('技能执行目录');
+      expect(wrapper.text()).toContain('运行状态检查');
+      expect(wrapper.text()).toContain('权限拒绝后停止');
+      expect(wrapper.text()).toContain('工具检索与切换');
+      expect(wrapper.text()).toContain('任务列表');
+      expect(wrapper.text()).toContain('待处理工具恢复');
+      expect(wrapper.text()).not.toContain('check-running');
+      expect(wrapper.text()).not.toContain('enable-meta-tool');
+      expect(
+        wrapper
+          .findAll('button')
+          .some((button) => button.attributes('aria-label')?.startsWith('运行状态检查：')),
+      ).toBe(true);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('配置字段使用圆形问号帮助，并可从无障碍名称读取说明', async () => {
+    const wrapper = await mountRoute('/agents/test_agent?tab=runtime');
+    try {
+      const helpLabels = wrapper
+        .findAll('button.field-help')
+        .map((button) => button.attributes('aria-label') ?? '');
+      expect(helpLabels.some((label) => label.startsWith('主模型：'))).toBe(true);
+      expect(helpLabels.some((label) => label.startsWith('上下文策略：'))).toBe(true);
+      expect(helpLabels.some((label) => label.startsWith('运行状态检查：'))).toBe(true);
+      expect(helpLabels.some((label) => label.startsWith('最大迭代轮数：'))).toBe(true);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('平台默认不显示上下文参数，切到自定义覆盖后直接显示', async () => {
+    const wrapper = await mountRoute('/agents/test_agent?tab=runtime');
+    try {
+      expect(wrapper.find('#context-policy-advanced').exists()).toBe(false);
+      expect(wrapper.text()).not.toContain('辅助模型');
+      expect(wrapper.text()).not.toContain('最大上下文长度');
+      expect(wrapper.text()).not.toContain('展开上下文参数');
+      expect(wrapper.text()).not.toContain('平台默认：按模型窗口');
+      expect(wrapper.text()).not.toContain('md_agent_runtime');
+      expect(wrapper.text()).not.toContain('model-ref');
+
+      const policy = wrapper
+        .findAllComponents({ name: 'ElSelect' })
+        .find((item) => item.props('modelValue') === 'DEFAULT');
+      expect(policy, '没有找到上下文策略下拉框').toBeTruthy();
+      policy!.vm.$emit('update:modelValue', 'CUSTOM');
+      await nextTick();
+
+      expect(wrapper.find('#context-policy-advanced').exists()).toBe(true);
+      expect(wrapper.text()).toContain('辅助模型');
+      expect(wrapper.text()).toContain('最大上下文长度');
+      expect(wrapper.text()).not.toContain('正在显示上下文定制参数');
+
+      policy!.vm.$emit('update:modelValue', 'DEFAULT');
+      await nextTick();
+      expect(wrapper.find('#context-policy-advanced').exists()).toBe(false);
+      expect(wrapper.text()).not.toContain('辅助模型');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('上下文策略为 CUSTOM 时自动展开定制参数', async () => {
+    const responseKey = '/api/agents/test_agent';
+    const previous = RESPONSES[responseKey];
+    RESPONSES[responseKey] = {
+      ...REACT_BUNDLE,
+      runtime: {
+        ...REACT_BUNDLE.runtime!,
+        contextPolicyMode: 'CUSTOM',
+      },
+    };
+
+    const wrapper = await mountRoute('/agents/test_agent?tab=runtime');
+    try {
+      expect(wrapper.find('#context-policy-advanced').exists()).toBe(true);
+      expect(wrapper.text()).toContain('辅助模型');
+      expect(wrapper.text()).toContain('最大上下文长度');
+    } finally {
+      wrapper.unmount();
+      RESPONSES[responseKey] = previous;
+    }
+  });
+
+  it('HARNESS 在页面上把上下文策略切到 CUSTOM 时立即展开定制参数', async () => {
+    const wrapper = await mountRoute('/harness/smoke_harness?tab=runtime');
+    try {
+      expect(wrapper.find('#context-policy-advanced').exists()).toBe(false);
+      expect(wrapper.text()).not.toContain('展开上下文参数');
+      expect(wrapper.text()).not.toContain('平台默认：自动压缩');
+      const policy = wrapper
+        .findAllComponents({ name: 'ElSelect' })
+        .find((item) => item.props('modelValue') === 'DEFAULT');
+      expect(policy, '没有找到上下文策略下拉框').toBeTruthy();
+
+      policy!.vm.$emit('update:modelValue', 'CUSTOM');
+      await nextTick();
+
+      expect(wrapper.find('#context-policy-advanced').exists()).toBe(true);
+      expect(wrapper.text()).toContain('辅助模型');
+      expect(wrapper.text()).toContain('最大上下文长度');
+      expect(wrapper.text()).toContain('上下文压缩：');
+      expect(wrapper.text()).toContain('工具结果驱逐：');
+      expect(wrapper.text()).toContain('记忆沉淀：');
+      expect(wrapper.text()).toContain('配置完整上下文与记忆');
     } finally {
       wrapper.unmount();
     }
@@ -2240,8 +2371,98 @@ describe('今天改过的那几处仍在正确位置', () => {
   it('HARNESS 的「运行时」页不出现 REACT 专有项', async () => {
     const wrapper = await mountRoute('/harness/smoke_harness?tab=runtime');
     try {
-      expect(wrapper.text()).not.toContain('技能策略（REACT 专有）');
-      expect(wrapper.text()).not.toContain('冲突策略（REACT 专有）');
+      expect(wrapper.text()).not.toContain('技能策略');
+      expect(wrapper.text()).not.toContain('冲突处理');
+      expect(wrapper.text()).not.toContain('关闭（OFF）');
+      expect(wrapper.text()).not.toContain('结构化配置');
+      expect(wrapper.text()).not.toContain('reasoning-effort');
+      expect(wrapper.text()).not.toContain('长期记忆模式');
+      expect(wrapper.text()).not.toContain('RAG 模式');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('HARNESS 上下文配置使用表单入口而不是原始 JSON', async () => {
+    const wrapper = await mountRoute('/harness/smoke_harness?tab=memory');
+    try {
+      expect(wrapper.text()).toContain('当前使用平台默认上下文策略');
+      expect(wrapper.text()).not.toContain('上下文压缩');
+      await clickButton(wrapper, '切换为自定义覆盖');
+      expect(wrapper.text()).toContain('高级上下文规则');
+      expect(wrapper.text()).not.toContain('展开高级配置');
+      expect(wrapper.text()).not.toContain('truncateArgs');
+      expect(wrapper.text()).not.toContain('prune，JSON');
+      expect(wrapper.text()).not.toContain('flush-trigger，JSON');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('高级上下文按钮打开结构化表单', async () => {
+    const wrapper = await mountRoute('/harness/smoke_harness?tab=memory');
+    try {
+      await clickButton(wrapper, '切换为自定义覆盖');
+      await clickButton(wrapper, '高级上下文规则');
+      expect(document.body.textContent).toContain('参数与结果裁剪');
+      expect(document.body.textContent).toContain('历史消息清理');
+      expect(
+        wrapper.findAll('button.field-help').length +
+          document.body.querySelectorAll('button.field-help').length,
+        '高级上下文规则每个字段都要有帮助入口',
+      ).toBeGreaterThan(10);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('HARNESS 工作区不再暴露未接线或无表单的 JSON 字段', async () => {
+    const wrapper = await mountRoute('/harness/smoke_harness?tab=workspace');
+    try {
+      expect(wrapper.text()).not.toContain('技能管理高级配置');
+      await clickButton(wrapper, '展开高级工作区参数');
+      expect(wrapper.text()).toContain('技能管理高级配置');
+      expect(wrapper.text()).not.toContain('skill-manage-config（JSON）');
+      expect(wrapper.text()).not.toContain('filesystem（JSON）');
+      expect(wrapper.text()).not.toContain('项目级技能目录');
+      expect(wrapper.text()).not.toContain('use-legacy-xml-workspace-context');
+      expect(wrapper.text()).not.toContain('disable-filesystem-tools');
+      const helpLabels = wrapper
+        .findAll('button.field-help')
+        .map((button) => button.attributes('aria-label') ?? '');
+      expect(helpLabels.some((label) => label.startsWith('旧版工作区上下文：'))).toBe(true);
+      expect(helpLabels.some((label) => label.startsWith('禁用文件系统工具：'))).toBe(true);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('技能管理高级配置按钮打开结构化表单', async () => {
+    const wrapper = await mountRoute('/harness/smoke_harness?tab=workspace');
+    try {
+      await clickButton(wrapper, '展开高级工作区参数');
+      await clickButton(wrapper, '技能管理高级配置');
+      expect(document.body.textContent).toContain('自动晋升草稿');
+      expect(document.body.textContent).toContain('安全扫描');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('子 Agent 高级参数默认收起，可以按单个子 Agent 展开与收起', async () => {
+    const wrapper = await mountRoute('/harness/smoke_harness?tab=subagents');
+    try {
+      expect(wrapper.find('#sub-agent-advanced-0').exists()).toBe(false);
+      expect(wrapper.text()).not.toContain('随机性');
+      expect(wrapper.text()).not.toContain('内联指令正文');
+
+      await clickButton(wrapper, '高级参数');
+      expect(wrapper.find('#sub-agent-advanced-0').exists()).toBe(true);
+      expect(wrapper.text()).toContain('随机性');
+      expect(wrapper.text()).toContain('内联指令正文');
+
+      await clickButton(wrapper, '收起高级参数');
+      expect(wrapper.find('#sub-agent-advanced-0').exists()).toBe(false);
     } finally {
       wrapper.unmount();
     }
@@ -2266,7 +2487,7 @@ describe('今天改过的那几处仍在正确位置', () => {
       const tabs = wrapper.findAll('.el-tabs__item').map((item) => item.text());
       expect(tabs).toContain('上下文与记忆');
       expect(tabs).toContain('工作区');
-      expect(tabs).toContain('子 Agent');
+      expect(tabs).toContain('子智能体');
     } finally {
       wrapper.unmount();
     }
@@ -2370,11 +2591,11 @@ describe('渠道表单按类型决定给哪些参数', () => {
       await clickButton(wrapper, '接入渠道');
       const text = wrapper.text();
       // 标签后面紧跟的就是"该类型不适用"—— 钉的是"消失的正好是 dmScope 这一项"
-      expect(text).toContain('单聊会话范围（dmScope）该类型不适用');
+      expect(text).toContain('单聊会话范围该类型不适用');
       // 原因说明属于解释性小字，不在表单里平铺
       expect(text).not.toContain('长连接机器人的会话由聊天窗口决定');
       // 唯一可选的回复风格被预填，用户不必再点一次下拉去选它
-      expect(text).toContain('WECOM_THINK');
+      expect(text).toContain('企微思考消息');
       // 绑定表里的「会话范围」列同样不出现（绑定的 sessionScope 与渠道级 dmScope 同源）
       const headers = wrapper.findAll('th').map((item) => item.text());
       expect(headers).not.toContain('会话范围');
@@ -3651,8 +3872,8 @@ describe('页面标签栏', () => {
 
       await router.push('/skills');
       await settle();
-      expect(titles()).toEqual(['工具', 'Skills']);
-      expect(wrapper.find('.tab.on .tab__t').text()).toBe('Skills');
+      expect(titles()).toEqual(['工具', '技能']);
+      expect(wrapper.find('.tab.on .tab__t').text()).toBe('技能');
 
       const toolsTab = wrapper.findAll('.tab').find((tab) => tab.text().includes('工具'));
       expect(toolsTab).toBeTruthy();
@@ -3660,13 +3881,13 @@ describe('页面标签栏', () => {
       await settle();
 
       /* 切回来时标签仍在，说明点击别的页面没有把当前页关掉 */
-      expect(titles()).toEqual(['工具', 'Skills']);
+      expect(titles()).toEqual(['工具', '技能']);
       expect(router.currentRoute.value.path).toBe('/tools');
       expect(wrapper.find('.tab.on .tab__t').text()).toBe('工具');
 
       await wrapper.find('.tab.on .tab__x').trigger('click');
       await settle();
-      expect(titles()).toEqual(['Skills']);
+      expect(titles()).toEqual(['技能']);
       expect(router.currentRoute.value.path).toBe('/skills');
     } finally {
       wrapper.unmount();

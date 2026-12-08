@@ -375,8 +375,12 @@ export interface AgentRuntimeEntity {
   reasoningEffort: string | null;
   maxIters: number | null;
   maxRetries: number | null;
-  /** HARNESS 最大上下文 token；null 表示框架默认。 */
+  /** REACT / HARNESS 最大上下文 token；null 表示按模型窗口或平台默认计算。 */
   maxContextTokens: number | null;
+  /** 上下文保护策略：OFF | DEFAULT | CUSTOM。 */
+  contextPolicyMode: 'OFF' | 'DEFAULT' | 'CUSTOM';
+  /** 压缩、记忆归并等辅助 LLM 的统一模型；空则回落到功能自身配置或主模型。 */
+  auxiliaryModelRef: string | null;
   checkRunning: TriState;
   stopOnReject: TriState;
   enableMetaTool: TriState;
@@ -451,6 +455,10 @@ export interface AgentMemoryEntity {
   dailyFileRetentionDays: number | null;
   sessionRetentionDays: number | null;
   flushTrigger: Record<string, unknown> | null;
+  /** 简化记忆策略：ALWAYS | THROTTLED | COMPACTION_ONLY；显式 flushTrigger 优先。 */
+  memoryFlushMode: 'ALWAYS' | 'THROTTLED' | 'COMPACTION_ONLY' | null;
+  /** THROTTLED 间隔；空则后端默认 10 分钟。 */
+  memoryFlushIntervalMs: number | null;
   /** 注意：非三态，not null default 0。 */
   evictDisabled: boolean | null;
   evictMaxResultChars: number | null;
@@ -593,6 +601,14 @@ export interface AgentDefinitionBundle {
  * mcp 被哪些 agent 引用」—— 那是删除保护的依据，也是列表上最有用的一列。
  * 计数在页面里用 names.length 算，不再单独回传。空数组与 null 已统一成 null。
  */
+export interface AgentOption {
+  agentName: string;
+  displayName: string;
+  agentType: AgentType;
+  description: string | null;
+  loaded: boolean;
+}
+
 export interface AgentRow {
   agentName: string;
   /** 展示名；卡片标题取它，agentName 降为次要索引。 */

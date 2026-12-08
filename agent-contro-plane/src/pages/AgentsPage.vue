@@ -55,6 +55,7 @@ import EmptyState from '@/components/ui/EmptyState.vue';
 import AppCard from '@/components/ui/AppCard.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import DataPager from '@/components/ui/DataPager.vue';
+import FieldLabel from '@/components/ui/FieldLabel.vue';
 import { useDebounce } from '@/lib/useDebounce';
 
 const router = useRouter();
@@ -297,6 +298,8 @@ function buildBundle(agentName: string): AgentDefinitionBundle {
       maxIters: form.value.maxIters,
       maxRetries: null,
       maxContextTokens: null,
+      contextPolicyMode: 'DEFAULT',
+      auxiliaryModelRef: null,
       checkRunning: null,
       stopOnReject: null,
       enableMetaTool: null,
@@ -508,25 +511,43 @@ const removeMutation = useMutation({
     :disabled="isLoading"
   />
 
-  <el-dialog v-model="wizardOpen" title="新建 Agent" width="720px" destroy-on-close>
+  <el-dialog v-model="wizardOpen" title="新建智能体" width="720px" destroy-on-close>
     <el-form label-position="top">
-      <el-form-item label="Agent 标识" required>
+      <el-form-item required>
+        <template #label>
+          <FieldLabel
+            label="智能体标识"
+            help="智能体的稳定系统标识，创建后不可修改，也是接口和状态表使用的名称。"
+          />
+        </template>
         <el-input v-model="form.agentName" class="mono" placeholder="例如 my_new_agent" />
       </el-form-item>
 
-      <el-form-item label="显示名" required>
+      <el-form-item required>
+        <template #label>
+          <FieldLabel label="显示名" help="在列表、对话页和选择器中展示的名称。" />
+        </template>
         <el-input v-model="form.displayName" placeholder="例如 企微报表助手" />
       </el-form-item>
 
-      <el-form-item label="描述">
+      <el-form-item>
+        <template #label>
+          <FieldLabel label="描述" help="说明智能体的业务用途、输入输出和使用边界。" />
+        </template>
         <el-input v-model="form.description" placeholder="请输入说明" />
       </el-form-item>
 
       <div class="form-2col">
-        <el-form-item label="能力分组">
+        <el-form-item>
+          <template #label>
+            <FieldLabel label="能力分组" help="用于在智能体列表中按业务域归类。" />
+          </template>
           <el-input v-model="form.category" placeholder="例如 运维 / 企微" />
         </el-form-item>
-        <el-form-item label="业务标签">
+        <el-form-item>
+          <template #label>
+            <FieldLabel label="业务标签" help="用于筛选和检索智能体的业务标签。" />
+          </template>
           <el-select
             v-model="form.bizTags"
             multiple
@@ -544,7 +565,10 @@ const removeMutation = useMutation({
 
       <div class="wiz__sec">
         <h3>引用</h3>
-        <el-form-item label="Prompt">
+        <el-form-item>
+          <template #label>
+            <FieldLabel label="系统提示词" help="选择智能体启动时注入的角色、目标和行为约束。" />
+          </template>
           <el-select v-model="form.promptKey" filterable clearable placeholder="不引用" style="width: 100%">
             <!-- 下拉里给人的是展示名，value 仍然是 prompt-key —— 后端按 key 解析 sysPrompt。
                  右侧用次要小字保留 key：从别处（库里、日志里）抄一个 key 过来对着找时要用它。 -->
@@ -559,7 +583,10 @@ const removeMutation = useMutation({
           </el-select>
         </el-form-item>
 
-        <el-form-item label="工具">
+        <el-form-item>
+          <template #label>
+            <FieldLabel label="工具" help="直接授予该智能体调用的工具；实际执行仍受权限规则约束。" />
+          </template>
           <el-select v-model="form.tools" multiple filterable clearable placeholder="不挂工具" style="width: 100%">
             <el-option
               v-for="item in tools ?? []"
@@ -570,7 +597,13 @@ const removeMutation = useMutation({
           </el-select>
         </el-form-item>
 
-        <el-form-item label="工具组">
+        <el-form-item>
+          <template #label>
+            <FieldLabel
+              label="工具组"
+              help="按场景绑定的一组工具；工具组可由关联技能激活，直接工具与工具组可同时绑定。"
+            />
+          </template>
           <el-select
             v-model="form.toolGroupKeys"
             multiple
@@ -589,10 +622,12 @@ const removeMutation = useMutation({
               <span>{{ item.displayName }}</span>
             </el-option>
           </el-select>
-          <div class="hint mt">直接工具与工具组可同时绑定；工具组由绑定的 Skill 激活。</div>
         </el-form-item>
 
-        <el-form-item label="Middleware">
+        <el-form-item>
+          <template #label>
+            <FieldLabel label="中间件" help="在模型调用前后执行横切逻辑，例如上下文保护或运行记录。" />
+          </template>
           <el-select v-model="form.middleware" multiple filterable clearable placeholder="不挂中间件" style="width: 100%">
             <el-option
               v-for="item in middleware ?? []"
@@ -603,7 +638,10 @@ const removeMutation = useMutation({
           </el-select>
         </el-form-item>
 
-        <el-form-item label="Skill">
+        <el-form-item>
+          <template #label>
+            <FieldLabel label="技能" help="为该智能体预加载可复用的操作流程和领域能力。" />
+          </template>
           <el-select v-model="form.skillNames" multiple filterable clearable placeholder="不挂 skill" style="width: 100%">
             <el-option
               v-for="item in skills ?? []"
@@ -614,7 +652,10 @@ const removeMutation = useMutation({
           </el-select>
         </el-form-item>
 
-        <el-form-item label="MCP 服务">
+        <el-form-item>
+          <template #label>
+            <FieldLabel label="外部工具服务" help="绑定通过模型上下文协议接入的外部工具服务。" />
+          </template>
           <el-select v-model="form.mcpNames" multiple filterable clearable placeholder="不挂 MCP" style="width: 100%">
             <el-option
               v-for="item in usableMcp"
@@ -631,7 +672,10 @@ const removeMutation = useMutation({
       <div class="wiz__sec">
         <h3>运行配置</h3>
         <div class="form-2col">
-          <el-form-item label="模型（model-ref）">
+          <el-form-item>
+            <template #label>
+              <FieldLabel label="模型" help="智能体执行推理和工具调用时使用的主模型。" />
+            </template>
             <el-select
               v-model="form.modelRef"
               filterable
@@ -651,20 +695,35 @@ const removeMutation = useMutation({
               </el-option>
             </el-select>
           </el-form-item>
-          <el-form-item label="最大迭代轮数">
+          <el-form-item>
+            <template #label>
+              <FieldLabel label="最大迭代轮数" help="一次任务中允许执行的最大推理与工具调用轮数。" />
+            </template>
             <el-input-number v-model="form.maxIters" :min="1" style="width: 100%" />
           </el-form-item>
         </div>
-        <el-form-item label="运行期权限模式">
+        <el-form-item>
+          <template #label>
+            <FieldLabel
+              label="运行期权限模式"
+              help="工具调用未命中显式规则时采用的默认处理方式；显式拒绝始终优先。"
+            />
+          </template>
           <el-select v-model="form.permissionMode" style="width: 100%">
-            <el-option label="BYPASS（兼容现有行为）" value="BYPASS" />
-            <el-option label="DEFAULT（未命中规则时询问）" value="DEFAULT" />
-            <el-option label="DONT_ASK（无人确认时拒绝）" value="DONT_ASK" />
-            <el-option label="EXPLORE（探索模式）" value="EXPLORE" />
-            <el-option label="ACCEPT_EDITS（编辑模式）" value="ACCEPT_EDITS" />
+            <el-option label="兼容现有行为" value="BYPASS" />
+            <el-option label="未命中规则时询问" value="DEFAULT" />
+            <el-option label="无人确认时拒绝" value="DONT_ASK" />
+            <el-option label="探索模式" value="EXPLORE" />
+            <el-option label="编辑模式" value="ACCEPT_EDITS" />
           </el-select>
         </el-form-item>
-        <el-form-item label="状态存储标记">
+        <el-form-item>
+          <template #label>
+            <FieldLabel
+              label="状态存储"
+              help="开启后会话上下文会持久化，关闭时每次调用都使用全新上下文。"
+            />
+          </template>
           <!--
             下拉而不是输入框：后端只判这一列"非不非空"，值的内容不参与任何逻辑，
             让手输一个字符串既没有意义、又容易让人以为填的是表名。

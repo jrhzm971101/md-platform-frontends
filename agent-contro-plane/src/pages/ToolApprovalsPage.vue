@@ -18,12 +18,15 @@ import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
 import DataPager from '@/components/ui/DataPager.vue';
+import { usePageActive } from '@/lib/usePageActive';
 
 const queryClient = useQueryClient();
+const pageActive = usePageActive();
 const { data, isLoading, isFetching, error, refetch } = useQuery({
   queryKey: queryKeys.toolApprovals,
   queryFn: platformGovernanceApi.listToolApprovals,
-  refetchInterval: 5000,
+  enabled: pageActive,
+  refetchInterval: () => (pageActive.value ? 5_000 : false),
 });
 
 const rows = computed(() => data.value ?? []);

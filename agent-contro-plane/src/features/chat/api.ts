@@ -11,6 +11,7 @@
  * 就是这件事，它是个纯函数，单测在 sseFrames.test.ts。
  */
 import { apiJson, apiResponse, buildUrl } from '@/lib/apiClient';
+import type { AgentOption } from '@/api/controlplane/types';
 import {
   isChatFrameType,
   type ChatFrame,
@@ -135,6 +136,47 @@ export async function streamConfirm(
   );
 }
 
+export interface RunExecutionView {
+  runId: string;
+  agentId: string;
+  userId: string;
+  sessionId: string;
+  status: 'RUNNING' | 'WAITING_APPROVAL' | 'CANCEL_REQUESTED'
+    | 'CANCELLED' | 'FAILED' | 'ORPHANED' | 'DONE';
+  statusReason: string | null;
+  ownerInstance: string;
+  cancelRequestedAtMs: number | null;
+  leaseExpiresAtMs: number | null;
+  terminal: boolean;
+  cancellable: boolean;
+}
+
+/** 请求服务端停止指定 run；返回持久化后的执行状态。 */
+export async function cancelChatRun(
+  agentId: string,
+  runId: string,
+  userId: string,
+  reason = '用户点击停止',
+): Promise<RunExecutionView> {
+  return apiJson<RunExecutionView>(
+    `/api/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(runId)}/cancel`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ userId, reason }),
+    },
+  );
+}
+
+/** 查询一次 run 的当前执行状态，供页面刷新或补偿轮询使用。 */
+export async function fetchRunExecution(
+  agentId: string,
+  runId: string,
+): Promise<RunExecutionView> {
+  return apiJson<RunExecutionView>(
+    `/api/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(runId)}`,
+  );
+}
+
 async function streamSse(
   path: string,
   body: Record<string, unknown>,
@@ -160,7 +202,17 @@ async function streamSse(
     buffer = rest;
     for (const raw of frames) {
       const frame = decodeChatFrame(raw);
-      if (frame) onFrame(frame);
+      if (!frame) continue;
+      onFrame(frame);
+      /*
+       * done 是协议终态。不能继续等 TCP/SSE 连接关闭：
+       * 代理、浏览器或服务端任一层晚关连接，页面都会把 sending 一直挂在 true，
+       * 表现为回答已经结束但输入框仍禁用、停止按钮也找不到可停止的 streaming 消息。
+       */
+      if (frame.type === 'done') {
+        await reader.cancel().catch(() => undefined);
+        return;
+      }
     }
   }
 }
@@ -178,9 +230,11 @@ export interface ChatAgent {
  * 可对话的 agent 列表。
  *
  * <p><b>必须做一次映射，不能直接声明成后端的响应形状</b>：本页打的是
- * {@code GET /api/agents}，控制面重构后它返回的是 {@code AgentRow[]
- * （agentName / agentType + 引用清单 + 是否已装配）}。早先这里直接把它断言成
- * {@code {name, type}}，于是下拉里两项都是 undefined —— 展开下拉时
+ * {@code GET /api/agents/options}，返回轻量 {@code AgentOption[]}
+ * （agentName / agentType + 是否已装配）。早先这里请求分页列表
+ * {@code GET /api/agents}，响应是 {@code {items,total,page,size}}；
+ * 把分页对象当数组调用 {@code rows.map} 会直接抛错。
+ * 更早还曾直接把它断言成 {@code {name, type}}，于是下拉里两项都是 undefined —— 展开下拉时
  * {@code item.type.toLowerCase()} 会当场抛错，页面被错误边界接住变成白屏，
  * 而"自动选中第一个 agent"也一直是静默失效的（name 是 undefined，
  * 路由参数被当成空值丢掉）。
@@ -189,18 +243,21 @@ export interface ChatAgent {
  * 让它自己从 AgentRow 里挖字段，等于每个消费点都要知道一遍后端的列名。
  */
 export async function fetchChatAgents(): Promise<ChatAgent[]> {
-  const rows = await apiJson<Array<{ agentName: string; displayName: string; agentType: string }>>(
-    buildUrl('/api/agents'),
-  );
+  const rows = await apiJson<AgentOption[]>(buildUrl('/api/agents/options'));
+  if (!Array.isArray(rows)) {
+    throw new Error('Agent 选项接口返回的不是数组');
+  }
   // 不在这里按类型过滤：HARNESS 与 REACT 都能被 /api/agents/{id}/chat 调到，
   // 能不能对话由后端 hasAgent 说话，前端多做一次筛选只会让"下拉里没有"变成难查的谜。
   //
   // displayName 用 `|| agentName` 兜底而不是直接用：这一页是"用户随手打开就用"的入口，
   // 数据里的空洞（历史行没回填展示名）不该表现成一个没有名字的下拉项 ——
   // 那会让人以为列表坏了，而不是"这个 agent 少了展示名"。
-  return rows.map((row) => ({
-    name: row.agentName,
-    displayName: row.displayName || row.agentName,
-    type: row.agentType,
-  }));
+  return rows
+    .filter((row) => row.loaded)
+    .map((row) => ({
+      name: row.agentName,
+      displayName: row.displayName || row.agentName,
+      type: row.agentType,
+    }));
 }

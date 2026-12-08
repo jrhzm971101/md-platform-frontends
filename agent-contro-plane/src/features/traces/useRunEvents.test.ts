@@ -30,6 +30,8 @@ const sink = vi.hoisted(() => ({
   emit: null as null | ((event: unknown) => void),
   /** 直播重连时读的游标函数，用来验证续传从「已拿到的位置」开始。 */
   getAfter: null as null | (() => number),
+  /** 模拟 REST 失败；404/405 是终态，不该继续轮询。 */
+  failStatus: null as null | number,
 }));
 
 vi.mock('./api', () => ({
@@ -39,6 +41,12 @@ vi.mock('./api', () => ({
   ) => {
     const { limit = 100, after, before } = options;
     sink.calls.push({ limit, after, before });
+    if (sink.failStatus !== null) {
+      throw Object.assign(new Error(`请求失败 (${sink.failStatus})`), {
+        name: 'ApiError',
+        status: sink.failStatus,
+      });
+    }
     const size = sink.all.length;
     let from = 0;
     let to = size;
@@ -109,11 +117,12 @@ let runSeq = 0;
  * 脱离组件调用会走 Vue 的「没有活动实例」告警分支。顺带每个用例换一个 runId，
  * 免得上一个用例的残留状态混进来。
  */
-function mountRun(events: TraceEvent[]): void {
+function mountRun(events: TraceEvent[], failStatus: number | null = null): void {
   sink.calls.length = 0;
   sink.all = events;
   sink.emit = null;
   sink.getAfter = null;
+  sink.failStatus = failStatus;
   api = null;
   runSeq += 1;
   const Host = defineComponent({
@@ -192,5 +201,16 @@ describe('useRunEvents 的取数方向', () => {
     sink.emit!(ev(151));
     await until(() => api!.events.value.length === 152);
     expect(api!.events.value.map((event) => event.seq).slice(-2)).toEqual([151, 152]);
+  });
+
+  it('run 不存在时只请求一次，不继续补齐或建立直播流', async () => {
+    mountRun([], 404);
+
+    await until(() => api!.error.value !== null);
+    await new Promise((resolve) => window.setTimeout(resolve, 1_100));
+
+    expect(sink.calls).toEqual([{ limit: 100, after: 0 }]);
+    expect(api!.error.value).toContain('404');
+    expect(sink.emit).toBeNull();
   });
 });

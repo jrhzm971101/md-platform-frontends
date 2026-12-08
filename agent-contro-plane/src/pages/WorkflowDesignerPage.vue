@@ -75,6 +75,7 @@ import AppNote from '@/components/ui/AppNote.vue';
 import JsonBlock from '@/components/ui/JsonBlock.vue';
 import VersionsPanel from '@/components/controlplane/VersionsPanel.vue';
 import DataPager from '@/components/ui/DataPager.vue';
+import FieldLabel from '@/components/ui/FieldLabel.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -1180,7 +1181,13 @@ watch(
             <!-- ---------- 选中节点的配置 ---------- -->
             <PaneCard v-if="selectedNode" title="节点配置">
               <el-form label-position="top">
-                <el-form-item label="节点 key">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="节点标识"
+                      help="节点在连线和分支表达式中使用的稳定标识；修改后相关连线会同步更新。"
+                    />
+                  </template>
                   <el-input
                     v-model="keyDraft"
                     class="mono"
@@ -1189,14 +1196,20 @@ watch(
                   />
                 </el-form-item>
 
-                <el-form-item label="说明">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel label="节点说明" help="用业务语言描述这一步执行什么操作。" />
+                  </template>
                   <el-input v-model="selectedNode.label" placeholder="这一步做什么" />
                 </el-form-item>
 
                 <el-form-item v-if="selectedNode.type === 'agent'">
                   <template #label>
                     <span class="row">
-                      <span>目标 agent</span>
+                      <FieldLabel
+                        label="目标智能体"
+                        help="该节点实际调用哪个已发布的智能体。"
+                      />
                       <!--
                         这个节点只是"引用"了某个 agent，真正的配置在它自己的详情页。
                         没有这个入口时的动作是：记住下拉里那个名字 → 侧栏翻到 Agents/Harness
@@ -1214,7 +1227,7 @@ watch(
                   <el-select
                     v-model="selectedNode.agentId"
                     filterable
-                    placeholder="选一个已装配的 agent"
+                    placeholder="选择一个已装配的智能体"
                     style="width: 100%"
                   >
                     <el-option
@@ -1227,7 +1240,13 @@ watch(
                 </el-form-item>
 
                 <template v-if="selectedNode.type === 'condition'">
-                  <el-form-item label="分支表达式">
+                  <el-form-item>
+                    <template #label>
+                      <FieldLabel
+                        label="分支表达式"
+                        help="结果为真时走条件分支；表达式不能执行修改数据的操作。"
+                      />
+                    </template>
                     <el-input
                       v-model="selectedNode.condition"
                       type="textarea"
@@ -1237,7 +1256,13 @@ watch(
                     />
                   </el-form-item>
 
-                  <el-form-item label="出边">
+                  <el-form-item>
+                    <template #label>
+                      <FieldLabel
+                        label="出边"
+                        help="当前条件节点连接出去的后续分支及其触发条件。"
+                      />
+                    </template>
                     <ol v-if="outEdgesOf(selectedNode.key).length > 0" class="olist">
                       <li
                         v-for="(edge, index) in outEdgesOf(selectedNode.key)"
@@ -1258,12 +1283,15 @@ watch(
                   </el-form-item>
                 </template>
 
-                <el-form-item
-                  v-if="selectedNode.type === 'join' && selectedNode.join"
-                  label="汇合模式"
-                >
+                <el-form-item v-if="selectedNode.type === 'join' && selectedNode.join">
+                  <template #label>
+                    <FieldLabel
+                      label="汇合模式"
+                      help="多个前序节点如何汇总到当前节点；全部到齐表示每个依赖分支都完成后才继续。"
+                    />
+                  </template>
                   <el-select v-model="selectedNode.join.mode" style="width: 100%">
-                    <el-option label="全部到齐（all）" value="all" />
+                    <el-option label="全部到齐" value="all" />
                   </el-select>
                 </el-form-item>
 
@@ -1277,7 +1305,10 @@ watch(
             <PaneCard title="连线">
               <el-form label-position="top">
                 <div class="f2">
-                  <el-form-item label="从">
+                  <el-form-item>
+                    <template #label>
+                      <FieldLabel label="起点" help="新连线的起始节点。" />
+                    </template>
                     <el-select
                       v-model="newEdge.from"
                       filterable
@@ -1292,7 +1323,10 @@ watch(
                       />
                     </el-select>
                   </el-form-item>
-                  <el-form-item label="到">
+                  <el-form-item>
+                    <template #label>
+                      <FieldLabel label="终点" help="新连线指向的目标节点。" />
+                    </template>
                     <el-select v-model="newEdge.to" filterable placeholder="终点" style="width: 100%">
                       <el-option
                         v-for="node in draft.nodes"
@@ -1304,7 +1338,13 @@ watch(
                   </el-form-item>
                 </div>
 
-                <el-form-item label="边上的条件（可空）">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="连线条件"
+                      help="可选条件；只有表达式结果为真时才沿这条边继续执行。"
+                    />
+                  </template>
                   <el-input
                     v-model="newEdge.condition"
                     class="mono"
@@ -1486,7 +1526,10 @@ watch(
 
           <PaneCard title="发布">
             <el-form label-position="top">
-              <el-form-item label="变更说明">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel label="变更说明" help="记录本次发布相对上一版本的主要变化，写入版本历史。" />
+                </template>
                 <el-input v-model="changeNote" placeholder="例如 加上飞书通知节点" />
               </el-form-item>
             </el-form>
@@ -1506,16 +1549,28 @@ watch(
     <!-- ==================== 运行 ==================== -->
     <el-dialog v-model="runDialog" title="运行一次" width="620px" destroy-on-close>
       <el-form label-position="top">
-        <el-form-item label="输入（一个 JSON 对象）">
+        <el-form-item>
+          <template #label>
+            <FieldLabel
+              label="运行输入"
+              help="以结构化数据对象填写本次运行参数；字段名由工作流节点表达式读取。"
+            />
+          </template>
           <el-input v-model="runInput" type="textarea" :rows="6" class="mono" />
           <div v-if="runInputProblem" class="hint err mt">{{ runInputProblem }}</div>
         </el-form-item>
 
         <div class="f2">
-          <el-form-item label="userId（可选）">
+          <el-form-item>
+            <template #label>
+              <FieldLabel label="用户标识" help="可选。用于把本次运行归属到指定平台用户。" />
+            </template>
             <el-input v-model="runUser" placeholder="可选" />
           </el-form-item>
-          <el-form-item label="触发来源">
+          <el-form-item>
+            <template #label>
+              <FieldLabel label="触发来源" help="可选。记录本次运行由哪个页面、系统或流程发起。" />
+            </template>
             <el-input v-model="runNote" placeholder="页面运行" />
           </el-form-item>
         </div>

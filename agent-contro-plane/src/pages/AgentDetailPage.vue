@@ -56,6 +56,7 @@ import type {
 } from '@/api/controlplane/types';
 import { notifyFailure, notifyPublish, notifySuccess } from '@/features/controlplane/feedback';
 import { editableCopy } from '@/lib/clone';
+import { createDefaultHarnessMemory } from '@/lib/harnessMemory';
 import { STATE_STORE_OPTIONS, normalizeStateStore } from '@/lib/stateStore';
 import { queryKeys } from '@/lib/queryKeys';
 import {
@@ -77,8 +78,11 @@ import AppCard from '@/components/ui/AppCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
+import FieldHelp from '@/components/ui/FieldHelp.vue';
+import FieldLabel from '@/components/ui/FieldLabel.vue';
 import TriStateSelect from '@/components/ui/TriStateSelect.vue';
-import JsonField from '@/components/ui/JsonField.vue';
+import HarnessContextAdvancedDialog from '@/components/controlplane/HarnessContextAdvancedDialog.vue';
+import HarnessSkillManageDialog from '@/components/controlplane/HarnessSkillManageDialog.vue';
 import VersionsPanel from '@/components/controlplane/VersionsPanel.vue';
 
 const props = defineProps<{ agentId: string }>();
@@ -118,7 +122,13 @@ function toDraft(value: AgentDefinitionBundle): AgentDefinitionBundle {
   const copy = editableCopy(value);
   if (copy.runtime) {
     copy.runtime.stateStore = normalizeStateStore(copy.runtime.stateStore);
+    // 旧版本快照可能没有这次新增的列；按数据库默认值显示，避免保存前出现空下拉。
+    copy.runtime.contextPolicyMode ??= 'DEFAULT';
+    if (copy.agent.agentType === 'HARNESS' && copy.runtime.contextPolicyMode === 'OFF') {
+      copy.runtime.contextPolicyMode = 'DEFAULT';
+    }
   }
+  if (copy.memory) copy.memory.memoryFlushMode ??= 'THROTTLED';
   copy.toolGroupKeys ??= [];
   return copy;
 }
@@ -146,8 +156,8 @@ const isHarness = computed(() => draft.value?.agent.agentType === 'HARNESS');
  */
 const backTarget = computed(() =>
   route.name === 'harness-detail'
-    ? { path: '/harness', label: '返回 Harness 工作台' }
-    : { path: '/agents', label: '返回 Agents' },
+    ? { path: '/harness', label: '返回编排工作台' }
+    : { path: '/agents', label: '返回智能体列表' },
 );
 /**
  * 相关页面 —— 这一条 agent 在别处留下的东西。
@@ -194,6 +204,19 @@ const rt = computed(() => draft.value?.runtime ?? null);
 const ws = computed(() => draft.value?.workspace ?? null);
 const mm = computed(() => draft.value?.memory ?? null);
 const ref0 = computed(() => draft.value?.ref ?? null);
+
+function enableHarnessMemoryConfig() {
+  if (!draft.value || !isHarness.value) return;
+  draft.value.memory = createDefaultHarnessMemory(draft.value.agent.agentName);
+}
+
+// 间隔只对 THROTTLED 有意义，切换模式时清掉旧值，避免保存一个无效组合。
+watch(
+  () => mm.value?.memoryFlushMode,
+  (mode) => {
+    if (mm.value && mode !== 'THROTTLED') mm.value.memoryFlushIntervalMs = null;
+  },
+);
 
 // ==================== 可选引用项 ====================
 
@@ -242,13 +265,22 @@ interface RefGroupMeta {
 }
 
 const REF_GROUPS: RefGroupMeta[] = [
-  { kind: 'prompt', title: 'Prompt', link: promptsLink() },
+  { kind: 'prompt', title: '提示词', link: promptsLink() },
   { kind: 'tools', title: '工具', link: toolsLink() },
   { kind: 'toolGroups', title: '工具组', link: '/tool-groups' },
-  { kind: 'middleware', title: 'Middleware', link: middlewareLink() },
-  { kind: 'skills', title: 'Skill', link: skillsLink() },
-  { kind: 'mcp', title: 'MCP 服务', link: mcpLink() },
+  { kind: 'middleware', title: '中间件', link: middlewareLink() },
+  { kind: 'skills', title: '技能', link: skillsLink() },
+  { kind: 'mcp', title: '外部工具服务', link: mcpLink() },
 ];
+
+const REF_GROUP_HELP: Record<RefKind, string> = {
+  prompt: '选择智能体启动时注入的系统提示词。',
+  tools: '直接授予该智能体调用的工具；实际执行仍受权限规则约束。',
+  toolGroups: '按场景绑定一组工具，工具组可由关联技能激活。',
+  middleware: '在模型调用前后执行横跨多个步骤的通用逻辑。',
+  skills: '为该智能体预加载可复用的操作流程和领域能力。',
+  mcp: '绑定通过模型上下文协议接入的外部工具服务。',
+};
 
 function refValues(kind: RefKind): string[] {
   if (kind === 'toolGroups') return draft.value?.toolGroupKeys ?? [];
@@ -370,45 +402,153 @@ const activeRefOptions = computed<RefOption[]>(() => {
  */
 type TriStateKey<T> = { [K in keyof T]-?: T[K] extends TriState ? K : never }[keyof T];
 
-const runtimeToggles: Array<{ key: TriStateKey<AgentRuntimeEntity>; label: string; hint?: string }> = [
-  { key: 'checkRunning', label: 'check-running', hint: '工具调用前的运行态检查' },
-  { key: 'stopOnReject', label: 'stop-on-reject', hint: '权限被拒时是否终止本轮' },
-  { key: 'enableMetaTool', label: 'enable-meta-tool' },
-  { key: 'enableTaskList', label: 'enable-task-list' },
-  { key: 'enablePendingToolRecovery', label: 'enable-pending-tool-recovery' },
-  { key: 'longTermMemoryAsync', label: 'long-term-memory-async' },
+const runtimeToggles: Array<{
+  key: TriStateKey<AgentRuntimeEntity>;
+  label: string;
+  description: string;
+}> = [
+  {
+    key: 'checkRunning',
+    label: '运行状态检查',
+    description: '调用工具前检查智能体是否仍处于可执行状态',
+  },
+  {
+    key: 'stopOnReject',
+    label: '权限拒绝后停止',
+    description: '工具调用被权限拒绝时结束本轮执行',
+  },
+  {
+    key: 'enableMetaTool',
+    label: '工具检索与切换',
+    description: '允许模型通过元工具查找并激活可用工具',
+  },
+  {
+    key: 'enableTaskList',
+    label: '任务列表',
+    description: '允许模型创建和维护多步骤任务清单',
+  },
+  {
+    key: 'enablePendingToolRecovery',
+    label: '待处理工具恢复',
+    description: '恢复此前中断或尚未完成的异步工具调用',
+  },
 ];
 
-const compactionToggles: Array<{ key: TriStateKey<AgentMemoryEntity>; label: string }> = [
-  { key: 'flushBeforeCompact', label: 'flush-before-compact' },
-  { key: 'offloadBeforeCompact', label: 'offload-before-compact' },
-  { key: 'evictDisabled', label: 'evict-disabled' },
+const compactionToggles: Array<{
+  key: TriStateKey<AgentMemoryEntity>;
+  label: string;
+  description: string;
+}> = [
+  {
+    key: 'flushBeforeCompact',
+    label: '压缩前写入记忆',
+    description: '上下文即将压缩时，先把当前会话中值得长期保留的信息写入记忆。',
+  },
 ];
 
-/** 13 个能力裁剪开关。它们全部属于 harness 链，REACT 上配了不生效（校验会拒）。 */
-const workspaceToggles: Array<{ key: TriStateKey<AgentWorkspaceEntity>; label: string }> = [
-  { key: 'useLegacyXmlWorkspaceContext', label: 'use-legacy-xml-workspace-context' },
-  { key: 'agentTracingLogEnabled', label: 'agent-tracing-log-enabled' },
-  { key: 'enablePlanMode', label: 'enable-plan-mode' },
-  { key: 'planModeAllowShell', label: 'plan-mode-allow-shell' },
-  { key: 'skillsEnabled', label: 'skills-enabled' },
-  { key: 'skillManageToolEnabled', label: 'skill-manage-tool-enabled' },
-  { key: 'disableFilesystemTools', label: 'disable-filesystem-tools' },
-  { key: 'disableShellTool', label: 'disable-shell-tool' },
-  { key: 'disableMemoryTools', label: 'disable-memory-tools' },
-  { key: 'disableMemoryHooks', label: 'disable-memory-hooks' },
-  { key: 'disableTranscript', label: 'disable-transcript' },
-  { key: 'disableSessionPersistence', label: 'disable-session-persistence' },
-  { key: 'disableWorkspaceContext', label: 'disable-workspace-context' },
-  { key: 'disableAtPathExpansion', label: 'disable-at-path-expansion' },
-  { key: 'disableSubagents', label: 'disable-subagents' },
-  { key: 'disableDynamicSubagents', label: 'disable-dynamic-subagents' },
-  { key: 'disableDynamicSkills', label: 'disable-dynamic-skills' },
-  { key: 'disableDefaultWorkspaceSkills', label: 'disable-default-workspace-skills' },
-  { key: 'disableToolsConfig', label: 'disable-tools-config' },
+/** 工作区能力开关。它们全部属于编排型智能体，能力型智能体配置后也不会生效。 */
+const workspaceToggles: Array<{
+  key: TriStateKey<AgentWorkspaceEntity>;
+  label: string;
+  description: string;
+}> = [
+  {
+    key: 'useLegacyXmlWorkspaceContext',
+    label: '旧版工作区上下文',
+    description: '使用旧版结构化格式注入工作区上下文，仅用于兼容历史行为。',
+  },
+  {
+    key: 'agentTracingLogEnabled',
+    label: '智能体链路日志',
+    description: '记录智能体运行链路的详细日志，便于排查执行过程。',
+  },
+  {
+    key: 'enablePlanMode',
+    label: '计划模式',
+    description: '允许智能体先生成计划，再按计划执行多步骤任务。',
+  },
+  {
+    key: 'planModeAllowShell',
+    label: '计划模式命令权限',
+    description: '允许计划模式中的步骤调用命令执行工具。',
+  },
+  {
+    key: 'skillsEnabled',
+    label: '启用技能',
+    description: '允许该智能体加载和使用已绑定的技能。',
+  },
+  {
+    key: 'skillManageToolEnabled',
+    label: '技能管理工具',
+    description: '允许智能体通过工具创建、整理和维护技能。',
+  },
+  {
+    key: 'disableFilesystemTools',
+    label: '禁用文件系统工具',
+    description: '关闭读取、写入和浏览工作区文件的能力。',
+  },
+  {
+    key: 'disableShellTool',
+    label: '禁用命令执行工具',
+    description: '关闭在工作区中执行系统命令的能力。',
+  },
+  {
+    key: 'disableMemoryTools',
+    label: '禁用记忆工具',
+    description: '关闭智能体主动检索和保存长期记忆的工具。',
+  },
+  {
+    key: 'disableMemoryHooks',
+    label: '禁用记忆钩子',
+    description: '关闭会话过程中的自动记忆写入和整理钩子。',
+  },
+  {
+    key: 'disableTranscript',
+    label: '禁用对话记录',
+    description: '关闭完整对话记录的持久化。',
+  },
+  {
+    key: 'disableSessionPersistence',
+    label: '禁用会话持久化',
+    description: '关闭会话状态落库，刷新或重启后无法继续原会话。',
+  },
+  {
+    key: 'disableWorkspaceContext',
+    label: '禁用工作区上下文',
+    description: '不再把工作区文件和环境信息注入模型上下文。',
+  },
+  {
+    key: 'disableAtPathExpansion',
+    label: '禁用路径引用展开',
+    description: '禁止在消息中通过 @ 路径自动读取并展开文件内容。',
+  },
+  {
+    key: 'disableSubagents',
+    label: '禁用子智能体',
+    description: '关闭当前编排型智能体调用子智能体的能力。',
+  },
+  {
+    key: 'disableDynamicSubagents',
+    label: '禁用动态子智能体',
+    description: '禁止在运行时动态创建或发现子智能体。',
+  },
+  {
+    key: 'disableDynamicSkills',
+    label: '禁用动态技能',
+    description: '禁止在运行时动态加载新的技能。',
+  },
+  {
+    key: 'disableToolsConfig',
+    label: '禁用工具配置能力',
+    description: '关闭智能体在运行时调整工具配置的能力。',
+  },
   // 强制子 agent 同步执行：编排型 agent 常常"必须等子 agent 结果回来才能继续"，
   // 而框架默认让模型自己填 timeout_seconds（还可能同步超时后自动转后台），不可控。
-  { key: 'subagentForceSync', label: 'subagent-force-sync' },
+  {
+    key: 'subagentForceSync',
+    label: '强制子智能体同步执行',
+    description: '父智能体必须等待子智能体结果返回后才能继续。',
+  },
 ];
 
 /**
@@ -418,20 +558,25 @@ const workspaceToggles: Array<{ key: TriStateKey<AgentWorkspaceEntity>; label: s
  * 渲染位置也换到「运行时」页 —— 之前它们落在 HARNESS 专有的「工作区」页里，
  * 而那一页对 REACT 是整体隐藏的，结果是这三项在页面上根本改不到（后端认、装配读、页面没有入口）。
  */
-const reactOnlySkillToggles: Array<{ key: TriStateKey<AgentRuntimeEntity>; label: string }> = [
-  { key: 'dynamicSkillsEnabled', label: 'dynamic-skills-enabled' },
-  { key: 'skillCodeExecutionEnabled', label: 'skill-code-execution-enabled' },
+const reactOnlySkillToggles: Array<{
+  key: TriStateKey<AgentRuntimeEntity>;
+  label: string;
+  description: string;
+}> = [
+  {
+    key: 'dynamicSkillsEnabled',
+    label: '动态技能',
+    description: '允许智能体在运行时加载和启用技能',
+  },
+  {
+    key: 'skillCodeExecutionEnabled',
+    label: '技能代码执行',
+    description: '允许技能在受控目录中执行代码',
+  },
 ];
 
-const JSON_FIELDS: Array<{ key: string; label: string; hint: string }> = [
-  { key: 'generateOptions', label: 'generate-options', hint: 'GenerateOptions' },
-  { key: 'modelExecutionConfig', label: 'model-execution-config', hint: 'ModelExecutionConfig' },
-  { key: 'toolExecutionConfig', label: 'tool-execution-config', hint: 'ToolExecutionConfig' },
-  { key: 'retrieveConfig', label: 'retrieve-config', hint: 'RetrieveConfig' },
-  { key: 'permission', label: 'permission', hint: 'PermissionContextState' },
-];
 /**
- * 三态开关与 JSON 列的通用存取。
+ * 三态开关的通用存取。
  *
  * 清单本身用 TriStateKey 做了编译期收窄（见上），但存取这里刻意用 string 索引：
  * 模板里对一个"联合键"赋值时 TS 会把写入类型收成 never，为了绕开它写一堆断言
@@ -448,25 +593,81 @@ function setToggle(host: object | null | undefined, key: string, value: TriState
 }
 
 
-function jsonValue(host: object | null | undefined, key: string): Record<string, unknown> | null {
-  const value = (host as Record<string, unknown> | null | undefined)?.[key];
-  return (value as Record<string, unknown> | null) ?? null;
+const advancedContextOpen = ref(false);
+const skillManageOpen = ref(false);
+const workspaceAdvancedOpen = ref(false);
+
+const contextPolicyIsCustom = computed(() => rt.value?.contextPolicyMode === 'CUSTOM');
+
+function openHarnessMemoryAdvanced() {
+  activeTab.value = 'memory';
 }
 
-function setJson(host: object | null | undefined, key: string, value: Record<string, unknown> | null) {
-  if (!host) return;
-  (host as Record<string, unknown>)[key] = value;
+function enableContextCustomMode() {
+  if (rt.value) rt.value.contextPolicyMode = 'CUSTOM';
 }
 
-/** 五列 JSON 各自的解析状态。任一列在编辑中语法不合法时禁止保存。 */
-const jsonValid = ref<Record<string, boolean>>({});
-const jsonAllValid = computed(() => Object.values(jsonValid.value).every(Boolean));
+function memoryFlushModeLabel(mode: AgentMemoryEntity['memoryFlushMode']): string {
+  if (mode === 'ALWAYS') return '每次调用';
+  if (mode === 'THROTTLED') return '按间隔节流';
+  if (mode === 'COMPACTION_ONLY') return '仅压缩前';
+  return '未设置';
+}
+
+function countConfigured(values: unknown[]): number {
+  return values.filter((value) => {
+    if (value === null || value === undefined || value === '') return false;
+    if (Array.isArray(value)) return value.length > 0;
+    if (typeof value === 'object') return Object.keys(value).length > 0;
+    return true;
+  }).length;
+}
+
+const contextAdvancedCount = computed(() => {
+  if (!mm.value) return 0;
+  return [mm.value.truncateArgs, mm.value.prune].filter(
+    (value) => value && Object.keys(value).length > 0,
+  ).length;
+});
+
+const skillManageCount = computed(() => {
+  const value = ws.value?.skillManageConfig;
+  return value ? Object.keys(value).length : 0;
+});
+
+const workspaceAdvancedCount = computed(() => {
+  const value = ws.value;
+  if (!value) return 0;
+  return countConfigured([
+    value.planFileDirectory,
+    value.additionalContextFiles,
+    value.environment,
+    value.environmentMemory,
+    value.skillManageConfig,
+    value.subagentSyncTimeoutSeconds,
+    ...workspaceToggles.map((item) => toggleValue(value, item.key)),
+  ]);
+});
+
+function applyContextAdvanced(value: {
+  truncateArgs: Record<string, unknown> | null;
+  prune: Record<string, unknown> | null;
+}) {
+  if (!mm.value) return;
+  mm.value.truncateArgs = value.truncateArgs;
+  mm.value.prune = value.prune;
+}
+
+function applySkillManageAdvanced(value: Record<string, unknown> | null) {
+  if (!ws.value) return;
+  ws.value.skillManageConfig = value;
+}
 
 /**
  * 身份域的必填项。
  *
- * <p>displayName 是必填（后端 validateAgentContent 也拦），而它不在 jsonAllValid 的覆盖面里 ——
- * 少了这一条，用户会以为"页面没报错 = 能保存"，然后在最后一次往返上吃到一句后端 400。
+ * <p>displayName 是必填（后端 validateAgentContent 也拦）。保存前先在页面上拦住，
+ * 避免最后一次往返才吃到一句后端 400。
  *
  * <p>保存与发布共用同一道闸：发布本来就会先保存（见 publishMutation 的注释），
  * 让两个按钮的判断不一致，只会制造"点保存不报错、点发布才报错"这种看起来像 bug 的现象。
@@ -517,10 +718,17 @@ function blankSubAgent(sortOrder: number): AgentSubAgentEntity {
     remoteContextAttributes: null,
   };
 }
-
 function addSubAgent() {
   const rows = draft.value?.subAgents ?? [];
   draft.value!.subAgents = [...rows, blankSubAgent(rows.length)];
+}
+
+const expandedSubAgents = ref<number[]>([]);
+
+function toggleSubAgentAdvanced(index: number) {
+  expandedSubAgents.value = expandedSubAgents.value.includes(index)
+    ? expandedSubAgents.value.filter((item) => item !== index)
+    : [...expandedSubAgents.value, index];
 }
 
 function removeSubAgent(index: number) {
@@ -528,6 +736,7 @@ function removeSubAgent(index: number) {
   rows.splice(index, 1);
   // sortOrder 重排：它决定 harness 呈现给模型的先后，空洞会让顺序变得不可预期
   draft.value!.subAgents = rows.map((row, i) => ({ ...row, sortOrder: i }));
+  expandedSubAgents.value = [];
 }
 
 function moveSubAgent(index: number, delta: number) {
@@ -536,6 +745,7 @@ function moveSubAgent(index: number, delta: number) {
   if (target < 0 || target >= rows.length) return;
   [rows[index], rows[target]] = [rows[target], rows[index]];
   draft.value!.subAgents = rows.map((row, i) => ({ ...row, sortOrder: i }));
+  expandedSubAgents.value = [];
 }
 
 // ==================== 版本 ====================
@@ -616,11 +826,17 @@ const busy = computed(
 );
 
 function permissionModeLabel(value: string | null | undefined): string {
-  if (value === 'DEFAULT') return 'DEFAULT · 未命中规则时询问';
-  if (value === 'DONT_ASK') return 'DONT_ASK · 无法询问时拒绝';
-  if (value === 'EXPLORE') return 'EXPLORE · 探索模式';
-  if (value === 'ACCEPT_EDITS') return 'ACCEPT_EDITS · 编辑模式';
-  return 'BYPASS · 兼容现有行为';
+  if (value === 'DEFAULT') return '未命中规则时询问';
+  if (value === 'DONT_ASK') return '无法询问时拒绝';
+  if (value === 'EXPLORE') return '探索模式';
+  if (value === 'ACCEPT_EDITS') return '编辑模式';
+  return '兼容现有行为';
+}
+
+function agentTypeLabel(value: string): string {
+  if (value === 'HARNESS') return '编排型智能体';
+  if (value === 'REACT' || value === 'CAPABILITY') return '能力型智能体';
+  return '智能体';
 }
 
 function permissionBehaviorLabel(value: string): string {
@@ -710,7 +926,7 @@ async function confirmRollback(version: number) {
   <div class="row breadcrumb">
     <el-button size="small" @click="router.push(backTarget.path)">← {{ backTarget.label }}</el-button>
     <span class="hint">/</span>
-    <span class="hint">{{ draft?.agent.displayName || 'Agent 详情' }}</span>
+    <span class="hint">{{ agentId }}</span>
   </div>
 
   <div v-if="isLoading" class="loading">加载中…</div>
@@ -726,9 +942,13 @@ async function confirmRollback(version: number) {
     <PageHeader :title="draft.agent.displayName">
       <template #meta>
         <div class="row badges">
-          <AppBadge :variant="isHarness ? 'harness' : 'react'">{{ draft.agent.agentType }}</AppBadge>
+          <AppBadge :variant="isHarness ? 'harness' : 'react'">
+            {{ agentTypeLabel(draft.agent.agentType) }}
+          </AppBadge>
           <AppBadge :variant="statusTone()">{{ statusText() }}</AppBadge>
           <span class="hint mono">v{{ draft.agent.version ?? 1 }}</span>
+          <!-- agent-name 降为次要索引：路由、子 agent 引用、channel 兜底、run 记录里出现的都是它 -->
+          <span class="hint mono">{{ draft.agent.agentName }}</span>
         </div>
       </template>
       <template #actions>
@@ -741,7 +961,7 @@ async function confirmRollback(version: number) {
         <el-button
           type="primary"
           :loading="busy"
-          :disabled="!jsonAllValid || identityProblems.length > 0"
+          :disabled="identityProblems.length > 0"
           @click="publishMutation.mutate()"
         >
           发布
@@ -776,10 +996,6 @@ async function confirmRollback(version: number) {
       </template>
     </PageHeader>
 
-    <AppNote v-if="!jsonAllValid" tone="warn" class="mb">
-      部分 JSON 格式不正确，修正后才能保存。
-    </AppNote>
-
     <AppNote v-if="identityProblems.length > 0" tone="warn" class="mb">
       {{ identityProblems.join('；') }}（在「身份」页补上）
     </AppNote>
@@ -789,23 +1005,52 @@ async function confirmRollback(version: number) {
       <el-tab-pane label="身份" name="identity">
         <PaneCard title="基本信息">
           <el-form label-position="top">
-            <el-form-item label="类型">
-              <el-input :model-value="draft.agent.agentType" disabled class="mono" />
-            </el-form-item>
+            <div class="f2">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel
+                    label="唯一标识"
+                    help="智能体的稳定系统标识，发布后不可修改，也是接口与状态表使用的名称。"
+                  />
+                </template>
+                <el-input :model-value="draft.agent.agentName" disabled class="mono" />
+              </el-form-item>
+              <el-form-item>
+                <template #label>
+                  <FieldLabel
+                    label="类型"
+                    help="能力型使用轻量上下文守卫；编排型使用工作区、压缩、记忆和子智能体能力。"
+                  />
+                </template>
+                <el-input :model-value="agentTypeLabel(draft.agent.agentType)" disabled />
+              </el-form-item>
+            </div>
 
-            <el-form-item label="显示名" required>
+            <el-form-item>
+              <template #label>
+                <FieldLabel label="显示名" help="在列表、对话页和其他选择器中展示的名称。" />
+              </template>
               <el-input v-model="draft.agent.displayName" placeholder="例如 企微报表助手" />
             </el-form-item>
 
-            <el-form-item label="描述">
+            <el-form-item>
+              <template #label>
+                <FieldLabel label="描述" help="说明智能体的业务用途、输入输出和使用边界。" />
+              </template>
               <el-input v-model="draft.agent.description" placeholder="请输入说明" />
             </el-form-item>
 
             <div class="f2">
-              <el-form-item label="能力分组">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel label="能力分组" help="用于在智能体列表中按业务域归类。" />
+                </template>
                 <el-input v-model="draft.agent.category" placeholder="例如 运维 / 企微" />
               </el-form-item>
-              <el-form-item label="业务标签">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel label="业务标签" help="用于筛选和检索智能体的业务标签。" />
+                </template>
                 <el-select
                   v-model="draft.agent.bizTags"
                   multiple
@@ -821,7 +1066,13 @@ async function confirmRollback(version: number) {
               </el-form-item>
             </div>
 
-            <el-form-item label="启用状态">
+            <el-form-item>
+              <template #label>
+                <FieldLabel
+                  label="参与装配"
+                  help="停用后该智能体不会出现在可调用列表中，也不能被其他智能体引用。"
+                />
+              </template>
               <el-switch v-model="draft.agent.enabled" active-text="启用" inactive-text="停用" />
             </el-form-item>
           </el-form>
@@ -830,7 +1081,7 @@ async function confirmRollback(version: number) {
 
       <!-- ============ 引用 ============ -->
       <el-tab-pane label="引用" name="refs">
-        <PaneCard title="能力引用">
+        <PaneCard title="引用关系">
           <template v-if="ref0">
             <div class="refs">
               <button
@@ -851,6 +1102,9 @@ async function confirmRollback(version: number) {
               </button>
             </div>
 
+            <AppNote v-if="ref0.knowledges?.length" class="mt" tone="warn">
+              存在已废弃的 <b>knowledges</b> 引用，装配时不会生效。
+            </AppNote>
           </template>
           <EmptyState v-else title="这条 agent 没有引用行" />
         </PaneCard>
@@ -860,67 +1114,181 @@ async function confirmRollback(version: number) {
         <div class="stack">
           <PaneCard title="模型与迭代">
             <el-form v-if="rt" label-position="top">
-              <div class="f2">
-                <el-form-item label="主模型（model-ref）">
-                  <el-select
-                    v-model="rt.modelRef"
-                    filterable
-                    clearable
-                    placeholder="未设置"
-                    style="width: 100%"
+              <el-form-item>
+                <template #label>
+                  <FieldLabel
+                    label="主模型"
+                    help="负责主要推理和工具调用的模型；未设置时使用平台为智能体选择的默认模型。"
+                  />
+                </template>
+                <el-select
+                  v-model="rt.modelRef"
+                  filterable
+                  clearable
+                  placeholder="未设置"
+                  style="width: 100%"
+                >
+                  <el-option
+                    v-for="item in modelOptionsFor(rt.modelRef)"
+                    :key="item.value"
+                    :label="item.label"
+                    :value="item.value"
+                    :disabled="item.disabled"
                   >
-                    <el-option
-                      v-for="item in modelOptionsFor(rt.modelRef)"
-                      :key="item.value"
-                      :label="item.label"
-                      :value="item.value"
-                      :disabled="item.disabled"
-                    />
-                  </el-select>
-                </el-form-item>
-                <el-form-item label="兜底模型（fallback-model-ref）">
-                  <el-select
-                    v-model="rt.fallbackModelRef"
-                    filterable
-                    clearable
-                    placeholder="未设置"
-                    style="width: 100%"
-                  >
-                    <el-option
-                      v-for="item in modelOptionsFor(rt.fallbackModelRef)"
-                      :key="item.value"
-                      :label="item.label"
-                      :value="item.value"
-                      :disabled="item.disabled"
-                    />
-                  </el-select>
-                </el-form-item>
-              </div>
-              <div class="f3">
-                <el-form-item label="reasoning-effort">
-                  <el-select v-model="rt.reasoningEffort" clearable placeholder="未设置" style="width: 100%">
-                    <el-option label="low" value="low" />
-                    <el-option label="medium" value="medium" />
-                    <el-option label="high" value="high" />
-                  </el-select>
-                </el-form-item>
-                <el-form-item label="最大迭代轮数">
-                  <el-input-number v-model="rt.maxIters" :min="1" style="width: 100%" />
-                </el-form-item>
-                <el-form-item label="最大重试次数">
-                  <el-input-number v-model="rt.maxRetries" :min="0" style="width: 100%" />
-                </el-form-item>
-              </div>
-              <el-form-item label="最大上下文 token（HARNESS 用）">
-                <el-input-number v-model="rt.maxContextTokens" :min="0" :step="1000" style="width: 100%" />
+                    <span>{{ item.label }}</span>
+                    <span class="hint mono" style="float: right">{{ item.note }}</span>
+                  </el-option>
+                </el-select>
               </el-form-item>
+              <el-form-item>
+                <template #label>
+                  <FieldLabel
+                    label="上下文策略"
+                    help="平台默认使用内置保护策略；自定义覆盖允许单独设置上下文预算和辅助模型。"
+                  />
+                </template>
+                <el-select
+                  v-model="rt.contextPolicyMode"
+                  style="width: 100%"
+                >
+                  <el-option v-if="!isHarness" label="关闭" value="OFF" />
+                  <el-option label="平台默认" value="DEFAULT" />
+                  <el-option label="自定义覆盖" value="CUSTOM" />
+                </el-select>
+              </el-form-item>
+              <AppNote v-if="rt.contextPolicyMode === 'OFF'" tone="warn" class="mt">
+                上下文保护已关闭。长会话可能直接超过模型窗口并触发上下文溢出。
+              </AppNote>
+              <div v-if="contextPolicyIsCustom" id="context-policy-advanced">
+                <div class="f2">
+                  <el-form-item>
+                    <template #label>
+                      <FieldLabel
+                        label="辅助模型"
+                        help="用于上下文压缩和记忆整理；未设置时优先沿用功能专属模型，再回退主模型。"
+                      />
+                    </template>
+                    <el-select
+                      v-model="rt.auxiliaryModelRef"
+                      filterable
+                      clearable
+                      placeholder="未设置"
+                      style="width: 100%"
+                    >
+                      <el-option
+                        v-for="item in modelOptionsFor(rt.auxiliaryModelRef)"
+                        :key="item.value"
+                        :label="item.label"
+                        :value="item.value"
+                        :disabled="item.disabled"
+                      >
+                        <span>{{ item.label }}</span>
+                        <span class="hint mono" style="float: right">{{ item.note }}</span>
+                      </el-option>
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item>
+                    <template #label>
+                      <FieldLabel
+                        label="最大上下文长度"
+                        help="显式限制单次推理可使用的上下文预算；留空时按模型窗口或平台默认计算。"
+                      />
+                    </template>
+                    <el-input-number
+                      v-model="rt.maxContextTokens"
+                      :min="1"
+                      :step="1000"
+                      style="width: 100%"
+                    />
+                  </el-form-item>
+                </div>
+                <template v-if="isHarness">
+                  <template v-if="mm">
+                    <div class="harness-policy-summary mt">
+                      <span>上下文压缩：{{ mm.compactionDisabled ? '已禁用' : '已启用' }}</span>
+                      <span>工具结果驱逐：{{ mm.evictDisabled ? '已禁用' : '已启用' }}</span>
+                      <span>记忆沉淀：{{ memoryFlushModeLabel(mm.memoryFlushMode) }}</span>
+                    </div>
+                    <div class="row mt">
+                      <span class="hint">
+                        阈值、提示词、记忆间隔和工具驱逐细节均在完整配置页维护
+                      </span>
+                      <span class="spacer" />
+                      <el-button @click="openHarnessMemoryAdvanced">
+                        配置完整上下文与记忆
+                      </el-button>
+                    </div>
+                  </template>
+                  <AppNote v-else tone="warn" class="mt">
+                    当前还没有记忆配置。先到「上下文与记忆」页启用默认配置，
+                    才能保存压缩、记忆和工具结果驱逐参数。
+                    <el-button link type="warning" @click="openHarnessMemoryAdvanced">
+                      去启用
+                    </el-button>
+                  </AppNote>
+                </template>
+              </div>
+              <div id="runtime-advanced">
+                <div class="f2">
+                  <el-form-item>
+                    <template #label>
+                      <FieldLabel
+                        label="兜底模型"
+                        help="主模型不可用时用于降级执行；未设置时不自动套用其他模型。"
+                      />
+                    </template>
+                    <el-select
+                      v-model="rt.fallbackModelRef"
+                      filterable
+                      clearable
+                      placeholder="未设置"
+                      style="width: 100%"
+                    >
+                      <el-option
+                        v-for="item in modelOptionsFor(rt.fallbackModelRef)"
+                        :key="item.value"
+                        :label="item.label"
+                        :value="item.value"
+                        :disabled="item.disabled"
+                      >
+                        <span>{{ item.label }}</span>
+                        <span class="hint mono" style="float: right">{{ item.note }}</span>
+                      </el-option>
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item>
+                    <template #label>
+                      <FieldLabel
+                        label="最大迭代轮数"
+                        help="限制一次任务中推理与工具调用的最大循环轮数。"
+                      />
+                    </template>
+                    <el-input-number v-model="rt.maxIters" :min="1" style="width: 100%" />
+                  </el-form-item>
+                  <el-form-item>
+                    <template #label>
+                      <FieldLabel
+                        label="最大重试次数"
+                        help="模型或执行链路失败后允许重试的次数。"
+                      />
+                    </template>
+                    <el-input-number v-model="rt.maxRetries" :min="0" style="width: 100%" />
+                  </el-form-item>
+                </div>
+              </div>
             </el-form>
           </PaneCard>
 
           <PaneCard title="状态与记忆">
             <el-form v-if="rt" label-position="top">
               <div class="f2">
-                <el-form-item label="状态存储标记">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="状态存储"
+                      help="开启后会话上下文会持久化到数据库，多轮对话因此能够延续。"
+                    />
+                  </template>
                   <!-- 下拉：这一列只判非空，手输字符串没有意义（见 lib/stateStore.ts 的说明） -->
                   <el-select v-model="rt.stateStore" style="width: 100%">
                     <el-option
@@ -931,26 +1299,28 @@ async function confirmRollback(version: number) {
                     />
                   </el-select>
                 </el-form-item>
-                <el-form-item label="默认会话 id">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="默认会话标识"
+                      help="未显式传入会话标识时使用该值；留空由运行链路生成。"
+                    />
+                  </template>
                   <el-input v-model="rt.defaultSessionId" class="mono" />
                 </el-form-item>
               </div>
-              <div class="f3">
-                <el-form-item label="长期记忆模式">
-                  <el-select v-model="rt.longTermMemoryMode" clearable placeholder="未设置" style="width: 100%">
-                    <el-option label="AGENT_CONTROL" value="AGENT_CONTROL" />
-                    <el-option label="STATIC_CONTROL" value="STATIC_CONTROL" />
-                    <el-option label="BOTH" value="BOTH" />
-                  </el-select>
-                </el-form-item>
-                <el-form-item label="RAG 模式">
-                  <el-input v-model="rt.ragMode" class="mono" />
-                </el-form-item>
-                <el-form-item v-if="!isHarness" label="冲突策略（REACT 专有）">
+              <div v-if="!isHarness">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="冲突处理"
+                      help="状态写入发生冲突时的处理方式，仅适用于能力型智能体。"
+                    />
+                  </template>
                   <el-select v-model="rt.conflictPolicy" clearable placeholder="未设置" style="width: 100%">
-                    <el-option label="OVERWRITE" value="OVERWRITE" />
-                    <el-option label="FAIL" value="FAIL" />
-                    <el-option label="APPEND_MERGE" value="APPEND_MERGE" />
+                    <el-option label="覆盖现有状态" value="OVERWRITE" />
+                    <el-option label="冲突时失败" value="FAIL" />
+                    <el-option label="追加并合并" value="APPEND_MERGE" />
                   </el-select>
                 </el-form-item>
               </div>
@@ -958,11 +1328,14 @@ async function confirmRollback(version: number) {
           </PaneCard>
 
           <!-- REACT 专有的技能策略：三项同住 md_agent_runtime，所以放在这一页 -->
-          <PaneCard v-if="!isHarness" title="技能策略（REACT 专有）">
+          <PaneCard v-if="!isHarness" title="技能策略">
             <div v-if="rt" class="toggles">
               <div v-for="item in reactOnlySkillToggles" :key="item.key" class="toggles__row">
                 <div class="toggles__lb">
-                  <span class="mono">{{ item.label }}</span>
+                  <span class="toggles__label">
+                    {{ item.label }}
+                    <FieldHelp :label="item.label" :content="item.description" />
+                  </span>
                 </div>
                 <TriStateSelect
                   :model-value="toggleValue(rt, item.key)"
@@ -971,7 +1344,13 @@ async function confirmRollback(version: number) {
               </div>
               <div class="toggles__row">
                 <div class="toggles__lb">
-                  <span class="mono">skill-work-dir</span>
+                  <span class="toggles__label">
+                    技能执行目录
+                    <FieldHelp
+                      label="技能执行目录"
+                      content="技能代码执行时使用的相对工作目录"
+                    />
+                  </span>
                 </div>
                 <el-input v-model="rt.skillWorkDir" class="mono" placeholder="默认目录" />
               </div>
@@ -982,7 +1361,10 @@ async function confirmRollback(version: number) {
             <div v-if="rt" class="toggles">
               <div v-for="item in runtimeToggles" :key="item.key" class="toggles__row">
                 <div class="toggles__lb">
-                  <span class="mono">{{ item.label }}</span>
+                  <span class="toggles__label">
+                    {{ item.label }}
+                    <FieldHelp :label="item.label" :content="item.description" />
+                  </span>
                 </div>
                 <TriStateSelect
                   :model-value="toggleValue(rt, item.key)"
@@ -992,21 +1374,6 @@ async function confirmRollback(version: number) {
             </div>
           </PaneCard>
 
-          <PaneCard title="结构化配置">
-            <div class="stack">
-              <div v-for="field in JSON_FIELDS" :key="field.key">
-                <div class="row jf__hd">
-                  <span class="mono strong">{{ field.label }}</span>
-                </div>
-                <JsonField
-                  :model-value="jsonValue(rt, field.key)"
-                  :rows="4"
-                  @update:model-value="(value) => setJson(rt, field.key, value)"
-                  @update:valid="(ok) => (jsonValid[field.key] = ok)"
-                />
-              </div>
-            </div>
-          </PaneCard>
         </div>
       </el-tab-pane>
 
@@ -1015,13 +1382,19 @@ async function confirmRollback(version: number) {
         <div class="stack">
           <PaneCard title="权限模式">
             <el-form v-if="rt" label-position="top">
-              <el-form-item label="未命中规则时的默认行为">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel
+                    label="未命中规则时的默认行为"
+                    help="当工具调用没有命中任何显式权限规则时采用的处理方式。规则按拒绝、询问、工具自身校验、允许、默认模式依次生效；兼容现有行为不会绕过显式拒绝。"
+                  />
+                </template>
                 <el-select v-model="rt.permissionMode" style="width: 100%">
-                  <el-option label="BYPASS · 兼容现有行为" value="BYPASS" />
-                  <el-option label="DEFAULT · 未命中规则时询问" value="DEFAULT" />
-                  <el-option label="DONT_ASK · 无法询问时拒绝" value="DONT_ASK" />
-                  <el-option label="EXPLORE · 探索模式" value="EXPLORE" />
-                  <el-option label="ACCEPT_EDITS · 编辑模式" value="ACCEPT_EDITS" />
+                  <el-option label="兼容现有行为" value="BYPASS" />
+                  <el-option label="未命中规则时询问" value="DEFAULT" />
+                  <el-option label="无法询问时拒绝" value="DONT_ASK" />
+                  <el-option label="探索模式" value="EXPLORE" />
+                  <el-option label="编辑模式" value="ACCEPT_EDITS" />
                 </el-select>
               </el-form-item>
             </el-form>
@@ -1032,7 +1405,7 @@ async function confirmRollback(version: number) {
             :right="`${permissionToolCount} 个工具 · ${permissionRuleCount} 条命中`"
           >
             <div class="row mb">
-              <span class="hint">查看当前生效的工具与权限结果。</span>
+              <span class="hint">预览基于已保存的智能体配置编译，不执行任何工具。</span>
               <span class="spacer" />
               <router-link class="rules-link" to="/permission-rules">维护权限规则</router-link>
             </div>
@@ -1043,7 +1416,7 @@ async function confirmRollback(version: number) {
             <EmptyState
               v-else-if="(permissionPreview?.tools?.length ?? 0) === 0"
               title="当前没有有效工具"
-              hint="请先给 Agent 绑定直接工具或工具组。"
+              hint="请先给智能体绑定直接工具或工具组。"
             />
             <div v-else class="permission-tools">
               <div
@@ -1053,6 +1426,7 @@ async function confirmRollback(version: number) {
               >
                 <div class="permission-tool__hd">
                   <span class="mono strong">{{ tool.toolName }}</span>
+                  <span class="hint mono">{{ tool.beanName }}</span>
                   <span class="spacer" />
                   <AppBadge :variant="tool.directlyBound ? 'ok' : 'external'">
                     {{ tool.directlyBound ? '直接绑定' : '工具组成员' }}
@@ -1074,6 +1448,7 @@ async function confirmRollback(version: number) {
                   >
                     <div class="permission-rule__main">
                       <b>{{ rule.displayName }}</b>
+                      <span class="mono muted">{{ rule.ruleKey }}</span>
                       <span class="hint">
                         来源：{{ rule.matchSource }}
                         <template v-if="rule.ruleContent">
@@ -1095,30 +1470,82 @@ async function confirmRollback(version: number) {
       <!-- ============ 上下文与记忆（HARNESS） ============ -->
       <el-tab-pane v-if="isHarness" label="上下文与记忆" name="memory">
         <div class="stack">
-          <PaneCard title="上下文压缩">
+          <PaneCard v-if="!contextPolicyIsCustom" title="上下文与记忆">
+            <AppNote>
+              当前使用平台默认上下文策略。压缩、记忆写入和工具结果驱逐参数均由平台管理，
+              已有自定义值保留但不会生效。
+            </AppNote>
+            <el-button type="primary" @click="enableContextCustomMode">
+              切换为自定义覆盖
+            </el-button>
+          </PaneCard>
+
+          <template v-if="contextPolicyIsCustom">
+          <PaneCard v-if="!mm" title="上下文与记忆配置">
+            <AppNote>
+              当前智能体还没有长期记忆配置。启用后将创建一份平台默认配置：
+              保留上下文压缩与工具结果驱逐，并按 10 分钟间隔写入长期记忆。
+            </AppNote>
+            <el-button type="primary" @click="enableHarnessMemoryConfig">启用默认配置</el-button>
+          </PaneCard>
+
+          <PaneCard v-if="mm" id="memory-advanced" title="上下文压缩">
             <el-form v-if="mm" label-position="top">
-              <el-form-item label="禁用压缩（compaction-disabled，非三态开关）">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel
+                    label="禁用上下文压缩"
+                    help="开启后不再生成摘要式压缩；消息达到预算时仍可能触发其他裁剪。"
+                  />
+                </template>
                 <el-switch v-model="mm.compactionDisabled" />
               </el-form-item>
               <div class="f3">
-                <el-form-item label="触发轮数（trigger-messages）">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="触发轮数"
+                      help="消息轮数达到该值时触发上下文压缩。"
+                    />
+                  </template>
                   <el-input-number v-model="mm.triggerMessages" :min="1" style="width: 100%" />
                 </el-form-item>
-                <el-form-item label="触发 token（trigger-tokens）">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="触发上下文量"
+                      help="上下文规模达到该值时触发压缩，单位为模型上下文单位。"
+                    />
+                  </template>
                   <el-input-number v-model="mm.triggerTokens" :min="1" :step="1000" style="width: 100%" />
                 </el-form-item>
-                <el-form-item label="保留余量（reserved）">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="预留上下文量"
+                      help="为模型输出和后续步骤预留的上下文空间。"
+                    />
+                  </template>
                   <el-input-number v-model="mm.reserved" :min="0" style="width: 100%" />
                 </el-form-item>
               </div>
               <div class="f3">
-                <el-form-item label="保留轮数（keep-messages）">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel label="保留轮数" help="压缩后至少保留的最近消息轮数。" />
+                  </template>
                   <el-input-number v-model="mm.keepMessages" :min="0" style="width: 100%" />
                 </el-form-item>
-                <el-form-item label="保留 token（keep-tokens）">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel label="保留上下文量" help="压缩后至少保留的上下文规模。" />
+                  </template>
                   <el-input-number v-model="mm.keepTokens" :min="0" style="width: 100%" />
                 </el-form-item>
-                <el-form-item label="压缩用模型（compaction-model-ref）">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel label="压缩模型" help="生成历史摘要时使用的模型。" />
+                  </template>
                   <el-select
                     v-model="mm.compactionModelRef"
                     filterable
@@ -1134,18 +1561,31 @@ async function confirmRollback(version: number) {
                       :disabled="item.disabled"
                     >
                       <span>{{ item.label }}</span>
+                      <span class="hint mono" style="float: right">{{ item.note }}</span>
                     </el-option>
                   </el-select>
                 </el-form-item>
               </div>
               <div class="f3">
-                <el-form-item label="保留 token 下限">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel label="最小保留上下文量" help="动态保留预算允许的下限。" />
+                  </template>
                   <el-input-number v-model="mm.keepTokensMin" :min="0" style="width: 100%" />
                 </el-form-item>
-                <el-form-item label="保留 token 上限">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel label="最大保留上下文量" help="动态保留预算允许的上限。" />
+                  </template>
                   <el-input-number v-model="mm.keepTokensMax" :min="0" style="width: 100%" />
                 </el-form-item>
-                <el-form-item label="保留比例（keep-tokens-ratio）">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="上下文保留比例"
+                      help="按总上下文预算计算保留量时使用的比例。"
+                    />
+                  </template>
                   <el-input-number
                     v-model="mm.keepTokensRatio"
                     :min="0"
@@ -1156,12 +1596,23 @@ async function confirmRollback(version: number) {
                   />
                 </el-form-item>
               </div>
-              <el-form-item label="压缩提示词（summary-prompt）">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel
+                    label="压缩摘要提示词"
+                    help="要求模型总结历史消息时使用的提示词。"
+                  />
+                </template>
                 <el-input v-model="mm.summaryPrompt" type="textarea" :rows="4" resize="vertical" />
               </el-form-item>
               <div class="toggles">
                 <div v-for="item in compactionToggles" :key="item.key" class="toggles__row">
-                  <div class="toggles__lb"><span class="mono">{{ item.label }}</span></div>
+                  <div class="toggles__lb">
+                    <span class="toggles__label">
+                      {{ item.label }}
+                      <FieldHelp :label="item.label" :content="item.description" />
+                    </span>
+                  </div>
                   <TriStateSelect
                     :model-value="toggleValue(mm, item.key)"
                     @update:model-value="(value) => setToggle(mm, item.key, value)"
@@ -1171,10 +1622,16 @@ async function confirmRollback(version: number) {
             </el-form>
           </PaneCard>
 
-          <PaneCard title="长期记忆">
+          <PaneCard v-if="mm" title="长期记忆">
             <el-form v-if="mm" label-position="top">
               <div class="f2">
-                <el-form-item label="记忆模型（memory-model-ref）">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="记忆模型"
+                      help="用于整理、归纳和写入长期记忆的模型；未设置时回退辅助模型或主模型。"
+                    />
+                  </template>
                   <el-select
                     v-model="mm.memoryModelRef"
                     filterable
@@ -1190,73 +1647,146 @@ async function confirmRollback(version: number) {
                       :disabled="item.disabled"
                     >
                       <span>{{ item.label }}</span>
+                      <span class="hint mono" style="float: right">{{ item.note }}</span>
                     </el-option>
                   </el-select>
                 </el-form-item>
-                <el-form-item label="整理最大 token">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="整理最大上下文量"
+                      help="单次记忆整理允许读取的上下文上限，避免整理请求本身超出模型窗口。"
+                    />
+                  </template>
                   <el-input-number v-model="mm.consolidationMaxTokens" :min="0" :step="500" style="width: 100%" />
                 </el-form-item>
               </div>
-              <el-form-item label="整理提示词（consolidation-prompt）">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel
+                    label="记忆整理提示词"
+                    help="要求模型合并、去重并归纳已有长期记忆时使用的提示词。"
+                  />
+                </template>
                 <el-input v-model="mm.consolidationPrompt" type="textarea" :rows="3" resize="vertical" />
               </el-form-item>
-              <el-form-item label="落盘提示词（flush-prompt）">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel
+                    label="记忆写入提示词"
+                    help="从当前会话中提取值得写入长期记忆的信息时使用的提示词。"
+                  />
+                </template>
                 <el-input v-model="mm.flushPrompt" type="textarea" :rows="3" resize="vertical" />
               </el-form-item>
               <div class="f3">
-                <el-form-item label="整理最小间隔（毫秒）">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="整理最小间隔（毫秒）"
+                      help="两次记忆整理之间至少等待的时间，避免短时间内重复整理。"
+                    />
+                  </template>
                   <el-input-number v-model="mm.consolidationMinGapMs" :min="0" :step="1000" style="width: 100%" />
                 </el-form-item>
-                <el-form-item label="日文件保留天数">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="日文件保留天数"
+                      help="按天生成的记忆文件保留时长；超过该天数的文件可以清理。"
+                    />
+                  </template>
                   <el-input-number v-model="mm.dailyFileRetentionDays" :min="0" style="width: 100%" />
                 </el-form-item>
               </div>
-              <el-form-item label="会话保留天数">
-                <el-input-number v-model="mm.sessionRetentionDays" :min="0" style="width: 100%" />
-              </el-form-item>
               <div class="f2">
-                <el-form-item label="落盘触发（flush-trigger，JSON）">
-                  <JsonField
-                    :model-value="jsonValue(mm, 'flushTrigger')"
-                    :rows="3"
-                    @update:model-value="(value) => setJson(mm, 'flushTrigger', value)"
-                    @update:valid="(ok) => (jsonValid.flushTrigger = ok)"
-                  />
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="记忆沉淀模式"
+                      help="控制长期记忆何时写入：每次调用、按间隔节流，或仅在压缩前写入。"
+                    />
+                  </template>
+                  <el-select v-model="mm.memoryFlushMode" clearable placeholder="未设置" style="width: 100%">
+                    <el-option label="每次调用" value="ALWAYS" />
+                    <el-option label="按间隔节流" value="THROTTLED" />
+                    <el-option label="仅压缩前" value="COMPACTION_ONLY" />
+                  </el-select>
                 </el-form-item>
-                <el-form-item label="参数截断 / 裁剪（JSON）">
-                  <JsonField
-                    :model-value="jsonValue(mm, 'truncateArgs')"
-                    :rows="3"
-                    @update:model-value="(value) => setJson(mm, 'truncateArgs', value)"
-                    @update:valid="(ok) => (jsonValid.truncateArgs = ok)"
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="记忆节流间隔"
+                      help="按间隔节流模式下，两次记忆写入之间至少间隔的毫秒数。"
+                    />
+                  </template>
+                  <el-input-number
+                    v-model="mm.memoryFlushIntervalMs"
+                    :min="1"
+                    :step="60000"
+                    style="width: 100%"
                   />
                 </el-form-item>
               </div>
-              <el-form-item label="结果裁剪（prune，JSON）">
-                <JsonField
-                  :model-value="jsonValue(mm, 'prune')"
-                  :rows="3"
-                  @update:model-value="(value) => setJson(mm, 'prune', value)"
-                  @update:valid="(ok) => (jsonValid.prune = ok)"
-                />
-              </el-form-item>
+              <div class="row mt">
+                <span class="hint">已配置 {{ contextAdvancedCount }} 组高级规则</span>
+                <span class="spacer" />
+                <el-button @click="advancedContextOpen = true">高级上下文规则</el-button>
+              </div>
+              <AppNote v-if="mm.flushTrigger" tone="warn" class="mt">
+                当前智能体还保留旧版记忆写入触发配置，它会优先于上面的简化模式。
+                <el-button link type="warning" @click="mm.flushTrigger = null">清除旧版覆盖</el-button>
+              </AppNote>
             </el-form>
           </PaneCard>
 
-          <PaneCard title="工具结果驱逐">
+          <PaneCard v-if="mm" title="工具结果驱逐">
             <el-form v-if="mm" label-position="top">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel
+                    label="禁用工具结果转存"
+                    help="开启后不再把过大的工具结果转存到工作区，只在上下文中保留结果摘要。"
+                  />
+                </template>
+                <el-switch v-model="mm.evictDisabled" />
+              </el-form-item>
               <div class="f2">
-                <el-form-item label="单条结果最大字符数">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="单条结果最大字符数"
+                      help="单条工具结果超过该字符数时，触发转存或截断保护。"
+                    />
+                  </template>
                   <el-input-number v-model="mm.evictMaxResultChars" :min="0" :step="1000" style="width: 100%" />
                 </el-form-item>
-                <el-form-item label="预览保留字符数">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="预览保留字符数"
+                      help="工具结果转存后，仍在上下文中保留的原文预览长度。"
+                    />
+                  </template>
                   <el-input-number v-model="mm.evictPreviewChars" :min="0" :step="100" style="width: 100%" />
                 </el-form-item>
               </div>
-              <el-form-item label="落盘路径（evict-path）">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel
+                    label="结果转存路径"
+                    help="大型工具结果转存到工作区时使用的相对目录；留空使用平台默认目录。"
+                  />
+                </template>
                 <el-input v-model="mm.evictPath" class="mono" placeholder="可选" />
               </el-form-item>
-              <el-form-item label="豁免工具（不驱逐）">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel
+                    label="豁免工具"
+                    help="这些工具返回的结果始终保留完整内容，不参与自动转存或驱逐。"
+                  />
+                </template>
                 <el-select
                   v-model="mm.evictExcludedTools"
                   multiple
@@ -1277,61 +1807,124 @@ async function confirmRollback(version: number) {
               </el-form-item>
             </el-form>
           </PaneCard>
+          </template>
         </div>
       </el-tab-pane>
       <!-- ============ 工作区（HARNESS） ============ -->
       <el-tab-pane v-if="isHarness" label="工作区" name="workspace">
         <div class="stack">
-          <PaneCard title="工作区路径">
+          <PaneCard title="路径与身份">
             <el-form v-if="ws" label-position="top">
               <div class="f2">
-                <el-form-item label="工作区路径（workspace-root 下）">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="工作区路径"
+                      help="智能体读写文件时使用的相对工作目录；实际根目录由平台统一管理。"
+                    />
+                  </template>
                   <el-input v-model="ws.workspacePath" class="mono" placeholder="例如 workwx_batch_agent" />
                 </el-form-item>
-                <el-form-item label="harness-agent-id">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="运行标识"
+                      help="编排运行时使用的稳定标识，通常与工作区目录和会话状态表关联。"
+                    />
+                  </template>
                   <el-input v-model="ws.harnessAgentId" class="mono" placeholder="agent-name" />
                 </el-form-item>
               </div>
-              <div class="f2">
-                <el-form-item label="计划文件目录（plan-file-directory）">
+              <div class="advanced-bar">
+                <span class="hint">
+                  {{ workspaceAdvancedOpen ? '正在显示高级工作区参数' : '高级工作区参数默认收起' }}
+                  <template v-if="workspaceAdvancedCount">
+                    · 已配置 {{ workspaceAdvancedCount }} 项
+                  </template>
+                </span>
+                <span class="spacer" />
+                <el-button
+                  text
+                  type="primary"
+                  :aria-expanded="workspaceAdvancedOpen"
+                  aria-controls="workspace-advanced"
+                  @click="workspaceAdvancedOpen = !workspaceAdvancedOpen"
+                >
+                  {{ workspaceAdvancedOpen ? '收起高级工作区参数' : '展开高级工作区参数' }}
+                </el-button>
+              </div>
+              <div v-if="workspaceAdvancedOpen" id="workspace-advanced">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="计划文件目录"
+                      help="计划模式生成和执行计划文件时使用的相对目录。"
+                    />
+                  </template>
                   <el-input v-model="ws.planFileDirectory" class="mono" />
                 </el-form-item>
-                <el-form-item label="项目级技能目录">
-                  <el-input v-model="ws.projectGlobalSkillsDir" class="mono" />
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="额外注入上下文的文件"
+                      help="每次运行前自动读取并注入模型上下文的补充文件，使用工作区相对路径。"
+                    />
+                  </template>
+                  <el-select
+                    v-model="ws.additionalContextFiles"
+                    multiple
+                    filterable
+                    allow-create
+                    default-first-option
+                    :reserve-keyword="false"
+                    placeholder="回车添加相对路径"
+                    style="width: 100%"
+                  >
+                    <el-option
+                      v-for="item in ws.additionalContextFiles ?? []"
+                      :key="item"
+                      :label="item"
+                      :value="item"
+                    />
+                  </el-select>
+                </el-form-item>
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="环境描述"
+                      help="告诉智能体当前工作区、系统和业务环境的背景说明。"
+                    />
+                  </template>
+                  <el-input v-model="ws.environment" type="textarea" :rows="2" resize="vertical" />
+                </el-form-item>
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="环境记忆"
+                      help="跨会话保留的环境知识和操作经验，会作为工作区上下文提供给智能体。"
+                    />
+                  </template>
+                  <el-input
+                    v-model="ws.environmentMemory"
+                    type="textarea"
+                    :rows="3"
+                    resize="vertical"
+                  />
                 </el-form-item>
               </div>
-              <el-form-item label="额外注入上下文的文件">
-                <el-select
-                  v-model="ws.additionalContextFiles"
-                  multiple
-                  filterable
-                  allow-create
-                  default-first-option
-                  :reserve-keyword="false"
-                  placeholder="回车添加相对路径"
-                  style="width: 100%"
-                >
-                  <el-option
-                    v-for="item in ws.additionalContextFiles ?? []"
-                    :key="item"
-                    :label="item"
-                    :value="item"
-                  />
-                </el-select>
-              </el-form-item>
-              <el-form-item label="环境描述 / 环境记忆">
-                <el-input v-model="ws.environment" type="textarea" :rows="2" resize="vertical" />
-              </el-form-item>
-              <el-form-item label="环境记忆（environment-memory）">
-                <el-input v-model="ws.environmentMemory" type="textarea" :rows="3" resize="vertical" />
-              </el-form-item>
             </el-form>
           </PaneCard>
 
           <PaneCard title="技能">
             <el-form v-if="ws" label-position="top">
               <div class="f2">
-                <el-form-item label="启用技能（enable-skills）">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="启用技能"
+                      help="明确允许该智能体使用的技能列表；留空时由平台默认范围决定。"
+                    />
+                  </template>
                   <el-select
                     v-model="ws.enableSkills"
                     multiple
@@ -1348,7 +1941,13 @@ async function confirmRollback(version: number) {
                     />
                   </el-select>
                 </el-form-item>
-                <el-form-item label="屏蔽技能（disable-skills）">
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="屏蔽技能"
+                      help="即使技能在默认范围内，也不会加载给该智能体。"
+                    />
+                  </template>
                   <el-select
                     v-model="ws.disableSkills"
                     multiple
@@ -1366,21 +1965,25 @@ async function confirmRollback(version: number) {
                   </el-select>
                 </el-form-item>
               </div>
-              <el-form-item label="skill-manage-config（JSON）" class="mt">
-                <JsonField
-                  :model-value="jsonValue(ws, 'skillManageConfig')"
-                  :rows="3"
-                  @update:model-value="(value) => setJson(ws, 'skillManageConfig', value)"
-                  @update:valid="(ok) => (jsonValid.skillManageConfig = ok)"
-                />
-              </el-form-item>
+              <template v-if="workspaceAdvancedOpen">
+                <div class="row mt">
+                  <span class="hint">已配置 {{ skillManageCount }} 个高级字段</span>
+                  <span class="spacer" />
+                  <el-button @click="skillManageOpen = true">技能管理高级配置</el-button>
+                </div>
+              </template>
             </el-form>
           </PaneCard>
 
-          <PaneCard title="能力开关">
+          <PaneCard v-if="workspaceAdvancedOpen" title="能力开关">
             <div v-if="ws" class="toggles">
               <div v-for="item in workspaceToggles" :key="item.key" class="toggles__row">
-                <div class="toggles__lb"><span class="mono">{{ item.label }}</span></div>
+                <div class="toggles__lb">
+                  <span class="toggles__label">
+                    {{ item.label }}
+                    <FieldHelp :label="item.label" :content="item.description" />
+                  </span>
+                </div>
                 <TriStateSelect
                   :model-value="toggleValue(ws, item.key)"
                   @update:model-value="(value) => setToggle(ws, item.key, value)"
@@ -1388,7 +1991,13 @@ async function confirmRollback(version: number) {
               </div>
             </div>
             <el-form v-if="ws" label-position="top" class="mt">
-              <el-form-item label="subagent-sync-timeout-seconds">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel
+                    label="子智能体同步超时（秒）"
+                    help="等待子智能体同步返回的最长时间；留空时使用平台默认值。"
+                  />
+                </template>
                 <!-- v-model 而不是手动接管事件：清空时组件发 undefined，JSON 里就不带这个键，
                      后端反序列化成 null → 存 NULL（等于"用框架默认 30 秒"）。这与填 0 完全不同。 -->
                 <el-input-number
@@ -1400,23 +2009,15 @@ async function confirmRollback(version: number) {
                   placeholder="30"
                 />
               </el-form-item>
-              <el-form-item label="filesystem（JSON）">
-                <JsonField
-                  :model-value="jsonValue(ws, 'filesystem')"
-                  :rows="3"
-                  @update:model-value="(value) => setJson(ws, 'filesystem', value)"
-                  @update:valid="(ok) => (jsonValid.filesystem = ok)"
-                />
-              </el-form-item>
             </el-form>
           </PaneCard>
         </div>
       </el-tab-pane>
 
       <!-- ============ 子 Agent（HARNESS） ============ -->
-      <el-tab-pane v-if="isHarness" label="子 Agent" name="subagents">
-        <PaneCard title="子 Agent" :right="`${draft.subAgents?.length ?? 0} 个`">
-          <p v-if="(draft.subAgents?.length ?? 0) === 0" class="mt">还没有子 Agent</p>
+      <el-tab-pane v-if="isHarness" label="子智能体" name="subagents">
+        <PaneCard title="子智能体声明" :right="`${draft.subAgents?.length ?? 0} 个`">
+          <p v-if="(draft.subAgents?.length ?? 0) === 0" class="mt">还没有子智能体</p>
 
           <div v-for="(row, index) in draft.subAgents ?? []" :key="index" class="sub">
             <div class="sub__hd">
@@ -1427,105 +2028,195 @@ async function confirmRollback(version: number) {
                   :key="item.name"
                   :label="item.displayName"
                   :value="item.name"
-                />
+                >
+                  <span class="row">
+                    <span>{{ item.displayName }}</span>
+                    <span class="spacer" />
+                    <span class="hint mono">{{ item.name }}</span>
+                  </span>
+                </el-option>
               </el-select>
+              <el-button
+                text
+                type="primary"
+                :aria-expanded="expandedSubAgents.includes(index)"
+                :aria-controls="`sub-agent-advanced-${index}`"
+                @click="toggleSubAgentAdvanced(index)"
+              >
+                {{ expandedSubAgents.includes(index) ? '收起高级参数' : '高级参数' }}
+              </el-button>
               <el-button text @click="moveSubAgent(index, -1)">↑</el-button>
               <el-button text @click="moveSubAgent(index, 1)">↓</el-button>
               <el-button text type="danger" @click="removeSubAgent(index)">移除</el-button>
             </div>
 
             <el-form label-position="top">
-              <el-form-item label="派发职责说明">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel
+                    label="派发职责说明"
+                    help="告诉主智能体在什么场景下调用该子智能体，以及它负责完成什么任务。"
+                  />
+                </template>
                 <el-input v-model="row.subDescription" />
               </el-form-item>
-              <div class="f3">
-                <el-form-item label="工作区模式">
-                  <el-select v-model="row.workspaceMode" clearable placeholder="未设置" style="width: 100%">
-                    <el-option label="ISOLATED" value="ISOLATED" />
-                    <el-option label="SHARED" value="SHARED" />
-                  </el-select>
-                </el-form-item>
-                <el-form-item label="最大迭代">
-                  <el-input-number v-model="row.maxIters" :min="1" style="width: 100%" />
-                </el-form-item>
-                <el-form-item label="模式（mode）">
-                  <el-select v-model="row.mode" clearable placeholder="未设置" style="width: 100%">
-                    <el-option label="PRIMARY" value="PRIMARY" />
-                    <el-option label="SUBAGENT" value="SUBAGENT" />
-                    <el-option label="ALL" value="ALL" />
-                  </el-select>
-                </el-form-item>
-              </div>
-              <div class="f3">
-                <el-form-item label="temperature">
-                  <el-input-number
-                    v-model="row.temperature"
-                    :min="0"
-                    :max="2"
-                    :step="0.1"
-                    :precision="2"
-                    style="width: 100%"
-                  />
-                </el-form-item>
-                <el-form-item label="top-p">
-                  <el-input-number
-                    v-model="row.topP"
-                    :min="0"
-                    :max="1"
-                    :step="0.05"
-                    :precision="2"
-                    style="width: 100%"
-                  />
-                </el-form-item>
-                <el-form-item label="模型（model-ref）">
-                  <el-select
-                    v-model="row.modelRef"
-                    filterable
-                    clearable
-                    placeholder="未设置"
-                    style="width: 100%"
-                  >
-                    <el-option
-                      v-for="item in modelOptionsFor(row.modelRef)"
-                      :key="item.value"
-                      :label="item.label"
-                      :value="item.value"
-                      :disabled="item.disabled"
-                    >
-                      <span>{{ item.label }}</span>
-                    </el-option>
-                  </el-select>
-                </el-form-item>
-              </div>
-              <el-form-item label="内联 AGENTS.md 正文">
-                <el-input v-model="row.inlineAgentsBody" type="textarea" :rows="4" resize="vertical" />
-              </el-form-item>
-              <div class="f2">
-                <el-form-item label="工具">
-                  <el-select v-model="row.tools" multiple filterable clearable style="width: 100%">
-                    <el-option
-                      v-for="item in tools ?? []"
-                      :key="item.beanName"
-                      :label="item.name"
-                      :value="item.beanName"
+              <template v-if="expandedSubAgents.includes(index)">
+                <div :id="`sub-agent-advanced-${index}`">
+                  <div class="f3">
+                    <el-form-item>
+                      <template #label>
+                        <FieldLabel
+                          label="工作区模式"
+                          help="子智能体使用独立工作区，还是与父智能体共享同一个工作区。"
+                        />
+                      </template>
+                      <el-select
+                        v-model="row.workspaceMode"
+                        clearable
+                        placeholder="未设置"
+                        style="width: 100%"
+                      >
+                        <el-option label="独立工作区" value="ISOLATED" />
+                        <el-option label="共享工作区" value="SHARED" />
+                      </el-select>
+                    </el-form-item>
+                    <el-form-item>
+                      <template #label>
+                        <FieldLabel
+                          label="最大迭代"
+                          help="该子智能体一次任务允许执行的最大推理与工具调用轮数。"
+                        />
+                      </template>
+                      <el-input-number v-model="row.maxIters" :min="1" style="width: 100%" />
+                    </el-form-item>
+                    <el-form-item>
+                      <template #label>
+                        <FieldLabel
+                          label="运行模式"
+                          help="限定该子智能体出现在主智能体、子智能体或全部运行场景。"
+                        />
+                      </template>
+                      <el-select v-model="row.mode" clearable placeholder="未设置" style="width: 100%">
+                        <el-option label="主智能体" value="PRIMARY" />
+                        <el-option label="子智能体" value="SUBAGENT" />
+                        <el-option label="全部" value="ALL" />
+                      </el-select>
+                    </el-form-item>
+                  </div>
+                  <div class="f3">
+                    <el-form-item>
+                      <template #label>
+                        <FieldLabel
+                          label="随机性"
+                          help="控制模型输出的随机程度；数值越高，回答越发散。"
+                        />
+                      </template>
+                      <el-input-number
+                        v-model="row.temperature"
+                        :min="0"
+                        :max="2"
+                        :step="0.1"
+                        :precision="2"
+                        style="width: 100%"
+                      />
+                    </el-form-item>
+                    <el-form-item>
+                      <template #label>
+                        <FieldLabel
+                          label="采样范围"
+                          help="控制候选词元采样的范围；数值越低，输出越集中。"
+                        />
+                      </template>
+                      <el-input-number
+                        v-model="row.topP"
+                        :min="0"
+                        :max="1"
+                        :step="0.05"
+                        :precision="2"
+                        style="width: 100%"
+                      />
+                    </el-form-item>
+                    <el-form-item>
+                      <template #label>
+                        <FieldLabel
+                          label="模型"
+                          help="该子智能体单独使用的模型；留空时沿用父智能体或平台默认模型。"
+                        />
+                      </template>
+                      <el-select
+                        v-model="row.modelRef"
+                        filterable
+                        clearable
+                        placeholder="未设置"
+                        style="width: 100%"
+                      >
+                        <el-option
+                          v-for="item in modelOptionsFor(row.modelRef)"
+                          :key="item.value"
+                          :label="item.label"
+                          :value="item.value"
+                          :disabled="item.disabled"
+                        >
+                          <span>{{ item.label }}</span>
+                          <span class="hint mono" style="float: right">{{ item.note }}</span>
+                        </el-option>
+                      </el-select>
+                    </el-form-item>
+                  </div>
+                  <el-form-item>
+                    <template #label>
+                      <FieldLabel
+                        label="内联指令正文"
+                        help="直接写入该子智能体声明中的系统指令，不再引用外部指令文件。"
+                      />
+                    </template>
+                    <el-input
+                      v-model="row.inlineAgentsBody"
+                      type="textarea"
+                      :rows="4"
+                      resize="vertical"
                     />
-                  </el-select>
-                </el-form-item>
-                <el-form-item label="技能">
-                  <el-select v-model="row.skills" multiple filterable clearable style="width: 100%">
-                    <el-option
-                      v-for="item in skills ?? []"
-                      :key="item.skillName"
-                      :label="item.displayName"
-                      :value="item.skillName"
-                    />
-                  </el-select>
-                </el-form-item>
-              </div>
+                  </el-form-item>
+                  <div class="f2">
+                    <el-form-item>
+                      <template #label>
+                        <FieldLabel
+                          label="工具"
+                          help="仅允许该子智能体使用的工具范围；留空时继承主智能体的可用工具。"
+                        />
+                      </template>
+                      <el-select v-model="row.tools" multiple filterable clearable style="width: 100%">
+                        <el-option
+                          v-for="item in tools ?? []"
+                          :key="item.beanName"
+                          :label="`${item.name}（${item.beanName}）`"
+                          :value="item.beanName"
+                        />
+                      </el-select>
+                    </el-form-item>
+                    <el-form-item>
+                      <template #label>
+                        <FieldLabel
+                          label="技能"
+                          help="仅允许该子智能体加载和使用的技能范围。"
+                        />
+                      </template>
+                      <el-select v-model="row.skills" multiple filterable clearable style="width: 100%">
+                        <el-option
+                          v-for="item in skills ?? []"
+                          :key="item.skillName"
+                          :label="item.displayName"
+                          :value="item.skillName"
+                        />
+                      </el-select>
+                    </el-form-item>
+                  </div>
+                </div>
+              </template>
             </el-form>
           </div>
 
-          <el-button class="mt" @click="addSubAgent">+ 添加子 Agent</el-button>
+          <el-button class="mt" @click="addSubAgent">+ 添加子智能体</el-button>
         </PaneCard>
       </el-tab-pane>
 
@@ -1550,7 +2241,13 @@ async function confirmRollback(version: number) {
       :close-on-click-modal="false"
     >
       <el-form v-if="activeRefGroup" label-position="top">
-        <el-form-item :label="activeRefGroup.title">
+        <el-form-item>
+          <template #label>
+            <FieldLabel
+              :label="activeRefGroup.title"
+              :help="REF_GROUP_HELP[activeRefGroup.kind]"
+            />
+          </template>
           <el-select
             v-if="activeRefKind === 'prompt'"
             v-model="activePromptKey"
@@ -1568,6 +2265,8 @@ async function confirmRollback(version: number) {
             >
               <span class="row">
                 <span>{{ item.label }}</span>
+                <span class="spacer" />
+                <span v-if="item.note" class="hint mono">{{ item.note }}</span>
               </span>
             </el-option>
           </el-select>
@@ -1589,6 +2288,8 @@ async function confirmRollback(version: number) {
             >
               <span class="row">
                 <span>{{ item.label }}</span>
+                <span class="spacer" />
+                <span v-if="item.note" class="hint mono">{{ item.note }}</span>
               </span>
             </el-option>
           </el-select>
@@ -1603,20 +2304,29 @@ async function confirmRollback(version: number) {
         </div>
       </template>
     </el-dialog>
+
+    <HarnessContextAdvancedDialog
+      v-if="mm"
+      v-model="advancedContextOpen"
+      :truncate-args="mm.truncateArgs"
+      :prune="mm.prune"
+      @save="applyContextAdvanced"
+    />
+
+    <HarnessSkillManageDialog
+      v-if="ws"
+      v-model="skillManageOpen"
+      :config="ws.skillManageConfig"
+      @save="applySkillManageAdvanced"
+    />
   </template>
 </template>
 
 <style scoped>
 .breadcrumb {
-  flex-wrap: wrap;
   margin-bottom: var(--s4);
 }
-.breadcrumb .hint:last-child {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
 .badges {
-  flex-wrap: wrap;
   margin-top: 6px;
 }
 .refs {
@@ -1701,9 +2411,31 @@ async function confirmRollback(version: number) {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0 var(--s4);
 }
+.advanced-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+  margin: var(--s3) 0;
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-md);
+  background: var(--panel-soft);
+}
+.harness-policy-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s4);
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--bd-soft);
+  border-radius: var(--r-md);
+  background: var(--panel-soft);
+  color: var(--t2);
+  font-size: 13px;
+}
 .toggles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
   gap: var(--s2) var(--s4);
 }
 .toggles__row {
@@ -1718,8 +2450,9 @@ async function confirmRollback(version: number) {
   min-width: 0;
   margin-right: auto;
 }
-.jf__hd {
-  margin-bottom: 5px;
+.toggles__label {
+  display: inline-flex;
+  align-items: center;
 }
 .sub {
   padding: var(--s3) var(--s4) var(--s2);
@@ -1799,16 +2532,6 @@ async function confirmRollback(version: number) {
   .f2,
   .f3 {
     grid-template-columns: 1fr;
-  }
-}
-@media (max-width: 900px) {
-  .sub__hd,
-  .permission-tool__hd {
-    flex-wrap: wrap;
-  }
-  .sub__name {
-    flex: 1 1 100%;
-    width: 100%;
   }
 }
 </style>

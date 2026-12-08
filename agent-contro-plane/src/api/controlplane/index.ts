@@ -7,8 +7,8 @@
  *    存着的东西；老模块的 mock 分叉保留给尚未接后端的页面（概览 / 工作流 / 渠道…）。
  *    在这里保留 mock 只会有一种后果：页面显示得挺好，但和库里的数据毫无关系。
  *
- * 2. 每个写操作都带 X-Operator 头。这次不做登录，但不留空 ——
- *    审计列（created_by / updated_by）一旦允许为空，后面再想补「谁改的」就永远补不回来了。
+ * 2. 所有请求由 apiClient 自动带当前登录用户名作为 X-Operator；审计列
+ *    （created_by / updated_by）不在这里写死 console。
  *
  * 另外：路径里的资源名一律 encodeURIComponent。prompt-key 与 agent 名是人工输入的，
  * 不能赌它不含斜杠或空格。
@@ -16,6 +16,7 @@
 import { ApiError, apiJson, buildUrl } from '@/lib/apiClient';
 import type {
   AgentDefinitionBundle,
+  AgentOption,
   AgentPermissionView,
   AgentRow,
   ChannelTypeDescriptor,
@@ -77,9 +78,6 @@ import type {
   WorkspaceUserRow,
 } from './types';
 
-/** 审计身份。见文件头第 2 条。 */
-const OPERATOR = 'console';
-
 type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
 /**
@@ -91,7 +89,6 @@ type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
 function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
   return apiJson<T>(buildUrl(path), {
     method,
-    headers: { 'X-Operator': OPERATOR },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 }
@@ -344,6 +341,10 @@ export const listAgentsPage = (query: {
   page?: number;
   size?: number;
 } = {}) => request<PageResult<AgentRow>>('GET', buildUrl('/api/agents', query));
+
+/** 选择器/命令面板专用：一次返回全量轻量投影，不逐页请求，也不加载完整配置束。 */
+export const listAgentOptions = () =>
+  request<AgentOption[]>('GET', '/api/agents/options');
 
 export const listAgents = () => allPages<AgentRow>('/api/agents');
 

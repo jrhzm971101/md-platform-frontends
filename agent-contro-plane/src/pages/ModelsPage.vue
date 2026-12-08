@@ -51,6 +51,7 @@ import AppNote from '@/components/ui/AppNote.vue';
 import KVList from '@/components/ui/KVList.vue';
 import VersionsPanel from '@/components/controlplane/VersionsPanel.vue';
 import DataPager from '@/components/ui/DataPager.vue';
+import FieldLabel from '@/components/ui/FieldLabel.vue';
 import { useDebounce } from '@/lib/useDebounce';
 
 const queryClient = useQueryClient();
@@ -586,7 +587,13 @@ const defaultItems = computed(() =>
 
         <el-form label-position="top">
           <div class="form-2col" :class="{ 'form-2col--single': !creating }">
-            <el-form-item v-if="creating" label="模型标识" required>
+            <el-form-item v-if="creating" required>
+              <template #label>
+                <FieldLabel
+                  label="模型标识"
+                  help="智能体引用模型时使用的稳定标识，创建后不可修改。"
+                />
+              </template>
               <el-input
                 v-model="draft.modelKey"
                 :disabled="!creating"
@@ -594,13 +601,22 @@ const defaultItems = computed(() =>
                 placeholder="例如 ds-flash"
               />
             </el-form-item>
-            <el-form-item label="展示名" required>
+            <el-form-item required>
+              <template #label>
+                <FieldLabel label="展示名" help="在模型列表和选择器中展示的名称。" />
+              </template>
               <el-input v-model="draft.displayName" placeholder="例如 DeepSeek V4 Flash" />
             </el-form-item>
           </div>
 
           <div class="form-2col">
-            <el-form-item label="用途">
+            <el-form-item>
+              <template #label>
+                <FieldLabel
+                  label="用途"
+                  help="标识模型适合的业务场景，例如对话、记忆整理或向量化。"
+                />
+              </template>
               <el-select
                 v-model="draft.purpose"
                 filterable
@@ -613,7 +629,10 @@ const defaultItems = computed(() =>
                 <el-option v-for="item in purposes" :key="item" :label="item" :value="item" />
               </el-select>
             </el-form-item>
-            <el-form-item label="厂商">
+            <el-form-item>
+              <template #label>
+                <FieldLabel label="厂商" help="模型服务提供方，用于分类和筛选，不参与连接协议判断。" />
+              </template>
               <el-select
                 v-model="draft.provider"
                 filterable
@@ -637,11 +656,17 @@ const defaultItems = computed(() =>
         <div class="sec">
           <div class="sec__hd"><h3>连接</h3></div>
           <el-form label-position="top">
-            <el-form-item label="端点（base-url）" required>
+            <el-form-item required>
+              <template #label>
+                <FieldLabel label="服务端点" help="模型接口的协议、主机和基础路径，例如 https://api.example.com。" />
+              </template>
               <el-input v-model="draft.baseUrl" class="mono" placeholder="https://api.deepseek.com" />
             </el-form-item>
             <div class="form-2col">
-              <el-form-item label="密钥（api-key）" required>
+              <el-form-item required>
+                <template #label>
+                  <FieldLabel label="访问密钥" help="调用模型服务时用于身份认证的密钥。" />
+                </template>
                 <el-input
                   v-model="draft.apiKey"
                   type="password"
@@ -650,11 +675,17 @@ const defaultItems = computed(() =>
                   placeholder="sk-…"
                 />
               </el-form-item>
-              <el-form-item label="模型名（model-name）" required>
+              <el-form-item required>
+                <template #label>
+                  <FieldLabel label="模型名" help="模型服务方定义的模型标识，例如 deepseek-v4-flash。" />
+                </template>
                 <el-input v-model="draft.modelName" class="mono" placeholder="deepseek-v4-flash" />
               </el-form-item>
             </div>
-            <el-form-item label="补全路径（endpoint-path）">
+            <el-form-item>
+              <template #label>
+                <FieldLabel label="补全路径" help="追加在服务端点之后的具体接口路径，留空时使用服务商默认值。" />
+              </template>
               <el-input
                 v-model="draft.endpointPath"
                 class="mono"
@@ -675,23 +706,35 @@ const defaultItems = computed(() =>
           <div class="sec__hd"><h3>生成参数</h3></div>
           <el-form label-position="top">
             <div class="form-2col">
-              <el-form-item label="回填格式化器（formatter）">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel
+                    label="响应整理方式"
+                    help="选择如何解析模型返回的思考内容与正文，保证多轮工具调用状态正确。"
+                  />
+                </template>
                 <el-select v-model="draft.formatter" style="width: 100%">
-                  <el-option label="default（标准 OpenAI 兼容）" value="default" />
-                  <el-option label="deepseek-reasoning（回传 reasoning_content）" value="deepseek-reasoning" />
+                  <el-option label="标准兼容模式" value="default" />
+                  <el-option label="深度思考模式" value="deepseek-reasoning" />
                 </el-select>
               </el-form-item>
-              <el-form-item label="思考强度（reasoning-effort）">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel label="思考强度" help="控制模型推理投入程度；越高通常越稳，但耗时和成本也越高。" />
+                </template>
                 <el-select v-model="draft.reasoningEffort" placeholder="未设置" clearable style="width: 100%">
-                  <el-option label="low" value="low" />
-                  <el-option label="medium" value="medium" />
-                  <el-option label="high" value="high" />
+                  <el-option label="低" value="low" />
+                  <el-option label="中" value="medium" />
+                  <el-option label="高" value="high" />
                 </el-select>
               </el-form-item>
             </div>
 
             <div class="form-2col">
-              <el-form-item label="temperature">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel label="随机性" help="控制输出随机程度；数值越高，回答越发散。" />
+                </template>
                 <el-input-number
                   v-model="draft.temperature"
                   :min="0"
@@ -703,7 +746,10 @@ const defaultItems = computed(() =>
                   style="width: 100%"
                 />
               </el-form-item>
-              <el-form-item label="top-p">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel label="采样范围" help="控制候选词元采样范围；数值越低，输出越集中。" />
+                </template>
                 <el-input-number
                   v-model="draft.topP"
                   :min="0"
@@ -718,7 +764,10 @@ const defaultItems = computed(() =>
             </div>
 
             <div class="form-2col">
-              <el-form-item label="max-tokens">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel label="最大输出量" help="单次模型响应允许生成的最大上下文单位数。" />
+                </template>
                 <el-input-number
                   v-model="draft.maxTokens"
                   :min="1"
@@ -728,7 +777,10 @@ const defaultItems = computed(() =>
                   style="width: 100%"
                 />
               </el-form-item>
-              <el-form-item label="context-window-size">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel label="上下文窗口" help="模型单次请求能够接收的最大上下文规模。" />
+                </template>
                 <el-input-number
                   v-model="draft.contextWindowSize"
                   :min="1"
@@ -747,17 +799,32 @@ const defaultItems = computed(() =>
           <div class="sec__hd"><h3>状态与备注</h3></div>
           <el-form label-position="top">
             <div class="form-2col">
-              <el-form-item label="默认模型">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel
+                    label="设为默认模型"
+                    help="未单独指定模型的智能体会使用默认模型；切换后需要发布才能影响新实例。"
+                  />
+                </template>
                 <el-switch v-model="draft.isDefault" active-text="是" inactive-text="否" />
               </el-form-item>
-              <el-form-item label="启用">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel label="启用模型" help="停用后不能新绑定该模型，已有引用需要改配后才能重新发布。" />
+                </template>
                 <el-switch v-model="draft.enabled" active-text="启用" inactive-text="停用" />
               </el-form-item>
             </div>
-            <el-form-item label="备注">
+            <el-form-item>
+              <template #label>
+                <FieldLabel label="备注" help="补充说明模型适用场景、限制或维护信息。" />
+              </template>
               <el-input v-model="draft.description" placeholder="这个模型用在哪" />
             </el-form-item>
-            <el-form-item label="业务标签">
+            <el-form-item>
+              <template #label>
+                <FieldLabel label="业务标签" help="用于筛选和检索模型的业务标签。" />
+              </template>
               <el-select
                 v-model="draft.bizTags"
                 multiple
@@ -775,7 +842,7 @@ const defaultItems = computed(() =>
         </div>
 
         <div v-if="usedByAgents.length > 0" class="sec">
-          <div class="sec__hd"><h3>引用它的 Agent</h3></div>
+          <div class="sec__hd"><h3>引用该模型的智能体</h3></div>
           <div class="row wrap">
             <span v-for="item in usedByAgents" :key="item" class="tag-chip" :title="item">
               {{ displayNameOf(item) }}

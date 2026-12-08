@@ -114,51 +114,43 @@ export const validateSchedule = (payload: AgentScheduleUpsert) =>
 export const createSchedule = (payload: AgentScheduleUpsert) =>
   apiJson<AgentSchedule>('/api/schedules', {
     method: 'POST',
-    headers: { 'X-Operator': 'console' },
     body: JSON.stringify(payload),
   });
 
 export const updateSchedule = (scheduleKey: string, payload: AgentScheduleUpsert) =>
   apiJson<AgentSchedule>(`/api/schedules/${enc(scheduleKey)}`, {
     method: 'PUT',
-    headers: { 'X-Operator': 'console' },
     body: JSON.stringify(payload),
   });
 
 export const enableSchedule = (scheduleKey: string) =>
   apiJson<AgentSchedule>(`/api/schedules/${enc(scheduleKey)}/enable`, {
     method: 'POST',
-    headers: { 'X-Operator': 'console' },
   });
 
 export const pauseSchedule = (scheduleKey: string) =>
   apiJson<AgentSchedule>(`/api/schedules/${enc(scheduleKey)}/pause`, {
     method: 'POST',
-    headers: { 'X-Operator': 'console' },
   });
 
 export const resumeSchedule = (scheduleKey: string) =>
   apiJson<AgentSchedule>(`/api/schedules/${enc(scheduleKey)}/resume`, {
     method: 'POST',
-    headers: { 'X-Operator': 'console' },
   });
 
 export const disableSchedule = (scheduleKey: string) =>
   apiJson<AgentSchedule>(`/api/schedules/${enc(scheduleKey)}/disable`, {
     method: 'POST',
-    headers: { 'X-Operator': 'console' },
   });
 
 export const deleteSchedule = (scheduleKey: string) =>
   apiJson<{ deleted: string }>(`/api/schedules/${enc(scheduleKey)}`, {
     method: 'DELETE',
-    headers: { 'X-Operator': 'console' },
   });
 
 export const runScheduleNow = (scheduleKey: string) =>
   apiJson<AgentScheduleRun>(`/api/schedules/${enc(scheduleKey)}/run`, {
     method: 'POST',
-    headers: { 'X-Operator': 'console' },
     body: JSON.stringify({}),
   });
 
@@ -178,5 +170,5 @@ export const getScheduleRun = (scheduleRunId: string) =>
 export const cancelScheduleRun = (scheduleRunId: string) =>
   apiJson<{ cancelRequested: boolean }>(
     `/api/schedule-runs/${enc(scheduleRunId)}/cancel`,
-    { method: 'POST', headers: { 'X-Operator': 'console' } },
+    { method: 'POST' },
   );

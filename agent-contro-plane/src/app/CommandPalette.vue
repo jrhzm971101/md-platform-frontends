@@ -8,7 +8,7 @@
 import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { navGroups } from './nav';
-import { listAgents, listToolCatalog } from '@/api/controlplane';
+import { listAgentOptions, listToolCatalog } from '@/api/controlplane';
 
 const props = defineProps<{ modelValue: boolean }>();
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>();
@@ -32,7 +32,7 @@ watch(
      * 为了一个「快速跳转」把整页的错误提示弹出来并不值得。
      */
     try {
-      agents.value = (await listAgents()).map((row) => ({
+      agents.value = (await listAgentOptions()).map((row) => ({
         id: row.agentName,
         // 展示名兜底成 id：面板是"随手搜一下就跳过去"的入口，
         // 条目没有名字比条目名字是机器名更让人怀疑面板坏了。

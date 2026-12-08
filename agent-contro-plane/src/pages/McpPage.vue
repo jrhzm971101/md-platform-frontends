@@ -45,6 +45,8 @@ import AppNote from '@/components/ui/AppNote.vue';
 import KeyValueEditor from '@/components/ui/KeyValueEditor.vue';
 import VersionsPanel from '@/components/controlplane/VersionsPanel.vue';
 import DataPager from '@/components/ui/DataPager.vue';
+import FieldHelp from '@/components/ui/FieldHelp.vue';
+import FieldLabel from '@/components/ui/FieldLabel.vue';
 import { useDebounce } from '@/lib/useDebounce';
 
 const queryClient = useQueryClient();
@@ -424,11 +426,17 @@ watch(drawerOpen, (open) => {
 
       <div class="dw__bd">
         <AppNote v-if="!canSave" tone="warn" class="mb">
-          请填写服务名称、显示名和端点 URL。
+          请填写服务名称、显示名和端点地址。
         </AppNote>
         <el-form label-position="top">
           <div class="form-2col" :class="{ 'form-2col--single': !creating }">
-            <el-form-item v-if="creating" label="服务标识">
+            <el-form-item v-if="creating">
+              <template #label>
+                <FieldLabel
+                  label="服务标识"
+                  help="外部工具服务的稳定系统标识，创建后不可修改。"
+                />
+              </template>
               <el-input
                 v-model="draft.serverName"
                 :disabled="!creating"
@@ -436,28 +444,46 @@ watch(drawerOpen, (open) => {
                 placeholder="例如 workwx-doc-mcp"
               />
             </el-form-item>
-            <el-form-item label="传输方式">
+            <el-form-item>
+              <template #label>
+                <FieldLabel
+                  label="传输方式"
+                  help="与服务通信时使用的协议；需要服务端支持对应传输模式。"
+                />
+              </template>
               <el-select v-model="draft.transport" style="width: 100%">
-                <el-option label="streamable-http" value="streamable" />
-                <el-option label="sse" value="sse" />
+                <el-option label="流式长连接" value="streamable" />
+                <el-option label="服务器推送事件" value="sse" />
               </el-select>
             </el-form-item>
           </div>
 
-          <el-form-item label="显示名">
-            <el-input v-model="draft.displayName" placeholder="例如 企微文档 MCP" />
+          <el-form-item>
+            <template #label>
+              <FieldLabel label="显示名" help="在服务列表和智能体绑定选择器中展示的名称。" />
+            </template>
+            <el-input v-model="draft.displayName" placeholder="例如 企微文档服务" />
           </el-form-item>
 
-          <el-form-item label="端点 URL">
+          <el-form-item>
+            <template #label>
+              <FieldLabel label="服务端点地址" help="外部工具服务的完整访问地址。" />
+            </template>
             <el-input v-model="draft.url" class="mono" placeholder="https://…/mcp" />
           </el-form-item>
 
-          <el-form-item label="描述">
-            <el-input v-model="draft.description" placeholder="这个 MCP 提供什么能力" />
+          <el-form-item>
+            <template #label>
+              <FieldLabel label="描述" help="说明该外部工具服务提供的能力和适用场景。" />
+            </template>
+            <el-input v-model="draft.description" placeholder="这个服务提供什么能力" />
           </el-form-item>
 
           <div class="form-2col">
-            <el-form-item label="业务标签">
+            <el-form-item>
+              <template #label>
+                <FieldLabel label="业务标签" help="用于筛选和检索外部工具服务的业务标签。" />
+              </template>
               <el-select
                 v-model="draft.bizTags"
                 multiple
@@ -471,7 +497,10 @@ watch(drawerOpen, (open) => {
                 <el-option v-for="tag in draft.bizTags ?? []" :key="tag" :label="tag" :value="tag" />
               </el-select>
             </el-form-item>
-            <el-form-item label="启用">
+            <el-form-item>
+              <template #label>
+                <FieldLabel label="启用服务" help="停用后该服务不会加载给新实例，已有绑定需要调整后才能发布。" />
+              </template>
               <el-switch v-model="draft.enabled" active-text="启用" inactive-text="停用" />
             </el-form-item>
           </div>
@@ -480,7 +509,13 @@ watch(drawerOpen, (open) => {
         <div class="sec">
           <div class="sec__hd"><h3>工具范围</h3></div>
           <el-form label-position="top">
-            <el-form-item label="工具白名单（enable-tools）">
+            <el-form-item>
+              <template #label>
+                <FieldLabel
+                  label="允许使用的工具"
+                  help="留空表示服务声明的工具全部可用；填写后仅暴露列出的工具。"
+                />
+              </template>
               <el-select
                 v-model="draft.enableTools"
                 multiple
@@ -494,7 +529,13 @@ watch(drawerOpen, (open) => {
                 <el-option v-for="tool in draft.enableTools ?? []" :key="tool" :label="tool" :value="tool" />
               </el-select>
             </el-form-item>
-            <el-form-item label="工具黑名单（disable-tools）">
+            <el-form-item>
+              <template #label>
+                <FieldLabel
+                  label="禁止使用的工具"
+                  help="这些工具即使由服务声明，也不会暴露给平台或智能体。"
+                />
+              </template>
               <el-select
                 v-model="draft.disableTools"
                 multiple
@@ -512,17 +553,33 @@ watch(drawerOpen, (open) => {
         </div>
 
         <div class="sec">
-          <div class="sec__hd"><h3>请求头</h3></div>
+          <div class="sec__hd">
+            <h3 class="row">
+              请求头
+              <FieldHelp
+                label="请求头"
+                content="访问外部工具服务时附加的固定请求头，适合传递认证或租户标识。"
+              />
+            </h3>
+          </div>
           <KeyValueEditor
             v-model="headerRows"
-            key-placeholder="Header 名"
+            key-placeholder="请求头名称"
             value-placeholder="值"
-            add-label="+ 添加 Header"
+            add-label="+ 添加请求头"
           />
         </div>
 
         <div class="sec">
-          <div class="sec__hd"><h3>查询参数</h3></div>
+          <div class="sec__hd">
+            <h3 class="row">
+              查询参数
+              <FieldHelp
+                label="查询参数"
+                content="拼接在服务端点地址后的固定查询参数。"
+              />
+            </h3>
+          </div>
           <KeyValueEditor
             v-model="queryRows"
             key-placeholder="参数名"
@@ -535,10 +592,16 @@ watch(drawerOpen, (open) => {
           <div class="sec__hd"><h3>超时</h3></div>
           <el-form label-position="top">
             <div class="form-2col">
-              <el-form-item label="单次调用超时（毫秒）">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel label="单次调用超时（毫秒）" help="一次外部工具调用允许等待的最长时间。" />
+                </template>
                 <el-input-number v-model="draft.timeoutMs" :min="0" :step="1000" style="width: 100%" />
               </el-form-item>
-              <el-form-item label="握手 / 初始化超时（毫秒）">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel label="初始化超时（毫秒）" help="建立连接并完成服务初始化的最长时间。" />
+                </template>
                 <el-input-number v-model="draft.initTimeoutMs" :min="0" :step="1000" style="width: 100%" />
               </el-form-item>
             </div>

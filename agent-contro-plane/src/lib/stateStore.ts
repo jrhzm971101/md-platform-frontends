@@ -42,7 +42,7 @@ export interface StateStoreOption {
  * 而"没有上下文"在页面上的表现是"它好像忘了我说过什么"，离这个下拉很远。
  */
 export const STATE_STORE_OPTIONS: StateStoreOption[] = [
-  { value: STATE_STORE_ON, label: '开启 —— 会话上下文落 MySQL，多轮对话有记忆' },
+  { value: STATE_STORE_ON, label: '开启 —— 会话上下文落数据库，多轮对话有记忆' },
   { value: STATE_STORE_OFF, label: '关闭 —— 不落库，每次调用都是全新上下文' },
 ];
 

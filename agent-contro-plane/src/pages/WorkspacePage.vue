@@ -60,9 +60,21 @@ function openAgent(row: WorkspaceConfigAgentRow): void {
         </template>
       </el-table-column>
       <el-table-column prop="revision" label="版本" width="110" align="right">
-        <template #default="{ row }"><span class="mono">r{{ row.revision }}</span></template>
+        <template #default="{ row }">
+          <span v-if="row.storageMode === 'TOS'" class="mono">r{{ row.revision }}</span>
+          <span v-else>—</span>
+        </template>
       </el-table-column>
-      <el-table-column prop="files" label="文件" width="90" align="right" />
+      <el-table-column label="存储" width="150">
+        <template #default="{ row }">
+          {{ row.storageMode === 'LOCAL' ? '本机文件系统' : 'Sandbox + TOS' }}
+        </template>
+      </el-table-column>
+      <el-table-column prop="files" label="配置文件" width="100" align="right">
+        <template #default="{ row }">
+          {{ row.storageMode === 'TOS' ? row.files : '—' }}
+        </template>
+      </el-table-column>
       <el-table-column prop="deleted" label="已删除" width="100" align="right">
         <template #default="{ row }">{{ row.deleted || '—' }}</template>
       </el-table-column>

@@ -1094,7 +1094,7 @@ export interface WorkspaceRuntimeDirView {
   userId: string;
   sessionId: string;
   path: string;
-  source: 'TOS_SNAPSHOT' | 'LOCAL' | 'MYSQL_KV';
+  source: 'TOS_SNAPSHOT' | 'LOCAL';
   snapshotId: string | null;
   entries: WorkspaceRuntimeEntry[];
 }
@@ -1107,7 +1107,7 @@ export interface WorkspaceRuntimeFileView {
   content: string;
   sizeBytes: number;
   modifiedAtMs: number | null;
-  source: 'TOS_SNAPSHOT' | 'LOCAL' | 'MYSQL_KV';
+  source: 'TOS_SNAPSHOT' | 'LOCAL';
   snapshotId: string | null;
   truncated: boolean;
   readOnly: true;
@@ -1125,6 +1125,7 @@ export interface WorkspaceConfigAgentRow {
   files: number;
   deleted: number;
   updatedAtMs: number | null;
+  storageMode: 'TOS' | 'LOCAL';
 }
 
 export interface WorkspaceConfigEntry {

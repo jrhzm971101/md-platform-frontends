@@ -736,7 +736,7 @@ export const rollbackWorkspaceConfigFile = (body: {
 
 export const migrateWorkspaceConfig = (body: {
   agentName: string;
-  source: 'LOCAL' | 'MYSQL_KV';
+  source: 'LOCAL';
   dryRun: boolean;
 }) => request<WorkspaceMigrationResult>('POST', '/api/workspace/config/migrate', body);
 

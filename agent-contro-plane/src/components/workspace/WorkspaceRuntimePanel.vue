@@ -116,7 +116,6 @@ const entries = computed(() => dir.value?.entries ?? []);
 const sourceLabel = computed(() => {
   const source = file.value?.source ?? dir.value?.source;
   if (source === 'TOS_SNAPSHOT') return 'TOS 会话快照';
-  if (source === 'MYSQL_KV') return 'MySQL 工作区 KV';
   return source === 'LOCAL' ? '本地工作区' : '—';
 });
 

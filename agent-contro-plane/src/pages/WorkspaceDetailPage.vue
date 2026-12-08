@@ -41,6 +41,7 @@ import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
 import KVList from '@/components/ui/KVList.vue';
+import WorkspaceLocalPanel from '@/components/workspace/WorkspaceLocalPanel.vue';
 import WorkspaceRuntimePanel from '@/components/workspace/WorkspaceRuntimePanel.vue';
 import type { KVItem } from '@/components/ui/types';
 
@@ -75,6 +76,7 @@ const displayNameOf = computed(() => agentDisplayName(agentCatalog.value));
 const selectedAgent = computed<WorkspaceConfigAgentRow | null>(
   () => (agents.value ?? []).find((row) => row.agentName === props.agentName) ?? null,
 );
+const localMode = computed(() => selectedAgent.value?.storageMode === 'LOCAL');
 const { data: workspaceUsers } = useQuery({
   queryKey: computed(() => queryKeys.workspaceUsers(props.agentName)),
   queryFn: () => listWorkspaceUsers(props.agentName),
@@ -289,7 +291,7 @@ const diffMutation = useMutation({
 });
 
 const migrateMutation = useMutation({
-  mutationFn: (input: { source: 'LOCAL' | 'MYSQL_KV'; dryRun: boolean }) =>
+  mutationFn: (input: { source: 'LOCAL'; dryRun: boolean }) =>
     migrateWorkspaceConfig({ agentName: props.agentName, ...input }),
   onSuccess: async (result) => {
     await queryClient.invalidateQueries({ queryKey: queryKeys.workspaceAll });
@@ -339,24 +341,30 @@ const scopeOptions = computed(() => workspaceUsers.value ?? []);
     </template>
   </PageHeader>
 
-  <div class="view-switch">
-    <el-radio-group v-model="viewMode">
-      <el-radio-button value="CONFIG">可维护配置</el-radio-button>
-      <el-radio-button value="RUNTIME">运行态文件</el-radio-button>
-    </el-radio-group>
-    <span class="hint">
-      {{ viewMode === 'CONFIG'
-        ? 'AGENTS.md、tools.json、subagents/、knowledge/ 可维护'
-        : 'MEMORY.md、memory/ 由框架维护，仅供查看' }}
-    </span>
-  </div>
-
-  <WorkspaceRuntimePanel
-    v-if="viewMode === 'RUNTIME'"
+  <WorkspaceLocalPanel
+    v-if="localMode"
     :agent-name="agentName"
   />
 
-  <div v-else class="stack">
+  <template v-else>
+    <div class="view-switch">
+      <el-radio-group v-model="viewMode">
+        <el-radio-button value="CONFIG">可维护配置</el-radio-button>
+        <el-radio-button value="RUNTIME">运行态文件</el-radio-button>
+      </el-radio-group>
+      <span class="hint">
+        {{ viewMode === 'CONFIG'
+          ? 'AGENTS.md、tools.json、subagents/、knowledge/ 可维护'
+          : 'MEMORY.md、memory/ 由框架维护，仅供查看' }}
+      </span>
+    </div>
+
+    <WorkspaceRuntimePanel
+      v-if="viewMode === 'RUNTIME'"
+      :agent-name="agentName"
+    />
+
+    <div v-else class="stack">
     <PaneCard v-if="agents && !selectedAgent" title="找不到这个 Agent">
       <EmptyState title="地址里的 Agent 不在 HARNESS 工作区清单中" />
     </PaneCard>
@@ -412,20 +420,6 @@ const scopeOptions = computed(() => workspaceUsers.value ?? []);
           @click="migrateMutation.mutate({ source: 'LOCAL', dryRun: false })"
         >
           导入本地数据
-        </el-button>
-        <el-button
-          size="small"
-          :loading="migrateMutation.isPending.value"
-          @click="migrateMutation.mutate({ source: 'MYSQL_KV', dryRun: true })"
-        >
-          历史数据预检
-        </el-button>
-        <el-button
-          size="small"
-          :loading="migrateMutation.isPending.value"
-          @click="migrateMutation.mutate({ source: 'MYSQL_KV', dryRun: false })"
-        >
-          导入历史数据
         </el-button>
       </div>
     </PaneCard>
@@ -614,7 +608,8 @@ const scopeOptions = computed(() => workspaceUsers.value ?? []);
         </div>
       </TableCard>
     </template>
-  </div>
+    </div>
+  </template>
 </template>
 
 <style scoped>

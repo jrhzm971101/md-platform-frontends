@@ -59,6 +59,8 @@ import type {
   WorkspaceConfigDirView,
   WorkspaceConfigFileView,
   WorkspaceConfigVersionRow,
+  WorkspaceDirView,
+  WorkspaceFileView,
   WorkspaceRuntimeDirView,
   WorkspaceRuntimeFileView,
   WorkspaceRuntimeSessionRow,
@@ -1095,6 +1097,7 @@ const WORKSPACE_CONFIG_AGENTS: WorkspaceConfigAgentRow[] = [
     files: 2,
     deleted: 0,
     updatedAtMs: 1790663000000,
+    storageMode: 'TOS',
   },
 ];
 
@@ -1151,6 +1154,48 @@ const WORKSPACE_CONFIG_FILE: WorkspaceConfigFileView = {
   sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
   updatedBy: 'console',
   updatedAtMs: 1790663000000,
+  truncated: false,
+};
+
+const WORKSPACE_LOCAL_DIR: WorkspaceDirView = {
+  agentName: 'smoke_harness',
+  userId: 'console',
+  path: '',
+  entries: [
+    {
+      name: 'MEMORY.md',
+      path: 'MEMORY.md',
+      directory: false,
+      size: 0,
+      modifiedAt: '',
+      writable: false,
+    },
+    {
+      name: 'AGENTS.md',
+      path: 'AGENTS.md',
+      directory: false,
+      size: 18,
+      modifiedAt: '2026-12-08T06:00:00Z',
+      writable: true,
+    },
+    {
+      name: 'memory',
+      path: 'memory',
+      directory: true,
+      size: 0,
+      modifiedAt: '',
+      writable: false,
+    },
+  ],
+};
+
+const WORKSPACE_LOCAL_FILE: WorkspaceFileView = {
+  agentName: 'smoke_harness',
+  userId: 'console',
+  path: 'AGENTS.md',
+  content: '# local harness',
+  size: 15,
+  writable: true,
   truncated: false,
 };
 
@@ -1723,6 +1768,8 @@ const RESPONSES: Record<string, unknown> = {
   '/api/workspace/config/file': WORKSPACE_CONFIG_FILE,
   '/api/workspace/config/versions': WORKSPACE_CONFIG_VERSIONS,
   '/api/workspace/users': WORKSPACE_USERS,
+  '/api/workspace/files': WORKSPACE_LOCAL_DIR,
+  '/api/workspace/file': WORKSPACE_LOCAL_FILE,
   '/api/workspace/runtime/sessions': WORKSPACE_RUNTIME_SESSIONS,
   '/api/workspace/runtime/files': WORKSPACE_RUNTIME_DIR,
   '/api/workspace/runtime/file': WORKSPACE_RUNTIME_FILE,
@@ -3076,6 +3123,34 @@ describe('工作区页读的是后端的工作区接口', () => {
       expect(actionText).not.toContain('删除');
     } finally {
       wrapper.unmount();
+    }
+  });
+
+  it('Sandbox 关闭时直接管理宿主机工作区，运行态文件仍只读', async () => {
+    const agent = WORKSPACE_CONFIG_AGENTS[0];
+    const previousMode = agent.storageMode;
+    agent.storageMode = 'LOCAL';
+    try {
+      const wrapper = await mountRoute('/workspace/smoke_harness');
+      try {
+        await settle(300);
+        expect(wrapper.text()).toContain('本机工作区');
+        expect(wrapper.text()).toContain('直接读写宿主机');
+
+        const memoryRow = wrapper.findAll('.el-table__row')
+          .find((item) => item.text().includes('MEMORY.md'));
+        expect(memoryRow, '缺少 MEMORY.md 行').toBeTruthy();
+        expect(memoryRow!.findAll('button').map((item) => item.text())).not.toContain('删除');
+
+        await clickRowButton(wrapper, 'AGENTS.md', '编辑');
+        const editor = wrapper.find('textarea');
+        expect(editor.exists()).toBe(true);
+        expect((editor.element as HTMLTextAreaElement).value).toBe('# local harness');
+      } finally {
+        wrapper.unmount();
+      }
+    } finally {
+      agent.storageMode = previousMode;
     }
   });
 });

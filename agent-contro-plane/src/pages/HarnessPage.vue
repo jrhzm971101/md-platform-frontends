@@ -114,7 +114,6 @@ interface HarnessForm {
   stateStore: string;
   toolGroupKeys: string[];
   workspacePath: string;
-  fsBackend: string;
   harnessAgentId: string;
 }
 
@@ -132,7 +131,6 @@ function blankForm(): HarnessForm {
     stateStore: STATE_STORE_ON,
     toolGroupKeys: [],
     workspacePath: '',
-    fsBackend: 'LOCAL',
     harnessAgentId: '',
   };
 }
@@ -264,7 +262,8 @@ function buildBundle(): AgentDefinitionBundle {
       // 留空则用 agent-name —— 与装配层的默认一致（harness/{agentName}）
       harnessAgentId: form.value.harnessAgentId.trim() || name,
       workspacePath: form.value.workspacePath.trim(),
-      fsBackend: form.value.fsBackend,
+      // 历史列保留 LOCAL；当前工作区正文不再支持 MySQL 存储。
+      fsBackend: 'LOCAL',
       environment: null,
       environmentMemory: null,
       projectGlobalSkillsDir: null,
@@ -526,19 +525,6 @@ function handleCardCommand(command: unknown) {
           <el-input v-model="form.harnessAgentId" class="mono" placeholder="agent-name" />
         </el-form-item>
       </div>
-
-      <el-form-item>
-        <template #label>
-          <FieldLabel
-            label="工作区文件后端"
-            help="选择工作区文件保存在当前服务器磁盘，还是保存到可共享的数据库存储。"
-          />
-        </template>
-        <el-select v-model="form.fsBackend" style="width: 100%">
-          <el-option label="本地磁盘" value="LOCAL" />
-          <el-option label="数据库共享存储" value="REMOTE" />
-        </el-select>
-      </el-form-item>
 
       <div class="form-2col">
         <el-form-item>

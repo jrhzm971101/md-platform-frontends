@@ -675,6 +675,7 @@ function resourceLabel(type: DataRoleResourceType, resourceKey: string): string 
               multiple
               filterable
               collapse-tags
+              :max-collapse-tags="0"
               collapse-tags-tooltip
               style="width: 100%"
               :placeholder="`选择可访问的 ${resourceSection.label}`"
@@ -699,6 +700,7 @@ function resourceLabel(type: DataRoleResourceType, resourceKey: string): string 
           multiple
           filterable
           collapse-tags
+          :max-collapse-tags="0"
           collapse-tags-tooltip
           style="width: 100%"
           placeholder="选择拥有该数据角色的 Agent 平台用户"

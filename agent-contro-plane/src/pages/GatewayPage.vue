@@ -32,7 +32,7 @@ import { formatDateTime, formatRelative } from '@/lib/format';
 import { agentDisplayName } from '@/lib/agentDisplay';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import PaneCard from '@/components/ui/PaneCard.vue';
-import KVList from '@/components/ui/KVList.vue';
+import MetadataTable from '@/components/ui/MetadataTable.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
@@ -170,7 +170,7 @@ const statusItems = computed<KVItem[]>(() => {
         <AppNote v-if="runtime && !runtime.built" tone="warn" class="mb">
           {{ runtime.note }}
         </AppNote>
-        <KVList :items="statusItems" label-width="112px" />
+        <MetadataTable :items="statusItems" label-width="128px" />
       </PaneCard>
 
       <PaneCard title="主智能体">

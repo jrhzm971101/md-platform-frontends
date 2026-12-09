@@ -315,14 +315,14 @@ function skillLabel(skillName: string): string {
       </template>
     </EmptyState>
     <el-table v-else :data="visible" row-key="groupKey">
-      <el-table-column label="工具组" min-width="220">
+      <el-table-column label="工具组" min-width="260">
         <template #default="{ row }">
           <div class="group-name">
             <b>{{ row.displayName }}</b>
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="工具数" width="120">
+      <el-table-column label="工具数" width="100">
         <template #default="{ row }">
           <button
             type="button"
@@ -334,7 +334,7 @@ function skillLabel(skillName: string): string {
           </button>
         </template>
       </el-table-column>
-      <el-table-column label="激活 Skill" width="130">
+      <el-table-column label="激活 Skill" width="120">
         <template #default="{ row }">
           <button
             type="button"
@@ -346,14 +346,14 @@ function skillLabel(skillName: string): string {
           </button>
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="100">
+      <el-table-column label="状态" width="90">
         <template #default="{ row }">
           <AppBadge :variant="row.enabled ? 'ok' : 'off'">
             {{ row.enabled ? '启用' : '停用' }}
           </AppBadge>
         </template>
       </el-table-column>
-      <el-table-column label="影响规则" width="110" align="center">
+      <el-table-column label="影响规则" width="100" align="center">
         <template #default="{ row }">
           <button
             type="button"
@@ -365,12 +365,12 @@ function skillLabel(skillName: string): string {
           </button>
         </template>
       </el-table-column>
-      <el-table-column label="最近修改" width="120">
+      <el-table-column label="最近修改" width="110">
         <template #default="{ row }">
           <span class="muted">{{ formatRelative(row.updatedAtMs) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="240" align="right">
+      <el-table-column label="操作" width="220" align="right">
         <template #default="{ row }">
           <el-button text size="small" @click="openDetail(row)">详情</el-button>
           <el-button text size="small" @click="openEdit(row)">编辑</el-button>
@@ -461,6 +461,9 @@ function skillLabel(skillName: string): string {
         <el-select
           v-model="form.toolBeanNames"
           multiple
+          collapse-tags
+          :max-collapse-tags="0"
+          collapse-tags-tooltip
           filterable
           clearable
           placeholder="从工具目录选择"

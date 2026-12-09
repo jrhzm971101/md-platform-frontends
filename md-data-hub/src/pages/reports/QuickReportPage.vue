@@ -209,6 +209,9 @@ const CHANNELS: Array<{ value: Channel; label: string }> = (['WECOM', 'EMAIL', '
             <el-select
               v-model="form.receivers"
               multiple
+              collapse-tags
+              :max-collapse-tags="0"
+              collapse-tags-tooltip
               filterable
               allow-create
               default-first-option

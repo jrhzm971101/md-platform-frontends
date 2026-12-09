@@ -178,7 +178,20 @@ const ruleOf = (ruleId: number) => (rulesQuery.data.value ?? []).find((item) => 
 
       <div v-if="card.relatedIndicators.length" class="mc__inds">
         <span class="mc__lb">关联：</span>
-        <span v-for="name in card.relatedIndicators" :key="name" class="ind-chip">{{ name }}</span>
+        <span
+          v-for="name in card.relatedIndicators.slice(0, 2)"
+          :key="name"
+          class="ind-chip"
+        >
+          {{ name }}
+        </span>
+        <span
+          v-if="card.relatedIndicators.length > 2"
+          class="ind-chip"
+          :title="card.relatedIndicators.slice(2).join('、')"
+        >
+          +{{ card.relatedIndicators.length - 2 }}
+        </span>
       </div>
 
       <p class="mc__cond mono">{{ card.conditionText }}</p>

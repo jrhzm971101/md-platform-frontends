@@ -122,21 +122,21 @@ function permissionName(code: string): string {
       hint="成员关系由 Personnel 平台维护。"
     />
     <el-table v-else :data="visible" @row-click="open">
-      <el-table-column label="用户" min-width="220">
+      <el-table-column label="用户" min-width="240">
         <template #default="{ row }">
           <div class="user">
             <b>{{ row.displayName || '未命名用户' }}</b>
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="全局身份" width="130">
+      <el-table-column label="全局身份" width="110">
         <template #default="{ row }">
           <AppBadge :variant="row.globalRole === 'SUPER_ADMIN' ? 'rw' : 'off'">
             {{ globalRoleLabel(row.globalRole) }}
           </AppBadge>
         </template>
       </el-table-column>
-      <el-table-column label="角色与权限" min-width="230">
+      <el-table-column label="角色与权限" width="220">
         <template #default="{ row }">
           <button
             type="button"

@@ -15,6 +15,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router';
 import {
   Avatar,
+  ArrowRight,
   Box,
   Checked,
   ChatLineSquare,
@@ -45,7 +46,7 @@ import {
 } from '@element-plus/icons-vue';
 import CommandPalette from './CommandPalette.vue';
 import RouteBoundary from './RouteBoundary.vue';
-import { visibleNavGroups } from './nav';
+import { visibleNavGroups, type NavGroup } from './nav';
 import { otherPlatforms, PORTAL_URL, type PlatformEntry } from './platforms';
 import { tabKeyForRoute, tabTitleForRoute, type PageTab } from './tabs';
 import { readPlatformPermissions } from '@/lib/auth';
@@ -56,6 +57,7 @@ const paletteOpen = ref(false);
 const navOpen = ref(false);
 const navButtonRef = ref<HTMLButtonElement | null>(null);
 const navPanelRef = ref<HTMLElement | null>(null);
+const openGroups = ref<string[]>([]);
 const platformPermissions = readPlatformPermissions();
 const sideNavGroups = computed(() => visibleNavGroups(platformPermissions));
 const NAV_FOCUS_DELAY_MS = 220;
@@ -120,7 +122,22 @@ const iconMap = {
   models: Cpu,
   environments: Grid,
   storage: Coin,
+  'analytics-models': Cpu,
+  'analytics-tools': Tools,
+  'analytics-quotas': Coin,
+  'analytics-audit': Guide,
 } as const;
+
+const groupIconMap: Record<string, typeof Odometer> = {
+  运行状态: Odometer,
+  编排定义: Operation,
+  能力资源: Collection,
+  接入: Connection,
+  运行产物: Folder,
+  运营治理: Coin,
+  平台管理: Lock,
+  业务: Grid,
+};
 
 /*
  * 页面标签页。
@@ -291,6 +308,26 @@ function closeTab(tab: PageTab): void {
 const isActive = (path: string) =>
   path === '/' ? route.path === '/' : route.path === path || route.path.startsWith(`${path}/`);
 
+function groupIsActive(group: NavGroup): boolean {
+  return group.items.some((item) => isActive(item.path));
+}
+
+function isGroupOpen(group: NavGroup): boolean {
+  return openGroups.value.includes(group.title);
+}
+
+function toggleGroup(group: NavGroup): void {
+  if (isGroupOpen(group)) {
+    openGroups.value = openGroups.value.filter((title) => title !== group.title);
+    return;
+  }
+  openGroups.value = [...openGroups.value, group.title];
+}
+
+function closeNavigation(): void {
+  navOpen.value = false;
+}
+
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && navOpen.value) {
     navOpen.value = false;
@@ -428,20 +465,71 @@ onBeforeUnmount(() => {
     />
     <aside class="side" aria-label="侧栏">
       <nav id="primary-nav" ref="navPanelRef" class="nav" aria-label="主导航">
-        <template v-for="group in sideNavGroups" :key="group.title || 'root'">
-          <div v-if="group.title" class="grp">{{ group.title }}</div>
-          <router-link
-            v-for="item in group.items"
-            :key="item.key"
-            class="item"
-            :class="{ on: isActive(item.path) }"
-            :to="item.path"
+        <template
+          v-for="(group, groupIndex) in sideNavGroups"
+          :key="group.title || 'root'"
+        >
+          <template v-if="!group.title">
+            <router-link
+              v-for="item in group.items"
+              :key="item.key"
+              class="item"
+              :class="{ on: isActive(item.path) }"
+              :to="item.path"
+            >
+              <el-icon :size="17">
+                <component :is="iconMap[item.key as keyof typeof iconMap]" />
+              </el-icon>
+              <span class="item__lb">{{ item.label }}</span>
+            </router-link>
+          </template>
+          <button
+            v-else
+            type="button"
+            class="item navgroup"
+            :class="{ on: groupIsActive(group) }"
+            :aria-label="`${group.title}，${group.items.length} 个页面`"
+            :aria-controls="`nav-submenu-${groupIndex}`"
+            :aria-expanded="isGroupOpen(group)"
+            @click="toggleGroup(group)"
           >
-            <el-icon :size="15">
-              <component :is="iconMap[item.key as keyof typeof iconMap]" />
+            <el-icon :size="17">
+              <component :is="groupIconMap[group.title] ?? Collection" />
             </el-icon>
-            <span class="item__lb">{{ item.label }}</span>
-          </router-link>
+            <span class="item__lb">{{ group.title }}</span>
+            <el-icon
+              class="navgroup__arrow"
+              :class="{ 'is-open': isGroupOpen(group) }"
+              :size="13"
+            >
+              <ArrowRight />
+            </el-icon>
+          </button>
+          <Transition name="submenu">
+            <div
+              v-if="isGroupOpen(group)"
+              :id="`nav-submenu-${groupIndex}`"
+              class="nav-subnav"
+              role="group"
+              :aria-label="group.title"
+            >
+              <router-link
+                v-for="item in group.items"
+                :key="item.key"
+                class="nav-subitem"
+                :class="{ on: isActive(item.path) }"
+                :to="item.path"
+                :aria-current="isActive(item.path) ? 'page' : undefined"
+                @click="closeNavigation"
+              >
+                <el-icon :size="14">
+                  <component :is="iconMap[item.key as keyof typeof iconMap]" />
+                </el-icon>
+                <span>{{ item.label }}</span>
+                <span v-if="isActive(item.path)" class="nav-subitem__current">当前</span>
+              </router-link>
+            </div>
+          </Transition>
         </template>
       </nav>
 
@@ -582,28 +670,30 @@ onBeforeUnmount(() => {
 
 /* ---------- 导航 ---------- */
 .nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
   flex: 1;
   overflow-y: auto;
-  padding: var(--s1) var(--s3) var(--s3);
-}
-.grp {
-  padding: var(--s4) var(--s2) 6px;
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  color: var(--t3);
+  padding: var(--s4) var(--s3) var(--s5);
 }
 .item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  height: 40px;
-  padding: 0 12px;
-  margin-bottom: 2px;
+  gap: 14px;
+  width: 100%;
+  height: 50px;
+  flex: 0 0 auto;
+  padding: 0 14px;
+  border: 0;
   border-radius: var(--r-md);
+  background: transparent;
   color: var(--t2);
-  font-size: 15px;
+  font-family: inherit;
+  font-size: 15.5px;
   font-weight: 500;
+  text-align: left;
+  cursor: pointer;
   transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease);
 }
 .item:hover {
@@ -621,6 +711,80 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.navgroup__arrow {
+  flex: 0 0 auto;
+  color: var(--t3);
+  transition: transform var(--dur) var(--ease);
+}
+.navgroup__arrow.is-open {
+  transform: rotate(90deg);
+}
+.item.on .navgroup__arrow {
+  color: var(--pri-ink);
+}
+
+.nav-subnav {
+  display: grid;
+  gap: 2px;
+  margin: 1px 0 8px 22px;
+  padding: 3px 0 3px var(--s3);
+  border-left: 1px solid var(--bd);
+}
+.nav-subitem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 9px;
+  border-radius: var(--r-sm);
+  color: var(--t2);
+  font-size: 13.5px;
+  font-weight: 500;
+  transition:
+    background-color var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+.nav-subitem:hover {
+  background: var(--panel-tint);
+  color: var(--t1);
+}
+.nav-subitem:focus-visible {
+  outline: 2px solid var(--pri);
+  outline-offset: 2px;
+}
+.nav-subitem.on {
+  background: var(--pri-soft);
+  color: var(--pri-ink);
+  font-weight: 600;
+}
+.nav-subitem span:not(.nav-subitem__current) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nav-subitem__current {
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: var(--r-xs);
+  background: var(--panel);
+  color: var(--pri-ink);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.submenu-enter-active,
+.submenu-leave-active {
+  transition:
+    opacity var(--dur) var(--ease),
+    transform var(--dur) var(--ease);
+}
+.submenu-enter-from,
+.submenu-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
 }
 .sfoot {
   display: flex;
@@ -955,8 +1119,11 @@ onBeforeUnmount(() => {
     padding-top: var(--s2);
   }
   .item {
-    height: 44px;
+    height: 48px;
     font-size: 14px;
+  }
+  .nav-subitem {
+    min-height: 44px;
   }
   .body {
     padding: var(--s4) var(--s4) var(--s7);

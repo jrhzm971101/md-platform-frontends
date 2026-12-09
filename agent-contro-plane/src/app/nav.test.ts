@@ -32,10 +32,12 @@ describe('侧边导航分组', () => {
       '能力资源',
       '接入',
       '运行产物',
+      '运营治理',
       '平台管理',
       '业务',
     ]);
     expect(navGroups[1].items[0].key).toBe('chat');
+    expect(navGroups[0].items.map((item) => item.key)).toEqual(['overview']);
   });
 
   /*
@@ -50,6 +52,12 @@ describe('侧边导航分组', () => {
     expect(itemsOf('编排定义')).toEqual(['models', 'agents', 'harness', 'workflows', 'schedules']);
     expect(itemsOf('运行状态')).toEqual(['chat', 'traces', 'sessions']);
     expect(itemsOf('运行产物')).toEqual(['workspace', 'storage']);
+    expect(itemsOf('运营治理')).toEqual([
+      'analytics-models',
+      'analytics-tools',
+      'analytics-quotas',
+      'analytics-audit',
+    ]);
     expect(itemsOf('平台管理')).toEqual([
       'users',
       'roles',

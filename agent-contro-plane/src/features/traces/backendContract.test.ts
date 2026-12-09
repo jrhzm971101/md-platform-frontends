@@ -73,14 +73,16 @@ describe('后端真实响应（fixture）', () => {
     const node = findTraceNode(roots, '1.1')!;
     const detail = describeTraceNode(node, page.events, traceSpanMs(roots));
 
-    expect(detail.sections.map((section) => section.title)).toEqual(['输入 · input', '输出 · output']);
+    expect(detail.sections.map((section) => section.title)).toEqual(['输入参数', '输出结果']);
     expect(detail.sections[0].json).toContain('visibleTools');
     expect(detail.sections[1].json).toContain('plannedTools');
 
     // token 分项来自 payload.metrics；inputTokens / outputTokens 已折进 Token 字段，不重复列
     expect(detail.fields.find((field) => field.label === 'Token')?.value)
-      .toBe('16,897（in 16,382 / out 515）');
-    expect(detail.fields.find((field) => field.label === 'cachedTokens')?.value).toBe('896');
+      .toBe('16,897');
+    expect(detail.fields.find((field) => field.label === 'Token')?.note)
+      .toBe('输入 16,382 / 输出 515');
+    expect(detail.fields.find((field) => field.label === '缓存 Token')?.value).toBe('896');
   });
 
   it('run 级元信息取真实事件推导，token 不因根节点而翻倍', () => {
@@ -133,9 +135,9 @@ describe('异步派发的真实响应（wait + 子会话归属）', () => {
       traceSpanMs(roots),
     );
 
-    expect(detail.fields.find((field) => field.label === 'dispatchStatus')?.value).toBe('accepted');
-    expect(detail.fields.find((field) => field.label === 'taskId')?.value).toMatch(/^task_/);
-    expect(detail.fields.find((field) => field.label === 'childSession')?.value).toMatch(/^sub-/);
+    expect(detail.fields.find((field) => field.label === '派发状态')?.value).toBe('已受理');
+    expect(detail.fields.find((field) => field.label === '后台任务号')?.value).toMatch(/^task_/);
+    expect(detail.fields.find((field) => field.label === '子会话')?.value).toMatch(/^sub-/);
     expect(detail.sections.find((section) => section.title === '说明')?.json)
       .toContain('已在后台继续执行');
   });

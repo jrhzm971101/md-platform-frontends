@@ -59,7 +59,7 @@ import PaneCard from '@/components/ui/PaneCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
-import KVList from '@/components/ui/KVList.vue';
+import MetadataTable from '@/components/ui/MetadataTable.vue';
 import JsonBlock from '@/components/ui/JsonBlock.vue';
 
 const props = defineProps<{ table: string; slotId: string }>();
@@ -266,7 +266,7 @@ async function confirmDelete(): Promise<void> {
 
   <div v-else class="stack">
     <PaneCard title="概况">
-      <KVList class="mt2" :items="detailKv" label-width="112px" />
+      <MetadataTable :items="detailKv" label-width="130px" />
     </PaneCard>
 
     <PaneCard title="状态行" :right="`${slots.length} 行`">
@@ -283,12 +283,12 @@ async function confirmDelete(): Promise<void> {
         <el-table-column label="版本" width="90" align="right">
           <template #default="{ row }"><span class="mono">{{ row.version ?? '—' }}</span></template>
         </el-table-column>
-        <el-table-column label="创建时间" min-width="200">
+        <el-table-column label="创建时间" width="170">
           <template #default="{ row }">
             <span class="mono">{{ row.createdAt ? formatDateTime(row.createdAt) : '—' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="最近写入" min-width="200">
+        <el-table-column label="最近写入" width="170">
           <template #default="{ row }">
             <span class="mono">{{ row.updatedAt ? formatDateTime(row.updatedAt) : '—' }}</span>
           </template>
@@ -297,7 +297,7 @@ async function confirmDelete(): Promise<void> {
     </PaneCard>
 
     <PaneCard v-if="snapshot" title="上下文摘要">
-      <KVList :items="snapshotKv" label-width="112px" />
+      <MetadataTable :items="snapshotKv" label-width="140px" />
 
       <template v-if="snapshot.tasksTotal > 0">
         <h4 class="sub">任务清单（{{ snapshot.tasksTotal }}）</h4>

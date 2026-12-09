@@ -47,8 +47,9 @@ import FilterChips from '@/components/ui/FilterChips.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppCard from '@/components/ui/AppCard.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
+import TagSummary from '@/components/ui/TagSummary.vue';
 import AppNote from '@/components/ui/AppNote.vue';
-import KVList from '@/components/ui/KVList.vue';
+import MetadataTable from '@/components/ui/MetadataTable.vue';
 import VersionsPanel from '@/components/controlplane/VersionsPanel.vue';
 import DataPager from '@/components/ui/DataPager.vue';
 import FieldLabel from '@/components/ui/FieldLabel.vue';
@@ -519,7 +520,7 @@ const defaultItems = computed(() =>
       </template>
       <template #tags>
         <!-- model-key 降为次要索引：agent 的 model-ref 引用它时填的是这个值 -->
-        <span v-for="tag in row.bizTags ?? []" :key="tag" class="tag-chip">{{ tag }}</span>
+        <TagSummary :tags="row.bizTags ?? []" />
       </template>
     </AppCard>
   </div>
@@ -532,7 +533,7 @@ const defaultItems = computed(() =>
   />
 
   <el-dialog v-model="defaultOpen" title="调用参数默认值" width="720px">
-    <KVList v-if="defaultItems.length > 0" label-width="132px" :items="defaultItems" />
+    <MetadataTable v-if="defaultItems.length > 0" label-width="150px" :items="defaultItems" />
     <div v-else class="hint">读不到默认值。</div>
   </el-dialog>
 
@@ -828,6 +829,9 @@ const defaultItems = computed(() =>
               <el-select
                 v-model="draft.bizTags"
                 multiple
+                collapse-tags
+                :max-collapse-tags="0"
+                collapse-tags-tooltip
                 filterable
                 allow-create
                 default-first-option

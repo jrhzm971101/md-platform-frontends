@@ -54,6 +54,7 @@ import FilterChips from '@/components/ui/FilterChips.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppCard from '@/components/ui/AppCard.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
+import TagSummary from '@/components/ui/TagSummary.vue';
 import DataPager from '@/components/ui/DataPager.vue';
 import FieldLabel from '@/components/ui/FieldLabel.vue';
 import { useDebounce } from '@/lib/useDebounce';
@@ -477,7 +478,7 @@ const removeMutation = useMutation({
              到底叫什么"。复制去配 prompt / channel / 子 agent 引用时要用的是它，不是展示名。 -->
         <span v-if="row.toolGroupKeys?.length" class="tag-chip">工具组 {{ row.toolGroupKeys.length }}</span>
         <span v-if="row.category" class="tag-chip">{{ row.category }}</span>
-        <span v-for="tag in row.bizTags ?? []" :key="tag" class="tag-chip">{{ tag }}</span>
+        <TagSummary :tags="row.bizTags ?? []" />
       </template>
       <template #footer>
         <span class="spacer" />
@@ -551,6 +552,9 @@ const removeMutation = useMutation({
           <el-select
             v-model="form.bizTags"
             multiple
+            collapse-tags
+            :max-collapse-tags="0"
+            collapse-tags-tooltip
             filterable
             allow-create
             default-first-option
@@ -587,7 +591,17 @@ const removeMutation = useMutation({
           <template #label>
             <FieldLabel label="工具" help="直接授予该智能体调用的工具；实际执行仍受权限规则约束。" />
           </template>
-          <el-select v-model="form.tools" multiple filterable clearable placeholder="不挂工具" style="width: 100%">
+          <el-select
+            v-model="form.tools"
+            multiple
+            collapse-tags
+            :max-collapse-tags="0"
+            collapse-tags-tooltip
+            filterable
+            clearable
+            placeholder="不挂工具"
+            style="width: 100%"
+          >
             <el-option
               v-for="item in tools ?? []"
               :key="item.beanName"
@@ -607,6 +621,9 @@ const removeMutation = useMutation({
           <el-select
             v-model="form.toolGroupKeys"
             multiple
+            collapse-tags
+            :max-collapse-tags="0"
+            collapse-tags-tooltip
             filterable
             clearable
             placeholder="不绑定工具组"
@@ -628,7 +645,17 @@ const removeMutation = useMutation({
           <template #label>
             <FieldLabel label="中间件" help="在模型调用前后执行横切逻辑，例如上下文保护或运行记录。" />
           </template>
-          <el-select v-model="form.middleware" multiple filterable clearable placeholder="不挂中间件" style="width: 100%">
+          <el-select
+            v-model="form.middleware"
+            multiple
+            collapse-tags
+            :max-collapse-tags="0"
+            collapse-tags-tooltip
+            filterable
+            clearable
+            placeholder="不挂中间件"
+            style="width: 100%"
+          >
             <el-option
               v-for="item in middleware ?? []"
               :key="item.beanName"
@@ -642,7 +669,17 @@ const removeMutation = useMutation({
           <template #label>
             <FieldLabel label="技能" help="为该智能体预加载可复用的操作流程和领域能力。" />
           </template>
-          <el-select v-model="form.skillNames" multiple filterable clearable placeholder="不挂 skill" style="width: 100%">
+          <el-select
+            v-model="form.skillNames"
+            multiple
+            collapse-tags
+            :max-collapse-tags="0"
+            collapse-tags-tooltip
+            filterable
+            clearable
+            placeholder="不挂 skill"
+            style="width: 100%"
+          >
             <el-option
               v-for="item in skills ?? []"
               :key="item.skillName"
@@ -656,7 +693,17 @@ const removeMutation = useMutation({
           <template #label>
             <FieldLabel label="外部工具服务" help="绑定通过模型上下文协议接入的外部工具服务。" />
           </template>
-          <el-select v-model="form.mcpNames" multiple filterable clearable placeholder="不挂 MCP" style="width: 100%">
+          <el-select
+            v-model="form.mcpNames"
+            multiple
+            collapse-tags
+            :max-collapse-tags="0"
+            collapse-tags-tooltip
+            filterable
+            clearable
+            placeholder="不挂 MCP"
+            style="width: 100%"
+          >
             <el-option
               v-for="item in usableMcp"
               :key="item.serverName"

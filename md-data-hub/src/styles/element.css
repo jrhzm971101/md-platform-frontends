@@ -288,7 +288,7 @@
 }
 
 .el-table .cell {
-  padding: 0 var(--s4);
+  padding: 0 var(--s3);
   line-height: 1.5;
   word-break: break-word;
 }

@@ -41,6 +41,7 @@ import FilterChips from '@/components/ui/FilterChips.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppCard from '@/components/ui/AppCard.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
+import TagSummary from '@/components/ui/TagSummary.vue';
 import AppNote from '@/components/ui/AppNote.vue';
 import KeyValueEditor from '@/components/ui/KeyValueEditor.vue';
 import VersionsPanel from '@/components/controlplane/VersionsPanel.vue';
@@ -379,7 +380,7 @@ watch(drawerOpen, (open) => {
       </template>
       <template #tags>
         <!-- server-name 降为次要索引：agent 的 mcp-names 引用它时填的是这个值 -->
-        <span v-for="tag in row.bizTags ?? []" :key="tag" class="tag-chip">{{ tag }}</span>
+        <TagSummary :tags="row.bizTags ?? []" />
       </template>
     </AppCard>
   </div>
@@ -487,6 +488,9 @@ watch(drawerOpen, (open) => {
               <el-select
                 v-model="draft.bizTags"
                 multiple
+                collapse-tags
+                :max-collapse-tags="0"
+                collapse-tags-tooltip
                 filterable
                 allow-create
                 default-first-option
@@ -519,6 +523,9 @@ watch(drawerOpen, (open) => {
               <el-select
                 v-model="draft.enableTools"
                 multiple
+                collapse-tags
+                :max-collapse-tags="0"
+                collapse-tags-tooltip
                 filterable
                 allow-create
                 default-first-option
@@ -539,6 +546,9 @@ watch(drawerOpen, (open) => {
               <el-select
                 v-model="draft.disableTools"
                 multiple
+                collapse-tags
+                :max-collapse-tags="0"
+                collapse-tags-tooltip
                 filterable
                 allow-create
                 default-first-option

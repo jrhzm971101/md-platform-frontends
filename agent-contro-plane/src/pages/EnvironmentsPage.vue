@@ -213,7 +213,7 @@ closeGroupInInstanceManager = (groupCode) => {
       :title="total === 0 && !isFiltered ? '还没有环境' : '没有匹配的环境'"
     />
     <el-table v-else :data="visible" row-key="envCode">
-      <el-table-column label="环境" min-width="230">
+      <el-table-column label="环境" width="280">
         <template #default="{ row }">
           <div class="row wrap">
             <span class="strong">{{ row.displayName }}</span>
@@ -222,7 +222,7 @@ closeGroupInInstanceManager = (groupCode) => {
         </template>
       </el-table-column>
 
-      <el-table-column label="配置概览" min-width="220">
+      <el-table-column label="配置概览" width="180">
         <template #default="{ row }">
           <div class="summary">
             <AppBadge
@@ -232,6 +232,12 @@ closeGroupInInstanceManager = (groupCode) => {
               {{ row.requiredKeys > 0 ? `${row.readyKeys} / ${row.requiredKeys}` : '无必填项' }}
             </AppBadge>
           </div>
+        </template>
+      </el-table-column>
+
+      <el-table-column label="说明" min-width="320" show-overflow-tooltip>
+        <template #default="{ row }">
+          <span :class="{ muted: !row.description }">{{ row.description || '—' }}</span>
         </template>
       </el-table-column>
 
@@ -280,7 +286,7 @@ closeGroupInInstanceManager = (groupCode) => {
       </template>
     </EmptyState>
     <el-table v-else :data="groupRows" row-key="groupCode">
-      <el-table-column label="分组" min-width="240">
+      <el-table-column label="分组" min-width="320">
         <template #default="{ row }">
           <div class="row wrap">
             <span class="strong">{{ row.displayName }}</span>
@@ -295,7 +301,7 @@ closeGroupInInstanceManager = (groupCode) => {
         </template>
       </el-table-column>
 
-      <el-table-column label="组内键" width="110">
+      <el-table-column label="组内键" width="100">
         <template #default="{ row }">{{ row.keys.length }} 个</template>
       </el-table-column>
 
@@ -558,6 +564,9 @@ closeGroupInInstanceManager = (groupCode) => {
         <el-select
           v-model="instancePickerCodes"
           multiple
+          collapse-tags
+          :max-collapse-tags="0"
+          collapse-tags-tooltip
           filterable
           :disabled="!instancePickerGroup || instancePickerGroup.options.length === 0"
           :placeholder="instancePickerGroup?.options.length === 0 ? '该分组暂无实例' : '请选择实例'"

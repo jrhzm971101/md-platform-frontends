@@ -40,6 +40,7 @@ import FilterChips from '@/components/ui/FilterChips.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppCard from '@/components/ui/AppCard.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
+import TagSummary from '@/components/ui/TagSummary.vue';
 import AppNote from '@/components/ui/AppNote.vue';
 import VersionsPanel from '@/components/controlplane/VersionsPanel.vue';
 import DataPager from '@/components/ui/DataPager.vue';
@@ -369,7 +370,7 @@ const bodyChars = computed(() => draft.value?.body?.length ?? 0);
       </template>
       <template #tags>
         <!-- prompt-key 降为次要索引：agent 引用它时填的是这个值，不是展示名 -->
-        <span v-for="tag in row.bizTags ?? []" :key="tag" class="tag-chip">{{ tag }}</span>
+        <TagSummary :tags="row.bizTags ?? []" />
       </template>
     </AppCard>
   </div>
@@ -448,6 +449,9 @@ const bodyChars = computed(() => draft.value?.body?.length ?? 0);
             <el-select
               v-model="draft.bizTags"
               multiple
+              collapse-tags
+              :max-collapse-tags="0"
+              collapse-tags-tooltip
               filterable
               allow-create
               default-first-option

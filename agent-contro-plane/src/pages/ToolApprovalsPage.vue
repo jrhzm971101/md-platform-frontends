@@ -18,6 +18,8 @@ import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
 import DataPager from '@/components/ui/DataPager.vue';
+import MetadataTable from '@/components/ui/MetadataTable.vue';
+import type { KVItem } from '@/components/ui/types';
 import { usePageActive } from '@/lib/usePageActive';
 
 const queryClient = useQueryClient();
@@ -64,6 +66,21 @@ const selected = ref<ToolApproval | null>(null);
 const decisions = ref<Record<string, boolean>>({});
 const submitting = ref(false);
 const resultText = ref('');
+
+const approvalItems = computed<KVItem[]>(() => {
+  const current = selected.value;
+  if (!current) return [];
+  return [
+    {
+      label: 'Agent',
+      value: displayNameOf.value(current.agentId),
+      note: current.agentId,
+    },
+    { label: '申请人', value: current.userId, mono: true },
+    { label: '会话', value: current.sessionId, mono: true },
+    { label: '过期时间', value: expiresAt(current.expiresAtMs), mono: true },
+  ];
+});
 
 function open(row: ToolApproval) {
   selected.value = row;
@@ -146,36 +163,39 @@ function expiresAt(value: number): string {
       hint="权限规则命中 ASK 且 Agent 发起工具调用后，请求会出现在这里。"
     />
     <el-table v-else :data="visible" @row-click="open">
-      <el-table-column label="审批请求" min-width="190">
+      <el-table-column label="审批请求" min-width="240">
         <template #default="{ row }">
           <span class="mono strong">{{ row.confirmationId }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="Agent" min-width="150">
+      <el-table-column label="Agent" width="170">
         <template #default="{ row }">
           <span>{{ displayNameOf(row.agentId) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="申请人" min-width="130">
+      <el-table-column label="申请人" width="120">
         <template #default="{ row }">
           <span class="mono">{{ row.userId }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="工具" min-width="250">
+      <el-table-column label="工具" width="140">
         <template #default="{ row }">
-          <div class="tags">
-            <AppBadge v-for="tool in row.tools" :key="tool.toolCallId" variant="rw">
-              {{ tool.name }}
-            </AppBadge>
-          </div>
+          <button
+            type="button"
+            class="meta-summary"
+            :aria-label="`查看审批请求 ${row.confirmationId} 的工具明细`"
+            @click.stop="open(row)"
+          >
+            <span>{{ row.tools.length }} 个工具</span>
+          </button>
         </template>
       </el-table-column>
-      <el-table-column label="过期时间" width="180">
+      <el-table-column label="过期时间" width="172">
         <template #default="{ row }">
           <span class="mono muted">{{ expiresAt(row.expiresAtMs) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="90" align="right">
+      <el-table-column label="操作" width="80" align="right">
         <template #default="{ row }">
           <el-button link type="primary" @click.stop="open(row)">处理</el-button>
         </template>
@@ -199,12 +219,9 @@ function expiresAt(value: number): string {
         <AppBadge variant="rw">{{ selected.tools.length }} 个工具</AppBadge>
       </header>
 
-      <dl class="meta">
-        <div><dt>Agent</dt><dd>{{ displayNameOf(selected.agentId) }}</dd></div>
-        <div><dt>申请人</dt><dd class="mono">{{ selected.userId }}</dd></div>
-        <div><dt>会话</dt><dd class="mono">{{ selected.sessionId }}</dd></div>
-        <div><dt>过期时间</dt><dd class="mono">{{ expiresAt(selected.expiresAtMs) }}</dd></div>
-      </dl>
+      <div class="approval-meta">
+        <MetadataTable :items="approvalItems" label-width="110px" />
+      </div>
 
       <div class="decision-bar">
         <span>批量设置</span>
@@ -271,27 +288,11 @@ function expiresAt(value: number): string {
   color: var(--t3);
   font-size: 12px;
 }
-.meta {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 1px;
-  margin: var(--s5) 0;
+.approval-meta {
   overflow: hidden;
+  margin: var(--s5) 0;
   border: 1px solid var(--bd);
   border-radius: var(--r-md);
-  background: var(--bd);
-}
-.meta div {
-  padding: 12px;
-  background: var(--panel);
-}
-.meta dt {
-  color: var(--t3);
-  font-size: 11.5px;
-}
-.meta dd {
-  margin: 5px 0 0;
-  font-size: 12.5px;
 }
 .decision-bar {
   display: flex;

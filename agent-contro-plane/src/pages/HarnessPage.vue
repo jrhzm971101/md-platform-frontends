@@ -47,6 +47,7 @@ import FilterField from '@/components/ui/FilterField.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppCard from '@/components/ui/AppCard.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
+import TagSummary from '@/components/ui/TagSummary.vue';
 import DataPager from '@/components/ui/DataPager.vue';
 import FieldLabel from '@/components/ui/FieldLabel.vue';
 import { useDebounce } from '@/lib/useDebounce';
@@ -421,7 +422,7 @@ function handleCardCommand(command: unknown) {
         <!-- agent-name 降为次要索引：子 agent / channel 兜底 / 日志里引用的都是它 -->
         <span v-if="row.toolGroupKeys?.length" class="tag-chip">工具组 {{ row.toolGroupKeys.length }}</span>
         <span v-if="row.category" class="tag-chip">{{ row.category }}</span>
-        <span v-for="tag in row.bizTags ?? []" :key="tag" class="tag-chip">{{ tag }}</span>
+        <TagSummary :tags="row.bizTags ?? []" />
       </template>
       <template #footer>
         <span class="spacer" />
@@ -599,6 +600,9 @@ function handleCardCommand(command: unknown) {
         <el-select
           v-model="form.toolGroupKeys"
           multiple
+            collapse-tags
+            :max-collapse-tags="0"
+            collapse-tags-tooltip
           filterable
           clearable
           placeholder="不绑定工具组"

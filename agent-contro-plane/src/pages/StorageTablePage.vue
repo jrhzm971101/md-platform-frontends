@@ -36,7 +36,7 @@ import { agentDisplayName } from '@/lib/agentDisplay';
 import type { BadgeVariant, KVItem } from '@/components/ui/types';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import PaneCard from '@/components/ui/PaneCard.vue';
-import KVList from '@/components/ui/KVList.vue';
+import MetadataTable from '@/components/ui/MetadataTable.vue';
 import FilterBar from '@/components/ui/FilterBar.vue';
 import FilterField from '@/components/ui/FilterField.vue';
 import TableCard from '@/components/ui/TableCard.vue';
@@ -193,7 +193,7 @@ function refresh(): void {
       <div class="row mb">
         <AppBadge :variant="stateBadge.variant">{{ stateBadge.text }}</AppBadge>
       </div>
-      <KVList :items="tableKv" label-width="112px" />
+      <MetadataTable :items="tableKv" label-width="130px" />
     </PaneCard>
 
     <FilterBar :result="{ count: sessions?.total ?? 0, total: sessions?.tableTotal ?? 0, noun: '个会话' }">
@@ -235,7 +235,7 @@ function refresh(): void {
           <el-table-column label="大小" width="100" align="right">
             <template #default="{ row }"><span class="mono">{{ formatBytes(row.bytes) }}</span></template>
           </el-table-column>
-          <el-table-column label="最近写入" width="200">
+          <el-table-column label="最近写入" width="170">
             <template #default="{ row }">
               <span class="mono">{{ formatDateTime(row.updatedAt) }}</span>
             </template>

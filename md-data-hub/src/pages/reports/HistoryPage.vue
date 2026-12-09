@@ -257,7 +257,7 @@ const FORMATS: Array<{ value: 'all' | ReportRecord['format']; label: string }> =
         <template #default="{ row }"><span class="mono">{{ row.size }}</span></template>
       </el-table-column>
 
-      <el-table-column label="状态" min-width="190">
+      <el-table-column label="状态" width="160">
         <template #default="{ row }">
           <div class="row inline">
             <StatusDot :tone="statusTone(row)" :pulse="row.status === 'running'" />

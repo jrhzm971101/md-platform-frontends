@@ -1054,6 +1054,9 @@ async function confirmRollback(version: number) {
                 <el-select
                   v-model="draft.agent.bizTags"
                   multiple
+                  collapse-tags
+                  :max-collapse-tags="0"
+                  collapse-tags-tooltip
                   filterable
                   allow-create
                   default-first-option
@@ -1790,6 +1793,9 @@ async function confirmRollback(version: number) {
                 <el-select
                   v-model="mm.evictExcludedTools"
                   multiple
+                  collapse-tags
+                  :max-collapse-tags="0"
+                  collapse-tags-tooltip
                   filterable
                   allow-create
                   default-first-option
@@ -1873,6 +1879,9 @@ async function confirmRollback(version: number) {
                   <el-select
                     v-model="ws.additionalContextFiles"
                     multiple
+                    collapse-tags
+                    :max-collapse-tags="0"
+                    collapse-tags-tooltip
                     filterable
                     allow-create
                     default-first-option
@@ -1928,6 +1937,9 @@ async function confirmRollback(version: number) {
                   <el-select
                     v-model="ws.enableSkills"
                     multiple
+                    collapse-tags
+                    :max-collapse-tags="0"
+                    collapse-tags-tooltip
                     filterable
                     clearable
                     placeholder="可选"
@@ -1951,6 +1963,9 @@ async function confirmRollback(version: number) {
                   <el-select
                     v-model="ws.disableSkills"
                     multiple
+                    collapse-tags
+                    :max-collapse-tags="0"
+                    collapse-tags-tooltip
                     filterable
                     clearable
                     placeholder="可选"
@@ -2185,7 +2200,16 @@ async function confirmRollback(version: number) {
                           help="仅允许该子智能体使用的工具范围；留空时继承主智能体的可用工具。"
                         />
                       </template>
-                      <el-select v-model="row.tools" multiple filterable clearable style="width: 100%">
+                      <el-select
+                        v-model="row.tools"
+                        multiple
+                        collapse-tags
+                        :max-collapse-tags="0"
+                        collapse-tags-tooltip
+                        filterable
+                        clearable
+                        style="width: 100%"
+                      >
                         <el-option
                           v-for="item in tools ?? []"
                           :key="item.beanName"
@@ -2201,7 +2225,16 @@ async function confirmRollback(version: number) {
                           help="仅允许该子智能体加载和使用的技能范围。"
                         />
                       </template>
-                      <el-select v-model="row.skills" multiple filterable clearable style="width: 100%">
+                      <el-select
+                        v-model="row.skills"
+                        multiple
+                        collapse-tags
+                        :max-collapse-tags="0"
+                        collapse-tags-tooltip
+                        filterable
+                        clearable
+                        style="width: 100%"
+                      >
                         <el-option
                           v-for="item in skills ?? []"
                           :key="item.skillName"
@@ -2274,6 +2307,9 @@ async function confirmRollback(version: number) {
             v-else
             v-model="activeRefValues"
             multiple
+            collapse-tags
+            :max-collapse-tags="0"
+            collapse-tags-tooltip
             filterable
             clearable
             placeholder="不绑定"

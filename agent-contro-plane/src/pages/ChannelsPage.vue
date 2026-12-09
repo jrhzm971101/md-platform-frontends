@@ -802,7 +802,7 @@ function confirmRollback(version: number) {
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="兜底 Agent" min-width="150">
+      <el-table-column label="兜底 Agent" width="170">
         <template #default="{ row }">
           <!-- 兜底 agent 存的是标识，这里翻成展示名；标识用 title 保留。
                做成链接：渠道与 agent 是"入口 ↔ 落点"的关系，排查走查时两边都要能互相点过去。 -->
@@ -817,7 +817,7 @@ function confirmRollback(version: number) {
           </router-link>
         </template>
       </el-table-column>
-      <el-table-column label="运行状态" min-width="180">
+      <el-table-column label="运行状态" width="180">
         <template #default="{ row }">
           <div class="cell">
             <AppBadge :variant="runTone(row)">{{ runText(row) }}</AppBadge>

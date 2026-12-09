@@ -115,6 +115,20 @@ export const navGroups: NavGroup[] = [
     ],
   },
   {
+    title: '运营治理',
+    items: [
+      { key: 'analytics-models', label: '模型用量', path: '/analytics/model-usage' },
+      { key: 'analytics-tools', label: '工具与资源', path: '/analytics/tools-resources' },
+      { key: 'analytics-quotas', label: '配额与成本', path: '/analytics/quotas' },
+      {
+        key: 'analytics-audit',
+        label: '操作审计',
+        path: '/analytics/audit',
+        permissions: ['agent:manage'],
+      },
+    ],
+  },
+  {
     title: '平台管理',
     /*
      * 这一组回答「谁能使用和管理 Agent 平台」：人员、角色、权限目录、待审批调用，

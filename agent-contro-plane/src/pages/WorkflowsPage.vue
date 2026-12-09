@@ -270,23 +270,23 @@ const runBlockedReasonOf = (row: WorkflowRow) =>
           <span :class="{ muted: !row.description }">{{ row.description?.trim() || '—' }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="状态" min-width="124">
+      <el-table-column label="状态" width="116">
         <template #default="{ row }">
           <AppBadge :variant="STAGE_TONE[stageOf(row)]">{{ STAGE_TEXT[stageOf(row)] }}</AppBadge>
           <div v-if="isEmptyGraph(row)" class="cell-sub">空图</div>
         </template>
       </el-table-column>
-      <el-table-column label="节点 / 连线" min-width="110" align="right">
+      <el-table-column label="节点 / 连线" width="100" align="right">
         <template #default="{ row }">
           <span class="mono">{{ row.nodeCount }} / {{ row.edgeCount }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="版本" min-width="90" align="right">
+      <el-table-column label="版本" width="80" align="right">
         <template #default="{ row }">
           <span class="mono">{{ row.version === null ? '—' : `v${row.version}` }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="最近改动" min-width="110">
+      <el-table-column label="最近改动" width="120">
         <template #default="{ row }">
           <span class="muted">{{ formatRelative(row.updatedAtMs) }}</span>
         </template>

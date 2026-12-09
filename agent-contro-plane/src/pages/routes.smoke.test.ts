@@ -962,6 +962,78 @@ const OVERVIEW: Overview = {
   generatedAtMs: 1_790_066_317_176,
 };
 
+const ANALYTICS_DASHBOARD = {
+  period: { fromMs: 1_790_000_000_000, toMs: 1_790_086_400_000, bucketMs: 300_000 },
+  summary: {
+    requests: 128,
+    inputTokens: 1_420_000,
+    outputTokens: 400_000,
+    cachedTokens: 860_000,
+    totalTokens: 1_820_000,
+    errors: 3,
+    errorRate: 2.34,
+    currentRpm: 8,
+    currentTpm: 92_000,
+    activeAgents: 2,
+    estimatedCost: 4.82,
+  },
+  series: [
+    { bucketStartMs: 1_790_000_000_000, requests: 42, inputTokens: 460_000, outputTokens: 120_000, totalTokens: 580_000, errors: 1 },
+    { bucketStartMs: 1_790_000_300_000, requests: 86, inputTokens: 960_000, outputTokens: 280_000, totalTokens: 1_240_000, errors: 2 },
+  ],
+  models: [
+    {
+      modelKey: 'ds-flash', displayName: 'DeepSeek V4 Flash', provider: 'deepseek',
+      requests: 128, inputTokens: 1_420_000, outputTokens: 400_000,
+      cachedTokens: 860_000, totalTokens: 1_820_000, errors: 3,
+      averageLatencyMs: 2800, estimatedCost: 4.82,
+    },
+  ],
+  agents: [
+    { key: 'test_agent', label: 'test_agent', requests: 90, totalTokens: 1_200_000, errors: 2 },
+    { key: 'smoke_harness', label: 'smoke_harness', requests: 38, totalTokens: 620_000, errors: 1 },
+  ],
+  users: [
+    { key: 'console', label: 'console', requests: 128, totalTokens: 1_820_000, errors: 3 },
+  ],
+  sources: [
+    { key: 'console', label: 'console', requests: 128, totalTokens: 1_820_000, errors: 3 },
+  ],
+  tools: [
+    { name: 'taskList', category: 'LOCAL', resourceName: null, calls: 22, errors: 0, averageDurationMs: 82, lastCalledAtMs: 1_790_086_000_000 },
+    { name: 'smartsheet_records_list', category: 'MCP', resourceName: 'workwx-doc-mcp', calls: 9, errors: 1, averageDurationMs: 420, lastCalledAtMs: 1_790_085_000_000 },
+  ],
+  resources: [
+    { resourceType: 'SKILL', agentName: 'test_agent', resourceName: 'read-roster', loads: 6, calls: 4, lastUsedAtMs: 1_790_085_000_000 },
+    { resourceType: 'MCP', agentName: 'test_agent', resourceName: 'workwx-doc-mcp', loads: 6, calls: 9, lastUsedAtMs: 1_790_085_500_000 },
+  ],
+  quotas: [
+    {
+      modelKey: 'ds-flash', displayName: 'DeepSeek V4 Flash', provider: 'deepseek',
+      quotaGroup: 'deepseek-main', rpmLimit: 60, tpmLimit: 100_000,
+      inputPricePerMillion: 1, outputPricePerMillion: 2, cachedInputPricePerMillion: 0.2,
+      currency: 'CNY', warningPercent: 80, enabled: true,
+      currentRpm: 8, currentTpm: 92_000, todayTokens: 1_820_000, todayCost: 4.82,
+      alertLevel: 'WARNING',
+    },
+  ],
+};
+
+const AUDIT_PAGE = {
+  items: [
+    {
+      eventId: 'aud-smoke-1', requestId: 'req-smoke-1', traceId: 'trc-smoke-1',
+      actor: 'admin', resourceType: 'MODEL_QUOTA', resourceKey: 'ds-flash',
+      action: 'UPDATE_QUOTA', httpMethod: 'PUT', path: '/api/analytics/quotas/ds-flash',
+      status: 'SUCCESS', httpStatus: 200, durationMs: 18, clientIp: '127.0.0.1',
+      detail: null, occurredAtMs: 1_790_086_000_000,
+    },
+  ],
+  total: 1,
+  page: 1,
+  size: 20,
+};
+
 /*
  * 模型页夹具（形状照抄 ModelViews.ModelRow）。
  *
@@ -1775,6 +1847,8 @@ const RESPONSES: Record<string, unknown> = {
   '/api/workspace/runtime/file': WORKSPACE_RUNTIME_FILE,
 
   '/api/overview': OVERVIEW,
+  '/api/analytics/dashboard': ANALYTICS_DASHBOARD,
+  '/api/analytics/audit': AUDIT_PAGE,
   '/api/models': pageOf(MODEL_ROWS),
   /* 与 /api/models/{key} 同前缀不同 pathname：夹具按 pathname 精确匹配，不会串 */
   '/api/models/defaults': MODEL_DEFAULTS,
@@ -1979,6 +2053,10 @@ function verifyNoUnresolvedComponents(spy: MockInstance): void {
  */
 const CASES: RouteCase[] = [
   { path: '/', title: '概览', page: 'OverviewPage' },
+  { path: '/analytics/model-usage', title: '模型用量', page: 'AnalyticsPage（模型用量）' },
+  { path: '/analytics/tools-resources', title: '工具与资源', page: 'AnalyticsPage（工具与资源）' },
+  { path: '/analytics/quotas', title: '配额与成本', page: 'AnalyticsPage（配额与成本）' },
+  { path: '/analytics/audit', title: '操作审计', page: 'AnalyticsPage（操作审计）' },
   { path: '/chat', title: '对话', page: 'ChatPage' },
   { path: '/chat/test_agent', title: '对话', page: 'ChatPage（带 agent）' },
   { path: '/traces', title: '执行链路', page: 'TracesPage' },
@@ -2846,8 +2924,8 @@ describe('会话记录页读的是 run 表的聚合', () => {
       /* 用户与会话：库里的原值 */
       expect(text).toContain('wo7U1');
       expect(text).toContain('single-abc');
-      /* 两个 agent 都必须在场；查不到展示名时统一用占位，不回退业务键 */
-      expect((text.match(/未知 Agent/g) ?? []).length).toBeGreaterThanOrEqual(2);
+      /* 列表只展示 Agent 数量，具体关系在会话详情里查看 */
+      expect(text).toContain('2 个 Agent');
       expect(text).not.toContain('workwx_batch_agent');
       expect(text).not.toContain('deployment_agent');
       /* user_id 为 NULL 的会话不能显示成空白 */
@@ -3027,7 +3105,9 @@ describe('工作区页读的是后端的工作区接口', () => {
   it('详情页列出可维护配置并提供删除入口', async () => {
     const wrapper = await mountRoute('/workspace/smoke_harness');
     try {
-      expect(wrapper.findAll('.el-table__row').length).toBe(2);
+      const configRows = wrapper.findAll('.el-table__row')
+        .filter((item) => !item.element.closest('.metadata-table'));
+      expect(configRows.length).toBe(2);
       const deleteButtons = wrapper.findAll('button').filter((item) => item.text() === '删除');
       expect(deleteButtons.length).toBe(2);
     } finally {
@@ -3356,8 +3436,8 @@ describe('环境页：环境选择实例，实例自己维护固定键值', () =
       ).toEqual(['default', 'backup']);
       expect(
         instanceDialog!.findAll('.el-tag').map((item) => item.text()),
-        '实例弹窗里展示已绑定实例名称',
-      ).toEqual(['默认', '备用集群']);
+        '实例弹窗只展示已绑定数量，完整选择在下拉中查看',
+      ).toEqual(['+ 2']);
     } finally {
       wrapper.unmount();
     }

@@ -40,7 +40,7 @@ import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
-import KVList from '@/components/ui/KVList.vue';
+import MetadataTable from '@/components/ui/MetadataTable.vue';
 import WorkspaceLocalPanel from '@/components/workspace/WorkspaceLocalPanel.vue';
 import WorkspaceRuntimePanel from '@/components/workspace/WorkspaceRuntimePanel.vue';
 import type { KVItem } from '@/components/ui/types';
@@ -370,7 +370,7 @@ const scopeOptions = computed(() => workspaceUsers.value ?? []);
     </PaneCard>
 
     <PaneCard v-else title="配置信息">
-      <KVList :items="agentKv" label-width="128px" />
+      <MetadataTable :items="agentKv" label-width="128px" />
       <AppNote>
         保存后将在下一次 Agent 调用时生效。
       </AppNote>

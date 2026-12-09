@@ -72,7 +72,7 @@ import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
-import KVList from '@/components/ui/KVList.vue';
+import MetadataTable from '@/components/ui/MetadataTable.vue';
 
 const router = useRouter();
 /*
@@ -440,7 +440,7 @@ function refresh() {
 
     <template v-else>
       <el-table :data="rows">
-        <el-table-column label="用户" min-width="160" show-overflow-tooltip>
+        <el-table-column label="用户" width="160" show-overflow-tooltip>
           <template #default="{ row }">
             <span class="mono">{{ row.userId || '（未分区）' }}</span>
           </template>
@@ -450,25 +450,19 @@ function refresh() {
             <span class="mono">{{ row.sessionId }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="服务过的 agent" min-width="300">
+        <el-table-column label="服务过的 Agent" width="170">
           <template #default="{ row }">
-            <div class="row wrap tight">
-              <!--
-                标签本身就是资源的引用，做成链接而不是纯文本：
-                这里最常发生的动作是"这个会话是哪个 agent 在处理"，点进去看它的编排。
-              -->
-              <router-link
-                v-for="name in row.agents"
-                :key="name"
-                class="tag-chip"
-                :to="agentLinkOf(name)"
-              >
-                {{ displayNameOf(name) }}
-              </router-link>
-            </div>
+            <button
+              type="button"
+              class="meta-summary"
+              :aria-label="`查看会话 ${row.sessionId} 的 Agent 明细`"
+              @click.stop="openDetail(row)"
+            >
+              <span>{{ row.agents.length }} 个 Agent</span>
+            </button>
           </template>
         </el-table-column>
-        <el-table-column label="最近活动" min-width="140">
+        <el-table-column label="最近活动" width="140">
           <template #default="{ row }">
             <span>{{ formatRelative(row.lastMs) }}</span>
           </template>
@@ -513,7 +507,7 @@ function refresh() {
         <template v-else-if="detail">
           <section>
             <h3 class="sec__t">这条会话</h3>
-            <KVList :items="detailKv" />
+            <MetadataTable :items="detailKv" label-width="120px" />
           </section>
 
           <section class="sec">

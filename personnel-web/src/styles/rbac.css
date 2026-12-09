@@ -292,7 +292,7 @@
 .rbac-table th,
 .rbac-table td {
   height: var(--row-h);
-  padding: 0 var(--s5);
+  padding: 0 var(--s3);
   border-bottom: 1px solid var(--bd-soft);
   text-align: left;
   vertical-align: middle;

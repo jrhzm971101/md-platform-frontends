@@ -32,6 +32,38 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/pages/OverviewPage.vue'),
   },
   {
+    path: '/analytics',
+    redirect: '/analytics/model-usage',
+  },
+  {
+    path: '/analytics/model-usage',
+    name: 'analytics-model',
+    meta: { wide: true },
+    component: () => import('@/pages/AnalyticsPage.vue'),
+    props: { section: 'model' },
+  },
+  {
+    path: '/analytics/tools-resources',
+    name: 'analytics-tools',
+    meta: { wide: true },
+    component: () => import('@/pages/AnalyticsPage.vue'),
+    props: { section: 'tools' },
+  },
+  {
+    path: '/analytics/quotas',
+    name: 'analytics-quotas',
+    meta: { wide: true },
+    component: () => import('@/pages/AnalyticsPage.vue'),
+    props: { section: 'quota' },
+  },
+  {
+    path: '/analytics/audit',
+    name: 'analytics-audit',
+    meta: { wide: true },
+    component: () => import('@/pages/AnalyticsPage.vue'),
+    props: { section: 'audit' },
+  },
+  {
     /*
      * agent 放进路径里（/chat/:agentId），于是「每个 agent 一个会话页面」这件事
      * 就是地址栏里的事实 —— 能刷新、能收藏、能贴给别人。参数可选是为了让裸的 /chat

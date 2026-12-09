@@ -6,6 +6,7 @@
  * 「原始事件是唯一事实来源，树只是它的可读投影」—— 刷新页面时重算即可。
  */
 import { presentEvent } from './eventPresentation';
+import { formatDuration } from '@/lib/format';
 import type { RunStatus, Tone } from '@/api/types';
 import type {
   TraceEvent,
@@ -134,10 +135,10 @@ export function describeTraceNode(
 
   const sections: TraceNodeSection[] = [];
   if (payload.input !== undefined) {
-    sections.push({ title: '输入 · input', json: pretty(payload.input) });
+    sections.push({ title: '输入参数', json: pretty(payload.input) });
   }
   if (payload.output !== undefined) {
-    sections.push({ title: '输出 · output', json: pretty(payload.output) });
+    sections.push({ title: '输出结果', json: pretty(payload.output) });
   }
   if (payload.note) {
     sections.push({ title: '说明', json: payload.note });
@@ -146,62 +147,236 @@ export function describeTraceNode(
   const metrics = payload.metrics ?? {};
   const inputTokens = metrics.inputTokens;
   const outputTokens = metrics.outputTokens;
-  const tokenText =
-    node.tokens === null
-      ? '—'
-      : inputTokens !== undefined && outputTokens !== undefined
-        ? `${node.tokens.toLocaleString('en-US')}（in ${Number(inputTokens).toLocaleString('en-US')} / out ${Number(outputTokens).toLocaleString('en-US')}）`
-        : node.tokens.toLocaleString('en-US');
-
-  const durationText =
-    node.durationMs === null
-      ? '—'
-      : `${(node.durationMs / 1000).toFixed(1)}s · 耗时占比 ${((node.durationMs / spanMs) * 100).toFixed(1)}%`;
-
   const fields: TraceNodeDetail['fields'] = [
-    { label: '类型', value: describeKind(node) },
+    { key: 'type', label: '调用类型', value: describeKind(node), group: 'basic' },
     // 没来源就打「—」，别把 JS 的 null 直接印到界面上（耗时 / Token 也是这么处理的）。
-    { label: 'source', value: node.source ?? '—', mono: true },
-    { label: '耗时', value: durationText },
-    { label: 'Token', value: tokenText },
+    { key: 'source', label: sourceLabel(node), value: node.source ?? '—', group: 'basic', mono: true },
     {
+      key: 'duration',
+      label: '耗时',
+      value: formatDuration(node.durationMs),
+      group: 'basic',
+      note: node.durationMs === null
+        ? undefined
+        : `耗时占比 ${((node.durationMs / spanMs) * 100).toFixed(1)}%`,
+    },
+    {
+      key: 'totalTokens',
+      label: 'Token',
+      value: node.tokens === null ? '—' : node.tokens.toLocaleString('en-US'),
+      group: 'basic',
+      note:
+        inputTokens !== undefined && outputTokens !== undefined
+          ? `输入 ${Number(inputTokens).toLocaleString('en-US')} / 输出 ${Number(outputTokens).toLocaleString('en-US')}`
+          : undefined,
+    },
+    {
+      key: 'status',
       label: '状态',
       value: '',
+      group: 'basic',
       badge: { text: statusText(node), tone: node.status },
     },
   ];
 
   for (const [key, value] of Object.entries(metrics)) {
-    if (key === 'inputTokens' || key === 'outputTokens') continue;
-    fields.push({ label: key, value: String(value) });
+    if (key === 'inputTokens' || key === 'outputTokens' || key === 'totalTokens' || key === 'model') {
+      continue;
+    }
+    fields.push(metricField(key, value, metrics));
   }
+  fields.sort((left, right) => fieldRank(left) - fieldRank(right));
 
   return { node, fields, sections };
+}
+
+const FIELD_ORDER = [
+  'type',
+  'status',
+  'source',
+  'duration',
+  'totalTokens',
+  'cachedTokens',
+  'dispatchStatus',
+  'taskId',
+  'childSession',
+  'contextPolicyMode',
+  'contextSource',
+  'contextBudgetTokens',
+  'contextTokensBefore',
+  'contextTokensAfter',
+  'contextMemoryFlushMode',
+  'contextMemoryFlushIntervalMs',
+  'contextToolResultsPruned',
+  'contextMessagesDropped',
+  'contextTruncated',
+  'contextOverflowRetried',
+  'contextGuardError',
+];
+
+function fieldRank(field: TraceNodeDetail['fields'][number]): number {
+  const index = FIELD_ORDER.indexOf(field.key);
+  return index < 0 ? FIELD_ORDER.length : index;
 }
 
 function describeKind(node: TraceNode): string {
   switch (node.kind) {
     case 'agent':
-      return 'Agent 阶段（run 根节点）';
+      return 'Agent 运行';
     case 'reasoning':
-      return '模型调用（reasoning）';
+      return '模型调用';
     case 'acting':
-      return '动作阶段（acting）';
+      return '动作执行';
     case 'tool':
-      return '工具调用（tool）';
+      return '工具调用';
     case 'subagent':
-      return '子 Agent 调用（agent_spawn）';
+      return '子 Agent 调用';
     case 'error':
-      return '异常（error）';
+      return '运行异常';
     default:
       return node.kind;
   }
 }
 
 function statusText(node: TraceNode): string {
-  if (node.open) return node.status === 'wait' ? 'pending' : 'running';
-  return node.status === 'ok' ? 'success' : node.status === 'err' ? 'failed' : node.status;
+  if (node.open) return node.status === 'wait' ? '等待中' : '运行中';
+  return node.status === 'ok'
+    ? '成功'
+    : node.status === 'err'
+      ? '失败'
+      : node.status === 'wait'
+        ? '已取消'
+        : node.status;
 }
+
+function sourceLabel(node: TraceNode): string {
+  if (node.kind === 'reasoning') return '模型';
+  if (node.kind === 'tool') return '工具';
+  if (node.kind === 'subagent') return '子 Agent';
+  return '来源';
+}
+
+const METRIC_LABELS: Record<string, string> = {
+  model: '模型',
+  cachedTokens: '缓存 Token',
+  dispatchStatus: '派发状态',
+  taskId: '后台任务号',
+  childSession: '子会话',
+  contextSource: '上下文统计来源',
+  contextPolicyMode: '上下文策略',
+  contextBudgetTokens: '上下文预算 Token',
+  contextTokensBefore: '处理前上下文 Token',
+  contextTokensAfter: '处理后上下文 Token',
+  contextMemoryFlushMode: '记忆写入模式',
+  contextMemoryFlushIntervalMs: '记忆写入间隔',
+  contextToolResultsPruned: '清理工具结果数',
+  contextMessagesDropped: '丢弃消息数',
+  contextTruncated: '是否截断上下文',
+  contextOverflowRetried: '是否触发溢出重试',
+  contextGuardError: '上下文保护异常',
+};
+
+const CONTEXT_METRIC_KEYS = new Set([
+  'contextSource',
+  'contextPolicyMode',
+  'contextBudgetTokens',
+  'contextTokensBefore',
+  'contextTokensAfter',
+  'contextMemoryFlushMode',
+  'contextMemoryFlushIntervalMs',
+  'contextToolResultsPruned',
+  'contextMessagesDropped',
+  'contextTruncated',
+  'contextOverflowRetried',
+  'contextGuardError',
+]);
+
+const ENUM_LABELS: Record<string, string> = {
+  estimate: 'Token 估算',
+  react_guard: 'REACT 上下文保护',
+  DEFAULT: '默认',
+  CUSTOM: '自定义',
+  OFF: '关闭',
+  ALWAYS: '每次写入',
+  THROTTLED: '按间隔写入',
+  NEVER: '不写入',
+  accepted: '已受理',
+};
+
+function metricField(
+  key: string,
+  value: number | string | boolean,
+  metrics: Record<string, number | string | boolean>,
+): TraceNodeDetail['fields'][number] {
+  const label = METRIC_LABELS[key] ?? `扩展指标 · ${key}`;
+  const display =
+    key === 'contextMemoryFlushIntervalMs'
+    && metrics.contextMemoryFlushMode === 'ALWAYS'
+    && Number(value) === 0
+      ? '不适用'
+      : formatMetricValue(key, value);
+  let note = METRIC_NOTES[key];
+
+  if (key === 'contextTokensAfter' && metrics.contextTokensBefore !== undefined) {
+    const before = Number(metrics.contextTokensBefore);
+    const after = Number(value);
+    if (Number.isFinite(before) && Number.isFinite(after)) {
+      const delta = before - after;
+      note = delta > 0
+        ? `较处理前减少 ${delta.toLocaleString('en-US')} Token`
+        : '本阶段未压缩上下文';
+    }
+  }
+
+  return {
+    key,
+    label,
+    value: display,
+    group: CONTEXT_METRIC_KEYS.has(key) ? 'context' : 'basic',
+    note,
+    mono: typeof value === 'number' || key.endsWith('Mode') || key === 'contextSource',
+  };
+}
+
+function formatMetricValue(key: string, value: number | string | boolean): string {
+  if (typeof value === 'boolean') return value ? '是' : '否';
+  if (typeof value === 'string') {
+    return ENUM_LABELS[value] ?? value;
+  }
+  if (key.endsWith('Ms')) {
+    return formatDuration(value);
+  }
+  if (
+    key.includes('Tokens')
+    || key === 'cachedTokens'
+    || key === 'contextToolResultsPruned'
+    || key === 'contextMessagesDropped'
+  ) {
+    return value.toLocaleString('en-US');
+  }
+  if (key === 'contextTruncated' || key === 'contextOverflowRetried') {
+    return value ? '是' : '否';
+  }
+  return String(value);
+}
+
+const METRIC_NOTES: Record<string, string> = {
+  cachedTokens: '命中上游缓存的输入 Token',
+  dispatchStatus: '异步子 Agent 派发是否已被受理',
+  taskId: '与父链路派发节点中的 task_id 对应',
+  childSession: '后台子 Agent 使用的独立会话',
+  contextPolicyMode: '本次运行采用的上下文策略',
+  contextSource: '上下文 Token 的统计方式',
+  contextBudgetTokens: '本次允许使用的最大上下文 Token',
+  contextTokensBefore: '进入模型调用前的上下文规模',
+  contextTokensAfter: '裁剪、压缩或驱逐后的上下文规模',
+  contextMemoryFlushMode: '长期记忆的写入触发方式',
+  contextMemoryFlushIntervalMs: '仅按间隔写入模式使用',
+  contextToolResultsPruned: '因上下文预算被清理的工具结果数量',
+  contextMessagesDropped: '因上下文预算被删除的历史消息数量',
+  contextTruncated: '单条超长内容是否被截断',
+  contextOverflowRetried: '模型报告溢出后是否执行紧急裁剪重试',
+};
 
 /**
  * 从事件里推导 run 级元信息：迭代次数、总耗时、token。

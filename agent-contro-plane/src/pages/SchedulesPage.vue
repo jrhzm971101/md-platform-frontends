@@ -210,7 +210,7 @@ async function saved() {
           <div class="cell-sub mono">{{ row.scheduleKey }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="Agent" min-width="170">
+      <el-table-column label="Agent" width="180">
         <template #default="{ row }">
           <span>{{ agents?.find((x) => x.agentName === row.agentName)?.displayName ?? row.agentName }}</span>
           <div class="cell-sub mono">{{ row.agentName }}</div>
@@ -222,18 +222,18 @@ async function saved() {
           <div class="cell-sub">{{ row.zoneId }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="状态" min-width="120">
+      <el-table-column label="状态" width="120">
         <template #default="{ row }">
           <AppBadge :variant="stateBadge(row.state)">{{ stateLabel(row.state) }}</AppBadge>
           <div v-if="row.syncError" class="cell-sub err-text" :title="row.syncError">同步失败</div>
         </template>
       </el-table-column>
-      <el-table-column label="下次执行" min-width="150">
+      <el-table-column label="下次执行" width="160">
         <template #default="{ row }">
           {{ row.nextFireAtMs ? formatRelative(row.nextFireAtMs) : '—' }}
         </template>
       </el-table-column>
-      <el-table-column label="上次执行" min-width="160">
+      <el-table-column label="上次执行" width="170">
         <template #default="{ row }">
           <template v-if="row.lastRunAtMs">
             <AppBadge v-if="row.lastRunStatus" :variant="runBadge(row.lastRunStatus)">

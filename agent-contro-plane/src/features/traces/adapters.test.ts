@@ -82,11 +82,44 @@ describe('describeTraceNode', () => {
     const node = findTraceNode(roots, '1.4.1')!;
     const detail = describeTraceNode(node, mockTraceEvents, traceSpanMs(roots));
 
-    expect(detail.fields.find((field) => field.label === '类型')?.value).toContain('子 Agent');
-    expect(detail.fields.find((field) => field.label === '耗时')?.value).toContain('占比');
-    expect(detail.fields.find((field) => field.label === 'Token')?.value).toContain('in 9,812');
-    expect(detail.sections.map((section) => section.title)).toEqual(['输入 · input', '输出 · output']);
+    expect(detail.fields.find((field) => field.label === '调用类型')?.value).toContain('子 Agent');
+    expect(detail.fields.find((field) => field.label === '耗时')?.note).toContain('占比');
+    expect(detail.fields.find((field) => field.label === 'Token')?.note).toContain('输入 9,812');
+    expect(detail.sections.map((section) => section.title)).toEqual(['输入参数', '输出结果']);
     expect(detail.sections[1].json).toContain('checked');
+  });
+
+  it('把模型与上下文指标转换成中文分组字段', () => {
+    const roots = projectTrace(mockTraceEvents);
+    const node = findTraceNode(roots, '1.4.1')!;
+    const event: TraceEvent = {
+      ...mockTraceEvents.find((item) => item.path === '1.4.1')!,
+      id: 'metric-detail',
+      seq: 9_000,
+      type: 'reasoning.completed',
+      payload: {
+        metrics: {
+          cachedTokens: 5248,
+          contextSource: 'estimate',
+          contextPolicyMode: 'CUSTOM',
+          contextTokensBefore: 9805,
+          contextTokensAfter: 9205,
+          contextMemoryFlushMode: 'ALWAYS',
+          contextMemoryFlushIntervalMs: 0,
+        },
+      },
+    };
+    const detail = describeTraceNode(node, [...mockTraceEvents, event], traceSpanMs(roots));
+    const byLabel = new Map(detail.fields.map((field) => [field.label, field]));
+
+    expect(byLabel.get('缓存 Token')?.value).toBe('5,248');
+    expect(byLabel.get('上下文统计来源')?.value).toBe('Token 估算');
+    expect(byLabel.get('上下文策略')?.value).toBe('自定义');
+    expect(byLabel.get('记忆写入模式')?.value).toBe('每次写入');
+    expect(byLabel.get('处理前上下文 Token')?.value).toBe('9,805');
+    expect(byLabel.get('记忆写入间隔')?.value).toBe('不适用');
+    expect(byLabel.get('处理后上下文 Token')?.note).toBe('较处理前减少 600 Token');
+    expect(byLabel.has('contextSource')).toBe(false);
   });
 });
 

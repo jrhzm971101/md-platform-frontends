@@ -325,21 +325,21 @@ async function confirmDelete(rule: PermissionRuleView) {
       </template>
     </EmptyState>
     <el-table v-else :data="visible" row-key="ruleKey" @row-click="openDetail">
-      <el-table-column label="规则" min-width="240">
+      <el-table-column label="规则" min-width="260">
         <template #default="{ row }">
           <div class="rule-name">
             <b>{{ row.displayName }}</b>
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="行为" width="120">
+      <el-table-column label="行为" width="100">
         <template #default="{ row }">
           <AppBadge :variant="behaviorTone(row.behavior)">
             {{ behaviorLabel(row.behavior) }}
           </AppBadge>
         </template>
       </el-table-column>
-      <el-table-column label="关联目标" min-width="210">
+      <el-table-column label="关联目标" width="180">
         <template #default="{ row }">
           <button
             type="button"
@@ -351,24 +351,24 @@ async function confirmDelete(rule: PermissionRuleView) {
           </button>
         </template>
       </el-table-column>
-      <el-table-column label="调用范围" width="130">
+      <el-table-column label="调用范围" width="120">
         <template #default="{ row }">
           <span>{{ matchSummary(row) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="100">
+      <el-table-column label="状态" width="90">
         <template #default="{ row }">
           <AppBadge :variant="row.enabled ? 'ok' : 'off'">
             {{ row.enabled ? '启用' : '停用' }}
           </AppBadge>
         </template>
       </el-table-column>
-      <el-table-column label="最近修改" width="120">
+      <el-table-column label="最近修改" width="110">
         <template #default="{ row }">
           <span class="muted">{{ formatRelative(row.updatedAtMs) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="200" align="right">
+      <el-table-column label="操作" width="180" align="right">
         <template #default="{ row }">
           <el-button text size="small" @click.stop="openDetail(row)">详情</el-button>
           <el-button text size="small" @click.stop="openEdit(row)">编辑</el-button>
@@ -513,6 +513,9 @@ async function confirmDelete(rule: PermissionRuleView) {
         <el-select
           v-model="form.toolTargets"
           multiple
+          collapse-tags
+          :max-collapse-tags="0"
+          collapse-tags-tooltip
           filterable
           clearable
           placeholder="选择需要应用规则的工具"
@@ -534,6 +537,9 @@ async function confirmDelete(rule: PermissionRuleView) {
         <el-select
           v-model="form.groupTargets"
           multiple
+          collapse-tags
+          :max-collapse-tags="0"
+          collapse-tags-tooltip
           filterable
           clearable
           placeholder="选择一个或多个工具组"

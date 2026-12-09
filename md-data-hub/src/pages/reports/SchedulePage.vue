@@ -263,7 +263,7 @@ const channelText = (item: Channel) => CHANNEL_TEXT[item];
         </template>
       </el-table-column>
 
-      <el-table-column label="渠道" width="170">
+      <el-table-column label="渠道" width="140">
         <template #default="{ row }">
           <div class="row tight wrap">
             <AppBadge v-for="item in row.channels" :key="item" variant="neutral">

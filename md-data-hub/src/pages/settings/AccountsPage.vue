@@ -329,19 +329,22 @@ function impersonate(account: Account) {
         <template #default="{ row }"><span>{{ row.name }}</span></template>
       </el-table-column>
 
-      <el-table-column label="邮箱" min-width="200">
+      <el-table-column label="邮箱" min-width="220">
         <template #default="{ row }">
           <span class="mono muted ellip">{{ row.email || '—' }}</span>
         </template>
       </el-table-column>
 
-      <el-table-column label="角色" min-width="200">
+      <el-table-column label="角色" width="160">
         <template #default="{ row }">
-          <div class="row tight wrap">
-            <AppBadge v-for="item in row.roles" :key="item" variant="neutral">
-              {{ roleLabel(item) }}
-            </AppBadge>
-          </div>
+          <button
+            type="button"
+            class="meta-summary"
+            :aria-label="`查看或修改账号 ${row.login} 的角色`"
+            @click.stop="openEdit(row)"
+          >
+            <span>{{ row.roles.length }} 个角色</span>
+          </button>
         </template>
       </el-table-column>
 
@@ -418,7 +421,14 @@ function impersonate(account: Account) {
       </FilterField>
 
       <FilterField label="绑定角色" width="100%">
-        <el-select v-model="form.roles" multiple placeholder="至少一个角色">
+        <el-select
+          v-model="form.roles"
+          multiple
+          collapse-tags
+          :max-collapse-tags="0"
+          collapse-tags-tooltip
+          placeholder="至少一个角色"
+        >
           <el-option v-for="item in roleOptions" :key="item" :label="roleLabel(item)" :value="item" />
         </el-select>
       </FilterField>

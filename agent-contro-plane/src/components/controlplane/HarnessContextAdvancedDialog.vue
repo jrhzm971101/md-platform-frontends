@@ -244,6 +244,9 @@ function clearAll() {
           <el-select
             v-model="form.excludedTools"
             multiple
+            collapse-tags
+            :max-collapse-tags="0"
+            collapse-tags-tooltip
             filterable
             allow-create
             default-first-option

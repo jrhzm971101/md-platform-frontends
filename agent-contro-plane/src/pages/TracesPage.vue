@@ -215,7 +215,7 @@ function openRun(run: RunSummary) {
       title="没有符合条件的执行记录"
     />
     <el-table v-else :data="rows" @row-click="openRun">
-      <el-table-column label="状态" min-width="110">
+      <el-table-column label="状态" width="120">
         <template #default="{ row }">
           <span class="row inline">
             <StatusDot :tone="row.tone" />{{ statusText[row.status] ?? row.status }}
@@ -223,7 +223,7 @@ function openRun(run: RunSummary) {
           </span>
         </template>
       </el-table-column>
-      <el-table-column label="Agent" min-width="210" show-overflow-tooltip>
+      <el-table-column label="Agent" width="200" show-overflow-tooltip>
         <template #default="{ row }">
           <!-- agentId 是业务事实（这一条 run 归属于谁），但它是标识不是名字：
                首读信息给展示名，标识跟在后面保留对账能力（日志、库、别的 agent 的引用值）。
@@ -255,22 +255,22 @@ function openRun(run: RunSummary) {
           </router-link>
         </template>
       </el-table-column>
-      <el-table-column label="运行 ID" min-width="240" show-overflow-tooltip>
+      <el-table-column label="运行 ID" width="240" show-overflow-tooltip>
         <template #default="{ row }">
           <span class="mono">{{ row.runId }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="开始时间" min-width="170">
+      <el-table-column label="开始时间" width="170">
         <template #default="{ row }">
           <span class="mono">{{ formatDateTime(row.startedAt) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="耗时" min-width="90" align="right">
+      <el-table-column label="耗时" width="90" align="right">
         <template #default="{ row }">
           <span class="mono">{{ formatDuration(row.durationMs) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="Token" min-width="90" align="right">
+      <el-table-column label="Token" width="90" align="right">
         <template #default="{ row }">
           <span class="mono">{{ formatTokens(row.tokens) }}</span>
         </template>

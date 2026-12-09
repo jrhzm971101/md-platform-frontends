@@ -160,6 +160,7 @@ function openRun(runId: string): void {
         <el-button @click="queryClient.invalidateQueries({ queryKey: queryKeys.overview })">
           刷新
         </el-button>
+        <el-button @click="router.push('/analytics/model-usage')">模型用量</el-button>
         <el-button @click="router.push('/traces')">查看执行链路</el-button>
         <el-button type="primary" @click="router.push('/agents')">+ 新建 Agent</el-button>
       </template>
@@ -221,7 +222,7 @@ function openRun(runId: string): void {
                 <span class="strong">{{ displayNameOf(row.agentId) }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="状态" min-width="100">
+            <el-table-column label="状态" width="120">
               <template #default="{ row }">
                 <span class="row inline">
                   <StatusDot :tone="row.tone" />{{ STATUS_TEXT[row.status] ?? row.status }}
@@ -232,10 +233,10 @@ function openRun(runId: string): void {
             <el-table-column label="会话" min-width="160" show-overflow-tooltip>
               <template #default="{ row }"><span class="mono">{{ row.sessionId }}</span></template>
             </el-table-column>
-            <el-table-column label="开始时间" min-width="130">
+            <el-table-column label="开始时间" width="150">
               <template #default="{ row }"><span class="mono">{{ formatDateTime(row.startedAt) }}</span></template>
             </el-table-column>
-            <el-table-column label="耗时" min-width="80" align="right">
+            <el-table-column label="耗时" width="92" align="right">
               <template #default="{ row }"><span class="mono">{{ formatDuration(row.durationMs) }}</span></template>
             </el-table-column>
           </el-table>

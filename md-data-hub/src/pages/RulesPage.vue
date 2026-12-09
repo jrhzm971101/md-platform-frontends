@@ -23,7 +23,6 @@ import FilterField from '@/components/ui/FilterField.vue';
 import FilterChips from '@/components/ui/FilterChips.vue';
 import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
-import AppBadge from '@/components/ui/AppBadge.vue';
 import LevelBadge from '@/components/ui/LevelBadge.vue';
 import StatusDot from '@/components/ui/StatusDot.vue';
 import RuleWizardDialog from '@/components/RuleWizardDialog.vue';
@@ -238,10 +237,8 @@ function triggerTone(rule: Rule): 'err' | 'wait' {
       <el-table-column label="条件表达式" min-width="300">
         <template #default="{ row }">
           <div class="cond">{{ formatConditionGroups(row.groups) }}</div>
-          <div class="chips">
-            <span v-for="name in conditionIndicatorNames(row.groups)" :key="name" class="tag-chip">
-              {{ name }}
-            </span>
+          <div class="cell-sub">
+            {{ conditionIndicatorNames(row.groups).length }} 个指标
           </div>
         </template>
       </el-table-column>
@@ -264,15 +261,32 @@ function triggerTone(rule: Rule): 'err' | 'wait' {
       -->
       <el-table-column label="通知对象" min-width="210">
         <template #default="{ row }">
-          <div class="row tight wrap">
-            <AppBadge v-for="item in row.channels" :key="item" variant="neutral">
-              {{ channelText(item) }}
-            </AppBadge>
-          </div>
-          <div class="cell-sub ellip">静默 {{ formatSilence(row.silence) }}</div>
-          <div class="cell-sub ellip">
-            {{ row.receivers.join('、') || '—' }}（{{ row.receivers.length }}）
-          </div>
+          <el-popover placement="left" :width="340" trigger="click">
+            <template #reference>
+              <button type="button" class="meta-summary">
+                <span>{{ row.channels.length }} 个渠道 · {{ row.receivers.length }} 个接收人</span>
+              </button>
+            </template>
+            <div class="notify-pop">
+              <section>
+                <b>通知渠道</b>
+                <div class="chips">
+                  <span
+                    v-for="item in row.channels"
+                    :key="item"
+                    class="tag-chip"
+                  >
+                    {{ channelText(item) }}
+                  </span>
+                </div>
+              </section>
+              <section>
+                <b>接收人</b>
+                <p>{{ row.receivers.join('、') || '—' }}</p>
+              </section>
+              <p class="cell-sub">静默 {{ formatSilence(row.silence) }}</p>
+            </div>
+          </el-popover>
         </template>
       </el-table-column>
 
@@ -358,5 +372,18 @@ function triggerTone(rule: Rule): 'err' | 'wait' {
 }
 .ops .danger {
   color: var(--red);
+}
+.notify-pop {
+  display: grid;
+  gap: var(--s3);
+}
+.notify-pop section {
+  display: grid;
+  gap: var(--s2);
+}
+.notify-pop p {
+  margin: 0;
+  color: var(--t2);
+  line-height: 1.65;
 }
 </style>

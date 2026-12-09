@@ -5,6 +5,7 @@ import { getMiddlewareChain, listAgents, listMiddlewareCatalog } from '@/api/con
 import type { AgentRow, MiddlewareMeta } from '@/api/controlplane/types';
 import { queryKeys } from '@/lib/queryKeys';
 import { agentDisplayName } from '@/lib/agentDisplay';
+import PageHeader from '@/components/ui/PageHeader.vue';
 import PaneCard from '@/components/ui/PaneCard.vue';
 import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
@@ -15,7 +16,10 @@ const { data: catalog, isLoading } = useQuery({
   queryFn: listMiddlewareCatalog,
 });
 const { data: chain } = useQuery({ queryKey: queryKeys.middlewareChain, queryFn: getMiddlewareChain });
-const { data: agents } = useQuery({ queryKey: queryKeys.agents, queryFn: listAgents });
+const { data: agents, isLoading: agentsLoading } = useQuery({
+  queryKey: queryKeys.agents,
+  queryFn: listAgents,
+});
 const displayNameOf = computed(() => agentDisplayName(agents.value));
 
 const MIDDLEWARE_LABELS: Record<string, string> = {
@@ -27,7 +31,14 @@ const MIDDLEWARE_LABELS: Record<string, string> = {
 
 function middlewareLabel(name: string): string {
   const item = catalog.value?.find((row) => row.beanName === name);
-  return MIDDLEWARE_LABELS[name] ?? item?.simpleName.replace(/Middleware$/, '') ?? '自定义中间件';
+  const known = Object.entries(MIDDLEWARE_LABELS).find(
+    ([key]) => key.toLowerCase() === name.toLowerCase(),
+  )?.[1];
+  const readableName = name
+    .replace(/Middleware$/i, '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .trim();
+  return known ?? item?.simpleName.replace(/Middleware$/, '') ?? (readableName || '自定义中间件');
 }
 
 const mountedBy = computed(() => {
@@ -49,16 +60,8 @@ const globalChain = computed(() => chain.value?.global ?? []);
 const mountedAgents = computed(() =>
   (agents.value ?? []).filter((row) => (row.middleware?.length ?? 0) > 0),
 );
-const catalogPage = ref(1);
-const catalogPageSize = ref(10);
 const agentPage = ref(1);
 const agentPageSize = ref(10);
-const catalogRows = computed(() =>
-  (catalog.value ?? []).slice(
-    (catalogPage.value - 1) * catalogPageSize.value,
-    catalogPage.value * catalogPageSize.value,
-  ),
-);
 const agentRows = computed(() =>
   mountedAgents.value.slice(
     (agentPage.value - 1) * agentPageSize.value,
@@ -89,77 +92,99 @@ function openAgent(row: AgentRow) {
 </script>
 
 <template>
-  <div class="split">
-    <div class="stack">
-      <TableCard :loading="isLoading">
-        <EmptyState
-          v-if="(catalog?.length ?? 0) === 0"
-          title="还没有可用中间件"
-        />
-        <el-table v-else :data="catalogRows">
-          <el-table-column label="中间件" min-width="260">
-            <template #default="{ row }">
-              <span class="strong">{{ middlewareLabel(row.beanName) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="挂载数" width="100" align="right">
-            <template #default="{ row }">
-              <el-button
-                link
-                type="primary"
-                :disabled="mountedOf(row.beanName).length === 0"
-                @click="openBean(row)"
-              >
-                {{ mountedOf(row.beanName).length }}
-              </el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-      </TableCard>
-      <DataPager
-        v-if="!isLoading && (catalog?.length ?? 0) > 0"
-        v-model:page="catalogPage"
-        v-model:page-size="catalogPageSize"
-        :total="catalog?.length ?? 0"
-      />
+  <PageHeader
+    title="中间件"
+    subtitle="查看全局执行顺序、可用扩展能力，以及各 Agent 的启用情况。"
+  />
 
-      <TableCard>
-        <EmptyState
-          v-if="mountedAgents.length === 0"
-          title="还没有 agent 挂中间件"
-        />
-        <el-table v-else :data="agentRows">
-          <el-table-column label="Agent" min-width="200">
-            <template #default="{ row }"><span class="strong">{{ row.displayName }}</span></template>
-          </el-table-column>
-          <el-table-column label="数量" width="90" align="right">
-            <template #default="{ row }"><span class="mono">{{ row.middleware?.length ?? 0 }}</span></template>
-          </el-table-column>
-          <el-table-column label="操作" width="90" align="right">
-            <template #default="{ row }">
-              <el-button link type="primary" @click="openAgent(row)">查看</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-      </TableCard>
-      <DataPager
-        v-if="mountedAgents.length > 0"
-        v-model:page="agentPage"
-        v-model:page-size="agentPageSize"
-        :total="mountedAgents.length"
-      />
-    </div>
+  <div class="overview-grid">
+    <PaneCard title="全局执行顺序" :right="`${globalChain.length} 项`">
+      <ol v-if="globalChain.length > 0" class="flow">
+        <li v-for="(name, index) in globalChain" :key="name" class="flow__item">
+          <span class="flow__index">{{ index + 1 }}</span>
+          <div class="flow__body">
+            <b>{{ middlewareLabel(name) }}</b>
+            <span>全局启用</span>
+          </div>
+        </li>
+      </ol>
+      <p v-else class="hint">当前没有全局中间件。</p>
+    </PaneCard>
 
-    <div class="stack">
-      <PaneCard title="全局链">
-        <div v-for="(name, index) in globalChain" :key="name" class="mw">
-          <span class="ordnum">{{ index + 1 }}</span>
-          <div class="mw-body"><b>{{ middlewareLabel(name) }}</b></div>
-        </div>
-        <p v-if="globalChain.length === 0" class="hint">没有全局中间件。</p>
-      </PaneCard>
-    </div>
+    <PaneCard title="中间件目录" :right="`${catalog?.length ?? 0} 种`">
+      <div v-if="(catalog?.length ?? 0) > 0" class="catalog-list">
+        <button
+          v-for="row in catalog"
+          :key="row.beanName"
+          type="button"
+          class="catalog-item"
+          :disabled="mountedOf(row.beanName).length === 0"
+          @click="openBean(row)"
+        >
+          <span class="catalog-item__main">
+            <b>{{ middlewareLabel(row.beanName) }}</b>
+            <small>
+              {{ mountedOf(row.beanName).length > 0
+                ? `${mountedOf(row.beanName).length} 个 Agent 已启用`
+                : '暂无 Agent 启用' }}
+            </small>
+          </span>
+          <span class="catalog-item__count">
+            {{ mountedOf(row.beanName).length }}
+          </span>
+          <span class="catalog-item__arrow" aria-hidden="true">›</span>
+        </button>
+      </div>
+      <EmptyState v-else title="还没有可用中间件" />
+    </PaneCard>
   </div>
+
+  <TableCard
+    title="Agent 挂载情况"
+    :count="mountedAgents.length"
+    :loading="agentsLoading"
+  >
+    <EmptyState
+      v-if="mountedAgents.length === 0"
+      title="还没有 Agent 启用中间件"
+      hint="在 Agent 详情的引用配置中启用中间件后，挂载关系会显示在这里。"
+    />
+    <el-table
+      v-else
+      :data="agentRows"
+      row-key="agentName"
+      @row-click="openAgent"
+    >
+      <el-table-column label="Agent" min-width="300" show-overflow-tooltip>
+        <template #default="{ row }">
+          <span class="strong">{{ row.displayName }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="已启用能力" width="180">
+        <template #default="{ row }">
+          <button
+            type="button"
+            class="meta-summary"
+            :aria-label="`查看 ${row.displayName} 已启用的中间件`"
+            @click.stop="openAgent(row)"
+          >
+            <span>{{ row.middleware?.length ?? 0 }} 项</span>
+          </button>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="90" align="right">
+        <template #default="{ row }">
+          <el-button link type="primary" @click.stop="openAgent(row)">详情</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+  </TableCard>
+  <DataPager
+    v-if="mountedAgents.length > agentPageSize"
+    v-model:page="agentPage"
+    v-model:page-size="agentPageSize"
+    :total="mountedAgents.length"
+  />
 
   <el-drawer v-model="detailOpen" :with-header="false" size="460px" destroy-on-close>
     <div v-if="detail" class="mwd">
@@ -182,23 +207,122 @@ function openAgent(row: AgentRow) {
 </template>
 
 <style scoped>
-.mw {
+.overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(320px, 0.8fr);
+  gap: var(--s4);
+  margin-bottom: var(--s5);
+}
+.flow,
+.catalog-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.flow {
+  display: grid;
+  gap: var(--s2);
+}
+.flow__item {
   display: flex;
   align-items: center;
   gap: var(--s3);
-  padding: 9px 0;
-  border-bottom: 1px solid var(--bd-soft);
+  min-height: 52px;
+  padding: 10px var(--s3);
+  border: 1px solid var(--bd-soft);
+  border-radius: var(--r-sm);
+  background: var(--panel-soft);
 }
-.mw:last-of-type {
-  border-bottom: none;
+.flow__index {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  border-radius: var(--r-sm);
+  background: var(--pri-soft);
+  color: var(--pri-ink);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
-.mw-body {
-  flex: 1;
+.flow__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
 }
-.mw-body b {
+.flow__body b {
   font-size: 13.5px;
   font-weight: 600;
+  color: var(--t1);
+}
+.flow__body span {
+  color: var(--t3);
+  font-size: 12px;
+}
+.catalog-list {
+  display: grid;
+  gap: var(--s2);
+}
+.catalog-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--s3);
+  width: 100%;
+  min-height: 52px;
+  padding: 9px var(--s3);
+  border: 1px solid var(--bd-soft);
+  border-radius: var(--r-sm);
+  background: var(--panel-soft);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--dur) var(--ease), background-color var(--dur) var(--ease);
+}
+.catalog-item:hover:not(:disabled) {
+  border-color: var(--pri-line);
+  background: var(--pri-soft);
+}
+.catalog-item:focus-visible {
+  outline: 2px solid var(--pri);
+  outline-offset: 2px;
+}
+.catalog-item:disabled {
+  cursor: default;
+  opacity: 0.62;
+}
+.catalog-item__main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.catalog-item__main b {
+  overflow: hidden;
+  color: var(--t1);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.catalog-item__main small {
+  color: var(--t3);
+  font-size: 12px;
+}
+.catalog-item__count {
+  min-width: 30px;
+  color: var(--t1);
+  font-size: 18px;
+  font-weight: 650;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.catalog-item__arrow {
+  color: var(--t3);
+  font-size: 18px;
+  line-height: 1;
 }
 .mwd__hd {
   display: flex;
@@ -233,5 +357,10 @@ function openAgent(row: AgentRow) {
 .mwd__it b {
   font-size: 13.5px;
   font-weight: 600;
+}
+@media (max-width: 1000px) {
+  .overview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

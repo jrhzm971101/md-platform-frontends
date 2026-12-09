@@ -224,7 +224,7 @@ const selectedDescription = computed(() => selected.value?.description?.trim() |
           <span :class="{ muted: !row.description }">{{ row.description?.trim() || '—' }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="参数" min-width="80" align="right">
+      <el-table-column label="参数" width="80" align="right">
         <template #default="{ row }">
           <span class="mono">{{ row.parameters?.length ?? 0 }}</span>
         </template>

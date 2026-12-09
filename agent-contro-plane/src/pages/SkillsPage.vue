@@ -42,6 +42,7 @@ import FilterChips from '@/components/ui/FilterChips.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppCard from '@/components/ui/AppCard.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
+import TagSummary from '@/components/ui/TagSummary.vue';
 import AppNote from '@/components/ui/AppNote.vue';
 import VersionsPanel from '@/components/controlplane/VersionsPanel.vue';
 import DataPager from '@/components/ui/DataPager.vue';
@@ -425,7 +426,7 @@ watch(drawerOpen, (open) => {
         <AppBadge :variant="statusTone(row)">{{ statusText(row) }}</AppBadge>
       </template>
       <template #tags>
-        <span v-for="tag in row.bizTags ?? []" :key="tag" class="tag-chip">{{ tag }}</span>
+        <TagSummary :tags="row.bizTags ?? []" />
       </template>
     </AppCard>
   </div>
@@ -511,6 +512,9 @@ watch(drawerOpen, (open) => {
                 <el-select
                   v-model="meta.bizTags"
                   multiple
+                  collapse-tags
+                  :max-collapse-tags="0"
+                  collapse-tags-tooltip
                   filterable
                   allow-create
                   default-first-option

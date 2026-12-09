@@ -31,7 +31,7 @@ export interface TraceEventPayload {
   /** 人类可读的补充说明，例如失败原因。 */
   note?: string;
   /** 明细指标，例如 token 分项。 */
-  metrics?: Record<string, number | string>;
+  metrics?: Record<string, number | string | boolean>;
 }
 
 export interface TraceEvent {
@@ -75,9 +75,19 @@ export interface TraceNodeSection {
   json: string;
 }
 
+export interface TraceNodeField {
+  key: string;
+  label: string;
+  value: string;
+  group: 'basic' | 'context';
+  note?: string;
+  mono?: boolean;
+  badge?: { text: string; tone: Tone };
+}
+
 export interface TraceNodeDetail {
   node: TraceNode;
-  fields: Array<{ label: string; value: string; mono?: boolean; badge?: { text: string; tone: Tone } }>;
+  fields: TraceNodeField[];
   sections: TraceNodeSection[];
 }
 

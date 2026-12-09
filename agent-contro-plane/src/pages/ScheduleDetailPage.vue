@@ -22,6 +22,8 @@ import EmptyState from '@/components/ui/EmptyState.vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import TableCard from '@/components/ui/TableCard.vue';
 import DataPager from '@/components/ui/DataPager.vue';
+import MetadataTable from '@/components/ui/MetadataTable.vue';
+import type { KVItem } from '@/components/ui/types';
 import { notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
 import {
   formatInterval,
@@ -76,6 +78,40 @@ const { data: prompts } = useQuery({ queryKey: queryKeys.prompts, queryFn: listP
 const schedule = computed(() => scheduleQuery.data.value ?? null);
 const runs = computed(() => runsQuery.data.value?.items ?? []);
 const runTotal = computed(() => runsQuery.data.value?.total ?? 0);
+
+const sessionPolicyText = {
+  SAME_DAY: '同一天共享上下文',
+  PER_RUN: '每次独立上下文',
+  STABLE: '始终同一会话',
+} as const;
+
+const concurrencyPolicyText = {
+  SKIP: '上一次未结束时跳过',
+  PARALLEL: '允许并行',
+} as const;
+
+const executionItems = computed<KVItem[]>(() => {
+  const current = schedule.value;
+  if (!current) return [];
+  const agent = agents.value?.find((item) => item.agentName === current.agentName);
+  return [
+    {
+      label: 'Agent',
+      value: agent?.displayName ?? current.agentName,
+      note: current.agentName,
+    },
+    {
+      label: '触发规则',
+      value: scheduleTriggerText(current),
+      mono: true,
+      note: current.scheduleMode === 'CRON' ? 'Cron 表达式' : '固定间隔触发',
+    },
+    { label: '时区', value: current.zoneId, mono: true },
+    { label: '会话策略', value: sessionPolicyText[current.sessionPolicy] },
+    { label: '并发策略', value: concurrencyPolicyText[current.concurrencyPolicy] },
+    { label: '单次超时', value: formatInterval(current.runTimeoutMs), mono: true },
+  ];
+});
 
 const invalidate = async () => {
   await Promise.all([
@@ -241,20 +277,7 @@ async function saved() {
     <section class="detail-grid">
       <article class="detail-card">
         <h2>执行配置</h2>
-        <dl>
-          <dt>Agent</dt>
-          <dd>{{ agents?.find((x) => x.agentName === schedule?.agentName)?.displayName ?? schedule?.agentName }}</dd>
-          <dt>触发规则</dt>
-          <dd class="mono">{{ scheduleTriggerText(schedule) }}</dd>
-          <dt>时区</dt>
-          <dd>{{ schedule.zoneId }}</dd>
-          <dt>会话策略</dt>
-          <dd>{{ schedule.sessionPolicy }}</dd>
-          <dt>并发策略</dt>
-          <dd>{{ schedule.concurrencyPolicy }}</dd>
-          <dt>单次超时</dt>
-          <dd>{{ formatInterval(schedule.runTimeoutMs) }}</dd>
-        </dl>
+        <MetadataTable :items="executionItems" label-width="108px" />
       </article>
       <article class="detail-card">
         <h2>任务输入</h2>
@@ -285,18 +308,18 @@ async function saved() {
     <TableCard :loading="runsQuery.isLoading.value">
       <EmptyState v-if="runs.length === 0" title="还没有运行记录" />
       <el-table v-else :data="runs" row-key="scheduleRunId">
-        <el-table-column label="状态" min-width="110">
+        <el-table-column label="状态" width="110">
           <template #default="{ row }">
             <AppBadge :variant="stateOf(row.status).variant">{{ stateOf(row.status).text }}</AppBadge>
           </template>
         </el-table-column>
-        <el-table-column label="触发方式" min-width="90">
+        <el-table-column label="触发方式" width="100">
           <template #default="{ row }">{{ row.triggerType === 'MANUAL' ? '手动' : '计划' }}</template>
         </el-table-column>
         <el-table-column label="开始时间" min-width="170">
           <template #default="{ row }">{{ formatDateTime(row.startedAtMs) }}</template>
         </el-table-column>
-        <el-table-column label="耗时" min-width="100">
+        <el-table-column label="耗时" width="100">
           <template #default="{ row }">{{ formatDuration(row.durationMs ?? 0) }}</template>
         </el-table-column>
         <el-table-column label="会话" min-width="220" show-overflow-tooltip>
@@ -393,19 +416,6 @@ async function saved() {
 .runs-head h2 {
   margin: 0 0 12px;
   font-size: 15px;
-}
-.detail-card dl {
-  display: grid;
-  grid-template-columns: 120px minmax(0, 1fr);
-  gap: 10px 16px;
-  margin: 0;
-}
-.detail-card dt {
-  color: var(--t3);
-}
-.detail-card dd {
-  margin: 0;
-  overflow-wrap: anywhere;
 }
 .input-block {
   display: grid;

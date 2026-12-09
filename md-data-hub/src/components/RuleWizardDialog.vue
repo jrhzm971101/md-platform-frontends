@@ -356,12 +356,26 @@ function prev() {
     <div v-show="step === 3" class="pane">
       <div class="grid2">
         <FilterField label="通知对象" width="100%">
-          <el-select v-model="form.receivers" multiple filterable placeholder="选择接收人">
+          <el-select
+            v-model="form.receivers"
+            multiple
+            collapse-tags
+            :max-collapse-tags="0"
+            collapse-tags-tooltip
+            filterable
+            placeholder="选择接收人"
+          >
             <el-option v-for="name in accounts" :key="name" :value="name" :label="name" />
           </el-select>
         </FilterField>
         <FilterField label="通知通道" width="100%">
-          <el-select v-model="form.channels" multiple>
+          <el-select
+            v-model="form.channels"
+            multiple
+            collapse-tags
+            :max-collapse-tags="0"
+            collapse-tags-tooltip
+          >
             <el-option v-for="item in CHANNELS" :key="item.value" :value="item.value" :label="item.label" />
           </el-select>
         </FilterField>

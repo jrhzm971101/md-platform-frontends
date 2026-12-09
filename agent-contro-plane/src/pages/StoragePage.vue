@@ -165,27 +165,27 @@ function refresh(): void {
           <span class="mono strong">{{ row.tableName }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="归属 Agent" min-width="180" show-overflow-tooltip>
+      <el-table-column label="归属 Agent" width="180" show-overflow-tooltip>
         <template #default="{ row }">
           <span v-if="row.agentName">{{ displayNameOf(row.agentName) }}</span>
           <span v-else class="muted">—</span>
         </template>
       </el-table-column>
-      <el-table-column label="状态" min-width="110">
+      <el-table-column label="状态" width="110">
         <template #default="{ row }">
           <AppBadge :variant="tableState(row).variant">{{ tableState(row).text }}</AppBadge>
         </template>
       </el-table-column>
-      <el-table-column label="会话" min-width="90" align="right">
+      <el-table-column label="会话" width="90" align="right">
         <template #default="{ row }"><span class="mono">{{ row.exists ? row.sessions : '—' }}</span></template>
       </el-table-column>
-      <el-table-column label="状态行" min-width="100" align="right">
+      <el-table-column label="状态行" width="100" align="right">
         <template #default="{ row }"><span class="mono">{{ row.exists ? row.rows : '—' }}</span></template>
       </el-table-column>
-      <el-table-column label="体积" min-width="110" align="right">
+      <el-table-column label="体积" width="110" align="right">
         <template #default="{ row }"><span class="mono">{{ row.exists ? formatBytes(row.bytes) : '—' }}</span></template>
       </el-table-column>
-      <el-table-column label="最近写入" min-width="180" show-overflow-tooltip>
+      <el-table-column label="最近写入" width="180">
         <template #default="{ row }">
           <span v-if="row.lastWriteAt" class="mono" :title="formatDateTime(row.lastWriteAt)">
             {{ formatRelative(row.lastWriteAt) }}

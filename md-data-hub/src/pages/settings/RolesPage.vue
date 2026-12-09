@@ -82,10 +82,10 @@ const isSuperuser = (role: Role) => role.perms.includes('*');
 
 const permCount = (role: Role) => (isSuperuser(role) ? allKeys.value.length : role.perms.length);
 
-const permSummary = (role: Role) =>
+const permLabels = (role: Role) =>
   isSuperuser(role)
-    ? '全部权限'
-    : role.perms.map((key) => permLabel.value.get(key) ?? key).join('、');
+    ? ['全部权限']
+    : role.perms.map((key) => permLabel.value.get(key) ?? key);
 
 /* ---------------- 编辑弹窗 ---------------- */
 const dialogOpen = ref(false);
@@ -251,9 +251,28 @@ async function remove(role: Role) {
         </template>
       </el-table-column>
 
-      <el-table-column label="权限范围" min-width="300">
+      <el-table-column label="权限范围" width="140">
         <template #default="{ row }">
-          <div class="perms">{{ permSummary(row) }}</div>
+          <el-popover placement="left" :width="320" trigger="click">
+            <template #reference>
+              <button
+                type="button"
+                class="meta-summary"
+                :aria-label="`查看角色 ${roleLabel(row.name)} 的权限明细`"
+              >
+                <span>{{ isSuperuser(row) ? '全部权限' : `${permCount(row)} 项` }}</span>
+              </button>
+            </template>
+            <div class="perm-pop">
+              <span
+                v-for="label in permLabels(row)"
+                :key="label"
+                class="tag-chip"
+              >
+                {{ label }}
+              </span>
+            </div>
+          </el-popover>
         </template>
       </el-table-column>
 
@@ -361,15 +380,12 @@ async function remove(role: Role) {
 .dlg__tip {
   margin: calc(-1 * var(--s3)) 0 0;
 }
-/* 权限范围是一串中文权限名，两行内看完，超出的省略 */
-.perms {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  color: var(--t2);
-  font-size: 13px;
-  line-height: 1.6;
+.perm-pop {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  max-height: 280px;
+  overflow: auto;
 }
 .zero {
   color: var(--t3);

@@ -32,14 +32,14 @@ import {
 import { fetchRunInfo } from '@/features/traces/api';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import PaneCard from '@/components/ui/PaneCard.vue';
-import KVList from '@/components/ui/KVList.vue';
+import MetadataTable from '@/components/ui/MetadataTable.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
 import TraceTree from '@/components/TraceTree.vue';
 import StatusDot from '@/components/ui/StatusDot.vue';
 import type { BadgeVariant, KVItem } from '@/components/ui/types';
 import type { Tone } from '@/api/types';
-import type { TraceNode } from '@/features/traces/model';
+import type { TraceNode, TraceNodeField } from '@/features/traces/model';
 
 /** 事件层的 tone 语义 → 徽标样式；页面统一在这里收口，组件不感知业务语义。 */
 const toneVariant = (tone: Tone | undefined): BadgeVariant =>
@@ -188,6 +188,7 @@ const metaItems = computed<KVItem[]>(() => [
 
 const selectedPath = ref('1');
 const dialogOpen = ref(false);
+const expandedSections = ref<string[]>([]);
 
 watch(nodes, (list) => {
   if (list.length > 0 && !findTraceNode(list, selectedPath.value)) selectedPath.value = list[0].path;
@@ -197,6 +198,11 @@ watch(nodes, (list) => {
 watch(runId, () => {
   selectedPath.value = '1';
   dialogOpen.value = false;
+  expandedSections.value = [];
+});
+
+watch(selectedPath, () => {
+  expandedSections.value = [];
 });
 
 const selectedNode = computed(() => findTraceNode(nodes.value, selectedPath.value));
@@ -204,16 +210,23 @@ const detail = computed(() =>
   selectedNode.value ? describeTraceNode(selectedNode.value, events.value, spanMs.value) : null,
 );
 
-const detailItems = computed<KVItem[]>(() =>
-  (detail.value?.fields ?? []).map((field) => ({
-    label: field.label,
-    value: field.value,
-    mono: field.mono,
-    badge: field.badge
-      ? { text: field.badge.text, variant: toneVariant(field.badge.tone) }
-      : undefined,
-  })),
+const basicFields = computed<TraceNodeField[]>(() =>
+  (detail.value?.fields ?? []).filter((field) => field.group === 'basic'),
 );
+const contextFields = computed<TraceNodeField[]>(() =>
+  (detail.value?.fields ?? []).filter((field) => field.group === 'context'),
+);
+const toItem = (field: TraceNodeField): KVItem => ({
+  label: field.label,
+  value: field.value,
+  mono: field.mono,
+  note: field.note,
+  badge: field.badge
+    ? { text: field.badge.text, variant: toneVariant(field.badge.tone) }
+    : undefined,
+});
+const basicItems = computed<KVItem[]>(() => basicFields.value.map(toItem));
+const contextItems = computed<KVItem[]>(() => contextFields.value.map(toItem));
 
 const dialogTitle = computed(() =>
   detail.value ? detail.value.node.label : '节点详情',
@@ -282,7 +295,7 @@ function exportJson() {
         <StatusDot :tone="meta.tone" />
         <span class="hint">runId <span class="mono">{{ meta.runId }}</span></span>
       </div>
-      <KVList class="mt" :items="metaItems" />
+      <MetadataTable class="mt" :items="metaItems" label-width="108px" />
     </PaneCard>
 
     <!--
@@ -349,18 +362,53 @@ function exportJson() {
     </template>
 
     <div v-if="detail" class="dlg">
-      <KVList label-width="120px" :items="detailItems" />
-      <div v-for="section in detail.sections" :key="section.title" class="sec">
-        <h3>{{ section.title }}</h3>
-        <pre class="j">{{ section.json }}</pre>
-      </div>
+      <section class="detail-block">
+        <header class="detail-block__hd">
+          <div>
+            <h3>调用概览</h3>
+            <p>调用类型、来源、耗时与 Token 用量。</p>
+          </div>
+          <span class="detail-block__count">{{ basicFields.length }} 项</span>
+        </header>
+        <MetadataTable :items="basicItems" label-width="150px" />
+      </section>
+
+      <section v-if="contextFields.length" class="detail-block">
+        <header class="detail-block__hd">
+          <div>
+            <h3>上下文与记忆</h3>
+            <p>本次调用实际采用的上下文策略、预算和处理结果。</p>
+          </div>
+          <span class="detail-block__count">{{ contextFields.length }} 项</span>
+        </header>
+        <MetadataTable :items="contextItems" label-width="190px" />
+      </section>
+
+      <section v-if="detail.sections.length" class="detail-block">
+        <header class="detail-block__hd">
+          <div>
+            <h3>原始内容</h3>
+            <p>默认收起，需要排查具体参数或返回时再展开。</p>
+          </div>
+        </header>
+        <el-collapse v-model="expandedSections" class="raw-collapse">
+          <el-collapse-item
+            v-for="section in detail.sections"
+            :key="section.title"
+            :title="section.title"
+            :name="section.title"
+          >
+            <pre class="j">{{ section.json }}</pre>
+          </el-collapse-item>
+        </el-collapse>
+      </section>
       <AppNote v-if="detail.sections.length === 0" class="mt">暂无详情</AppNote>
     </div>
   </el-dialog>
 </template>
 
 <style scoped>
-/* 顶栏里的 agent 名：与 KVList 的行内链接同一套长相（全局 .lk），只是字号大一档 */
+/* 顶栏里的 agent 名：与元数据表里的行内链接同一套长相（全局 .lk），只是字号大一档 */
 .head__ag {
   color: inherit;
   font-size: 15px;
@@ -437,11 +485,53 @@ function exportJson() {
   flex-direction: column;
   gap: var(--s4);
 }
-.sec h3 {
-  margin: 0 0 8px;
-  font-size: 13px;
+.detail-block {
+  overflow: hidden;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-md);
+  background: var(--panel);
+}
+.detail-block__hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s4);
+  padding: 14px var(--s4);
+  border-bottom: 1px solid var(--bd-soft);
+  background: var(--panel-soft);
+}
+.detail-block__hd h3 {
+  margin: 0;
+  font-size: 13.5px;
   font-weight: 600;
+  color: var(--t1);
+}
+.detail-block__hd p {
+  margin: 4px 0 0;
+  color: var(--t3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.detail-block__count {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
+  color: var(--pri-ink);
+  background: var(--pri-soft);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.raw-collapse {
+  padding: 0 var(--s4);
+  border: 0;
+}
+.raw-collapse :deep(.el-collapse-item__header) {
+  min-height: 46px;
   color: var(--t2);
+  font-weight: 500;
+}
+.raw-collapse :deep(.el-collapse-item__wrap) {
+  border-bottom: 0;
 }
 </style>
 

@@ -28,6 +28,7 @@ describe('侧边导航分组', () => {
     expect(navGroups.map((group) => group.title)).toEqual([
       '',
       '运行状态',
+      '知识库',
       '编排定义',
       '能力资源',
       '接入',
@@ -37,6 +38,10 @@ describe('侧边导航分组', () => {
       '业务',
     ]);
     expect(navGroups[1].items[0].key).toBe('chat');
+    expect(navGroups[2].items.map((item) => item.key)).toEqual([
+      'knowledge-documents',
+      'knowledge-assistant',
+    ]);
     expect(navGroups[0].items.map((item) => item.key)).toEqual(['overview']);
   });
 
@@ -73,6 +78,14 @@ describe('侧边导航分组', () => {
     expect(keys.length).toBeGreaterThan(0);
     expect(new Set(keys).size).toBe(keys.length);
     expect(navGroups.every((group) => group.items.length > 0)).toBe(true);
+  });
+
+  it('能力资源使用统一的产品名称', () => {
+    const labels = navGroups
+      .find((group) => group.title === '能力资源')
+      ?.items.map((item) => item.label);
+
+    expect(labels).toEqual(['工具', '工具组', 'Skills', 'Prompt', 'MCP', '中间件']);
   });
 
   /* 顶栏标题取自这张表：路径与表里不一致的表现是顶栏显示"控制台"，而不是报错。 */

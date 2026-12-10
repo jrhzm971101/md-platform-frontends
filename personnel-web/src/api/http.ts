@@ -1,4 +1,10 @@
-import { authHeaders, clearSession, refreshToken, updateTokens } from '@/lib/session';
+import {
+  authHeaders,
+  clearSession,
+  redirectToLogin,
+  refreshToken,
+  updateTokens,
+} from '@/lib/session';
 import type { LoginResp } from './types';
 
 /*
@@ -65,6 +71,9 @@ async function apiJsonOnce<T>(path: string, init: RequestInit | undefined, allow
 
   // 非 2xx：可能是 Spring Security 的 401（空 body），也可能是别的服务返回的裸错误体。
   if (!response.ok) {
+    if (response.status === 401 && !NO_RENEW_PATHS.includes(path)) {
+      redirectToLogin();
+    }
     throw new ApiError(readMessage(text) ?? `请求失败 (${response.status})`, response.status, response.status);
   }
   if (!text) {

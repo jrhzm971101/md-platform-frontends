@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="460" viewBox="0 0 800 460" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="36" y1="18" x2="760" y2="449" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#EFF9FB"/>
+      <stop offset=".55" stop-color="#F1F6FF"/>
+      <stop offset="1" stop-color="#F4F1FF"/>
+    </linearGradient>
+    <linearGradient id="shield" x1="397" y1="137" x2="487" y2="295" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#25A2AC"/>
+      <stop offset="1" stop-color="#3D75C9"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="180%">
+      <feDropShadow dx="0" dy="13" stdDeviation="15" flood-color="#36556C" flood-opacity=".15"/>
+    </filter>
+  </defs>
+  <rect width="800" height="460" rx="30" fill="url(#bg)"/>
+  <circle cx="112" cy="84" r="106" fill="#21A0A9" fill-opacity=".06"/>
+  <circle cx="713" cy="390" r="122" fill="#5252FF" fill-opacity=".05"/>
+  <g filter="url(#shadow)">
+    <rect x="127" y="112" width="546" height="246" rx="28" fill="#fff"/>
+  </g>
+  <g>
+    <circle cx="213" cy="203" r="28" fill="#E8F8FA"/>
+    <circle cx="213" cy="194" r="10" fill="#35A1AA"/>
+    <path d="M193 223c5-13 35-13 40 0" fill="#35A1AA"/>
+    <rect x="257" y="180" width="78" height="8" rx="4" fill="#CBD9DF"/>
+    <rect x="257" y="198" width="58" height="6" rx="3" fill="#E4EBEF"/>
+    <rect x="257" y="213" width="67" height="6" rx="3" fill="#E4EBEF"/>
+    <rect x="169" y="261" width="166" height="44" rx="12" fill="#F2FAFB"/>
+    <circle cx="190" cy="283" r="6" fill="#35A1AA"/>
+    <rect x="204" y="279" width="91" height="7" rx="3.5" fill="#C9DDE1"/>
+  </g>
+  <g>
+    <circle cx="213" cy="340" r="15" fill="#EEEDFF"/>
+    <circle cx="245" cy="340" r="15" fill="#E8F3FF"/>
+    <circle cx="277" cy="340" r="15" fill="#ECF7FA"/>
+    <path d="M181 340h112" stroke="#E4E6EF"/>
+  </g>
+  <g filter="url(#shadow)">
+    <path d="M441 136c29 18 42 18 42 18s0 87-42 124c-42-37-42-124-42-124s13 0 42-18Z" fill="url(#shield)"/>
+  </g>
+  <g stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="m422 213 13 13 27-32"/>
+  </g>
+  <g fill="#AFC1D3">
+    <circle cx="564" cy="183" r="5"/>
+    <circle cx="587" cy="205" r="4"/>
+    <circle cx="556" cy="225" r="4"/>
+  </g>
+  <path d="M516 164c17-15 43 0 34 21-5 13-22 18-25 32-4 17 18 27 30 17" stroke="#BDD0DB" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 7"/>
+  <g fill="#fff" stroke="#43A5AD" stroke-width="3">
+    <circle cx="317" cy="149" r="7"/>
+    <circle cx="610" cy="127" r="7"/>
+    <circle cx="622" cy="319" r="7"/>
+    <circle cx="307" cy="324" r="7"/>
+  </g>
+</svg>

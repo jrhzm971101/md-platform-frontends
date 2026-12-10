@@ -129,9 +129,37 @@ function clearTokens(): void {
   try {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(REFRESH_KEY);
+    localStorage.removeItem(USER_KEY);
   } catch {
     // 忽略
   }
+}
+
+let redirectingToLogin = false;
+
+export function portalLoginUrl(currentHref: string, portalBase = '/'): string {
+  const current = new URL(currentHref);
+  const base = new URL(portalBase || '/', current.origin);
+  const baseHref = base.href.endsWith('/') ? base.href : `${base.href}/`;
+  const login = new URL('login', baseHref);
+  if (current.pathname !== login.pathname) {
+    login.searchParams.set(
+      'redirect',
+      `${current.pathname}${current.search}${current.hash}`,
+    );
+  }
+  return login.toString();
+}
+
+export function redirectToLogin(): void {
+  if (AUTH_DISABLED || typeof window === 'undefined') return;
+  if (window.location.pathname.endsWith('/login')) return;
+  clearTokens();
+  if (redirectingToLogin) return;
+  redirectingToLogin = true;
+  window.location.replace(
+    portalLoginUrl(window.location.href, import.meta.env.VITE_PORTAL_URL ?? '/'),
+  );
 }
 
 /** 登录票请求头。关闭鉴权时一个都不发。 */

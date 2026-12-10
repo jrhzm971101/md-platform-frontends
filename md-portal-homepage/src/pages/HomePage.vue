@@ -14,18 +14,17 @@
  * 门户没有侧栏，如果顶栏也用外壳色，整页会灰成一片、白卡浮不起来，
  * 所以这里反过来 —— 顶栏用白色、画布用外壳色。用的是同一套令牌，只是换个用法。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import BrandMark from '@/components/BrandMark.vue';
 import PlatformIcon from '@/components/PlatformIcon.vue';
 import {
   accentVars,
   deniedPlatforms,
+  PLATFORMS,
   platformsFor,
-  providerLabel,
-  roleLabel,
 } from '@/lib/platforms';
-import { clearSession, currentUser, greeting, sessionRemaining } from '@/lib/session';
+import { clearSession, currentUser, greeting } from '@/lib/session';
 import { logout } from '@/api/auth';
 
 const router = useRouter();
@@ -37,18 +36,75 @@ const denied = computed(() => deniedPlatforms(user.value));
 const displayName = computed(() => user.value?.displayName || user.value?.username || '—');
 const initial = computed(() => displayName.value.slice(0, 1).toUpperCase());
 
-/* 会话剩余时间要自己走：页面挂着不动时，那一栏不能一直停在进入时的值。 */
-const remaining = ref(sessionRemaining());
-let ticker: number | undefined;
+const assetBase = `${import.meta.env.BASE_URL}platform-slides/`;
+const slides = [
+  {
+    key: 'portal',
+    label: '统一门户能力介绍',
+    image: `${assetBase}portal-overview.svg`,
+    alt: '统一门户连接数据、智能体与组织管理能力',
+  },
+  ...PLATFORMS.map((item) => ({
+    key: item.code,
+    label: `${item.name}能力介绍`,
+    image: `${assetBase}${item.code}-capabilities.svg`,
+    alt: item.desc,
+  })),
+];
+
+const activeSlide = ref(0);
+const hovering = ref(false);
+const focusWithin = ref(false);
+const userPaused = ref(false);
+const reducedMotion = ref(false);
+const autoPaused = computed(
+  () => hovering.value || focusWithin.value || userPaused.value || reducedMotion.value,
+);
+let carouselTimer: number | undefined;
+let motionQuery: MediaQueryList | null = null;
+
+function syncCarouselTimer(): void {
+  if (carouselTimer !== undefined) window.clearInterval(carouselTimer);
+  carouselTimer = undefined;
+  if (autoPaused.value || slides.length < 2) return;
+  carouselTimer = window.setInterval(() => {
+    activeSlide.value = (activeSlide.value + 1) % slides.length;
+  }, 6000);
+}
+
+function goToSlide(index: number): void {
+  activeSlide.value = (index + slides.length) % slides.length;
+  syncCarouselTimer();
+}
+
+function togglePlayback(): void {
+  userPaused.value = !userPaused.value;
+}
+
+function updateMotionPreference(event?: MediaQueryListEvent): void {
+  reducedMotion.value = event?.matches ?? motionQuery?.matches ?? false;
+}
+
+function onCarouselFocusOut(event: FocusEvent): void {
+  const current = event.currentTarget;
+  const next = event.relatedTarget;
+  if (!(current instanceof HTMLElement) || !(next instanceof Node) || !current.contains(next)) {
+    focusWithin.value = false;
+  }
+}
+
+watch(autoPaused, syncCarouselTimer);
 
 onMounted(() => {
-  ticker = window.setInterval(() => {
-    remaining.value = sessionRemaining();
-  }, 30000);
+  motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  updateMotionPreference();
+  motionQuery.addEventListener('change', updateMotionPreference);
+  syncCarouselTimer();
 });
 
 onBeforeUnmount(() => {
-  if (ticker !== undefined) window.clearInterval(ticker);
+  if (carouselTimer !== undefined) window.clearInterval(carouselTimer);
+  motionQuery?.removeEventListener('change', updateMotionPreference);
 });
 
 /*
@@ -57,9 +113,10 @@ onBeforeUnmount(() => {
  * 不能因为 iam 抖了一下就把人锁在门户里。
  */
 async function signOut(): Promise<void> {
-  await logout();
+  const revoke = logout();
   clearSession();
-  router.push({ name: 'login' });
+  await router.replace({ name: 'login' });
+  await revoke;
 }
 </script>
 
@@ -78,17 +135,10 @@ async function signOut(): Promise<void> {
 
       <span class="spacer"></span>
 
-      <span class="chip chip--session">
-        <span class="dot dot--ok"></span>
-        会话剩余 {{ remaining }}
-      </span>
-      <span class="chip">{{ roleLabel(user?.role ?? '') }}</span>
-
       <span class="who">
         <span class="who__av">{{ initial }}</span>
         <span class="who__tx">
           <b>{{ displayName }}</b>
-          <em>{{ user?.username }}</em>
         </span>
       </span>
 
@@ -99,34 +149,98 @@ async function signOut(): Promise<void> {
       <div class="wrap">
         <section class="hero">
           <div class="hero__main">
+            <span class="hero__eyebrow">统一工作台</span>
             <h1>{{ greeting() }}，{{ displayName }}</h1>
-            <p>
-              这里是 Mindigital 统一控制台。你当前可以进入
-              <b>{{ allowed.length }}</b> 个平台，点击卡片直接跳转，登录态跟随平台共享。
-            </p>
+            <p>选择所需平台，继续今天的工作。</p>
           </div>
 
-          <dl class="me">
-            <div class="me__row">
-              <dt>登录账号</dt>
-              <dd class="mono">{{ user?.username ?? '—' }}</dd>
+          <div
+            class="hero__carousel"
+            role="region"
+            aria-roledescription="轮播"
+            aria-label="门户及平台能力介绍"
+            @mouseenter="hovering = true"
+            @mouseleave="hovering = false"
+            @focusin="focusWithin = true"
+            @focusout="onCarouselFocusOut"
+          >
+            <div class="hero__viewport">
+              <div
+                class="hero__track"
+                :style="{ transform: `translateX(-${activeSlide * 100}%)` }"
+              >
+                <figure
+                  v-for="(slide, index) in slides"
+                  :key="slide.key"
+                  class="hero__slide"
+                  role="group"
+                  aria-roledescription="幻灯片"
+                  :aria-label="slide.label"
+                  :aria-hidden="activeSlide !== index"
+                >
+                  <img :src="slide.image" :alt="slide.alt" draggable="false" />
+                  <figcaption class="sr-only">{{ slide.label }}</figcaption>
+                </figure>
+              </div>
             </div>
-            <div class="me__row">
-              <dt>全局角色</dt>
-              <dd>{{ roleLabel(user?.role ?? '') }}</dd>
+
+            <button
+              class="hero__arrow hero__arrow--prev"
+              type="button"
+              aria-label="上一张能力介绍"
+              title="上一张"
+              @click="goToSlide(activeSlide - 1)"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m15 18-6-6 6-6" />
+              </svg>
+            </button>
+            <button
+              class="hero__arrow hero__arrow--next"
+              type="button"
+              aria-label="下一张能力介绍"
+              title="下一张"
+              @click="goToSlide(activeSlide + 1)"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m9 18 6-6-6-6" />
+              </svg>
+            </button>
+
+            <div class="hero__controls">
+              <div class="hero__dots" aria-label="选择能力介绍">
+                <button
+                  v-for="(slide, index) in slides"
+                  :key="slide.key"
+                  type="button"
+                  class="hero__dot"
+                  :class="{ on: activeSlide === index }"
+                  :aria-label="slide.label"
+                  :aria-current="activeSlide === index ? 'true' : undefined"
+                  @click="goToSlide(index)"
+                />
+              </div>
+              <button
+                v-if="!reducedMotion"
+                class="hero__play"
+                type="button"
+                :aria-label="userPaused ? '继续自动轮播' : '暂停自动轮播'"
+                :title="userPaused ? '继续轮播' : '暂停轮播'"
+                @click="togglePlayback"
+              >
+                <svg v-if="userPaused" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M8 5v14l11-7L8 5Z" />
+                </svg>
+                <svg v-else viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <rect x="7" y="5" width="3.5" height="14" rx="1" />
+                  <rect x="13.5" y="5" width="3.5" height="14" rx="1" />
+                </svg>
+              </button>
             </div>
-            <div class="me__row">
-              <dt>登录方式</dt>
-              <dd>{{ providerLabel(user?.authProvider) }}</dd>
-            </div>
-            <div class="me__row">
-              <dt>会话剩余</dt>
-              <dd>{{ remaining }}</dd>
-            </div>
-          </dl>
+          </div>
         </section>
 
-        <section class="sec">
+        <section id="platforms" class="sec">
           <div class="sec__hd">
             <h2>我的平台</h2>
             <span class="sec__ct">{{ allowed.length }} 个平台可用</span>
@@ -151,15 +265,10 @@ async function signOut(): Promise<void> {
               :href="item.url"
             >
               <span class="pcard__ico"><PlatformIcon :code="item.code" /></span>
-              <span class="pcard__nm">
-                {{ item.name }}
-              </span>
+              <span class="pcard__nm">{{ item.name }}</span>
               <span class="pcard__ds">{{ item.desc }}</span>
-              <span class="pcard__caps">
-                <span v-for="cap in item.caps" :key="cap" class="tag-chip">{{ cap }}</span>
-              </span>
               <span class="pcard__go">
-                进入
+                进入平台
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M5 12h13" />
                   <path d="m12.4 5.4 6.6 6.6-6.6 6.6" />
@@ -184,21 +293,14 @@ async function signOut(): Promise<void> {
               :style="accentVars(item.accent)"
             >
               <span class="pcard__ico"><PlatformIcon :code="item.code" /></span>
-              <span class="pcard__nm">
-                {{ item.name }}
-                <em>{{ item.en }}</em>
-              </span>
+              <span class="pcard__nm">{{ item.name }}</span>
               <span class="pcard__ds">{{ item.desc }}</span>
-              <span class="pcard__go pcard__go--off">未授权 · 无访问权限</span>
+              <span class="pcard__go pcard__go--off">暂未开通</span>
             </div>
           </div>
         </section>
 
-        <footer class="ft">
-          Mindigital 控制台 · 统一门户 v0.1.0
-          <span class="ft__sep" aria-hidden="true"></span>
-          已启用 {{ allowed.length }} 个平台 · 统一登录由 md-iam 提供
-        </footer>
+        <footer class="ft">© 2026 Mindigital</footer>
       </div>
     </main>
   </div>
@@ -257,20 +359,6 @@ async function signOut(): Promise<void> {
   font-weight: 500;
 }
 
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--bd);
-  border-radius: var(--r-md);
-  background: var(--panel-soft);
-  color: var(--t2);
-  font-size: 12.5px;
-  white-space: nowrap;
-}
-
 .who {
   display: flex;
   align-items: center;
@@ -294,13 +382,6 @@ async function signOut(): Promise<void> {
   font-weight: 600;
   line-height: 1.2;
 }
-.who__tx em {
-  display: block;
-  color: var(--t3);
-  font-style: normal;
-  font-size: 11.5px;
-}
-
 /* ============ 画布 ============ */
 .body {
   flex: 1;
@@ -314,61 +395,198 @@ async function signOut(): Promise<void> {
 /* ============ 问候区 ============ */
 .hero {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 392px);
-  gap: var(--s7);
+  grid-template-columns: minmax(0, 1fr) minmax(380px, 560px);
+  gap: var(--s6);
   align-items: center;
-  padding: var(--s7);
+  min-height: 300px;
+  padding: 42px var(--s7);
   border: 1px solid var(--bd);
   border-radius: var(--r-xl);
   background:
-    radial-gradient(900px 260px at 0% 0%, #f0efff 0%, rgba(240, 239, 255, 0) 70%),
+    radial-gradient(760px 300px at 0% 0%, #ebe9ff 0%, rgba(235, 233, 255, 0) 72%),
+    radial-gradient(620px 260px at 100% 100%, #eaf3ff 0%, rgba(234, 243, 255, 0) 70%),
     var(--panel);
 }
-.hero__main h1 {
-  margin-bottom: var(--s2);
-  font-size: 26px;
+.hero__main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+.hero__eyebrow {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--pri-soft);
+  color: var(--pri-ink);
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: -0.025em;
+}
+.hero__main h1 {
+  margin: var(--s4) 0 var(--s2);
+  font-size: clamp(26px, 3vw, 34px);
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  line-height: 1.25;
 }
 .hero__main p {
-  max-width: 58ch;
+  max-width: 44ch;
   margin: 0;
   color: var(--t2);
+  font-size: 15px;
   line-height: 1.75;
 }
-.hero__main b {
-  color: var(--pri-ink);
-  font-weight: 600;
-}
 
-.me {
-  margin: 0;
-  padding: var(--s4) var(--s5);
-  border: 1px solid var(--bd);
+.hero__carousel {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(82, 82, 255, 0.12);
   border-radius: var(--r-lg);
-  background: var(--panel-soft);
+  background: #f5f6ff;
+  box-shadow: 0 18px 44px -30px rgba(31, 31, 92, 0.38);
 }
-.me__row {
+.hero__viewport {
+  overflow: hidden;
+  aspect-ratio: 800 / 460;
+}
+.hero__track {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--s4);
-  padding: 7px 0;
+  height: 100%;
+  transition: transform 0.62s cubic-bezier(0.32, 0.72, 0, 1);
+  will-change: transform;
 }
-.me__row + .me__row {
-  border-top: 1px solid var(--bd-soft);
-}
-.me__row dt {
-  color: var(--t3);
-  font-size: 13px;
-  white-space: nowrap;
-}
-.me__row dd {
+.hero__slide {
+  flex: 0 0 100%;
+  min-width: 0;
+  height: 100%;
   margin: 0;
-  color: var(--t1);
-  font-size: 13.5px;
-  font-weight: 500;
-  text-align: right;
+}
+.hero__slide img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  user-select: none;
+}
+.hero__arrow {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.84);
+  color: var(--t2);
+  box-shadow: 0 4px 14px rgba(31, 31, 92, 0.12);
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity var(--dur) var(--ease), background-color var(--dur) var(--ease);
+}
+.hero__carousel:hover .hero__arrow,
+.hero__carousel:focus-within .hero__arrow {
+  opacity: 1;
+}
+.hero__arrow:hover {
+  background: #fff;
+  color: var(--pri);
+}
+.hero__arrow:focus-visible,
+.hero__dot:focus-visible,
+.hero__play:focus-visible {
+  outline: 2px solid var(--pri);
+  outline-offset: 2px;
+}
+.hero__arrow svg {
+  width: 17px;
+  height: 17px;
+}
+.hero__arrow--prev {
+  left: 10px;
+}
+.hero__arrow--next {
+  right: 10px;
+}
+.hero__controls {
+  position: absolute;
+  z-index: 2;
+  right: 12px;
+  bottom: 10px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s3);
+}
+.hero__dots {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(8px);
+}
+.hero__dot {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.hero__dot::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #9797ab;
+  transform: translate(-50%, -50%);
+  transition: width var(--dur) var(--ease), background-color var(--dur) var(--ease);
+}
+.hero__dot.on::after {
+  width: 18px;
+  background: var(--pri);
+}
+.hero__play {
+  position: absolute;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.78);
+  color: var(--t2);
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+}
+.hero__play svg {
+  width: 13px;
+  height: 13px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 /* ============ 平台区 ============ */
@@ -441,26 +659,12 @@ async function signOut(): Promise<void> {
   font-weight: 600;
   letter-spacing: -0.01em;
 }
-.pcard__nm em {
-  margin-left: 6px;
-  color: var(--t3);
-  font-style: normal;
-  font-size: 12px;
-  font-weight: 400;
-  letter-spacing: 0.01em;
-}
 .pcard__ds {
   display: block;
   margin-top: 6px;
   color: var(--t2);
   font-size: 13px;
   line-height: 1.65;
-}
-.pcard__caps {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: var(--s4);
 }
 .pcard__go {
   display: flex;
@@ -500,19 +704,12 @@ async function signOut(): Promise<void> {
 }
 
 .ft {
-  display: flex;
-  align-items: center;
-  gap: var(--s3);
   margin-top: var(--s8);
   padding-top: var(--s5);
   border-top: 1px solid var(--bd);
   color: var(--t3);
   font-size: 12px;
-}
-.ft__sep {
-  width: 1px;
-  height: 12px;
-  background: var(--bd);
+  text-align: center;
 }
 
 /* ============ 断点：1200 降两列、900 降一列 ============ */
@@ -527,11 +724,22 @@ async function signOut(): Promise<void> {
     display: none;
   }
 }
-@media (max-width: 900px) {
+@media (max-width: 1080px) {
   .hero {
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--s5);
+    min-height: 0;
+    gap: var(--s3);
     padding: var(--s5);
+  }
+  .hero__carousel {
+    width: 100%;
+    max-width: 680px;
+    margin-top: var(--s2);
+    margin-right: auto;
+    margin-left: auto;
+  }
+  .hero__arrow {
+    opacity: 1;
   }
   .pcard {
     padding: var(--s4);
@@ -547,9 +755,13 @@ async function signOut(): Promise<void> {
   .pgrid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .chip--session,
   .who__tx {
     display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero__track {
+    transition: none;
   }
 }
 </style>

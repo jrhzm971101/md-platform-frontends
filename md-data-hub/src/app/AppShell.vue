@@ -25,6 +25,7 @@ import {
   Files,
   Grid,
   Histogram,
+  HomeFilled,
   Key,
   List,
   Menu,
@@ -53,6 +54,7 @@ const paletteOpen = ref(false);
 const navOpen = ref(false);
 const navButtonRef = ref<HTMLButtonElement | null>(null);
 const navPanelRef = ref<HTMLElement | null>(null);
+const PORTAL_URL = (import.meta.env.VITE_PORTAL_URL ?? '/').trim() || '/';
 
 const { accounts, currentAccount, can } = usePerms();
 
@@ -151,6 +153,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 function scrollTop() {
   document.querySelector('.body')?.scrollTo({ top: 0, behavior: 'smooth' });
 }
+
+function goPortal(): void {
+  window.location.assign(PORTAL_URL);
+}
 </script>
 
 <template>
@@ -214,6 +220,17 @@ function scrollTop() {
             :disabled="item.disabled"
           />
         </el-select>
+
+        <button
+          class="portbtn"
+          type="button"
+          title="返回统一门户"
+          aria-label="返回统一门户"
+          @click="goPortal"
+        >
+          <el-icon :size="14"><HomeFilled /></el-icon>
+          <span>门户</span>
+        </button>
       </div>
     </header>
 
@@ -373,6 +390,27 @@ function scrollTop() {
 }
 .top__account {
   width: 200px;
+}
+.portbtn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  height: var(--ctl-h);
+  padding: 0 11px;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--t2);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color var(--dur) var(--ease), background-color var(--dur) var(--ease);
+}
+.portbtn:hover {
+  border-color: var(--bd-strong);
+  background: var(--panel-soft);
+  color: var(--t1);
 }
 .srch {
   display: flex;
@@ -676,6 +714,14 @@ function scrollTop() {
   }
   .srch span,
   .srch kbd {
+    display: none;
+  }
+  .portbtn {
+    width: var(--ctl-h);
+    justify-content: center;
+    padding: 0;
+  }
+  .portbtn span {
     display: none;
   }
   .side {

@@ -16,7 +16,6 @@ import { useRoute, useRouter } from 'vue-router';
 import {
   Avatar,
   ArrowRight,
-  Box,
   Checked,
   ChatLineSquare,
   ChatDotRound,
@@ -50,6 +49,7 @@ import { visibleNavGroups, type NavGroup } from './nav';
 import { otherPlatforms, PORTAL_URL, type PlatformEntry } from './platforms';
 import { tabKeyForRoute, tabTitleForRoute, type PageTab } from './tabs';
 import { readPlatformPermissions } from '@/lib/auth';
+import PlugIcon from '@/components/ui/PlugIcon.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -112,7 +112,7 @@ const iconMap = {
   'tool-approvals': Checked,
   skills: Star,
   prompts: Document,
-  mcp: Box,
+  mcp: PlugIcon,
   middleware: Filter,
   channels: Message,
   /* Gateway 用路标（Guide）：它管的正是「消息往哪个 agent 走」这件事。
@@ -505,9 +505,13 @@ onBeforeUnmount(() => {
               <ArrowRight />
             </el-icon>
           </button>
-          <Transition name="submenu">
+          <div
+            class="nav-subnav-shell"
+            :class="{ open: isGroupOpen(group) }"
+            :inert="!isGroupOpen(group)"
+            :aria-hidden="!isGroupOpen(group)"
+          >
             <div
-              v-if="isGroupOpen(group)"
               :id="`nav-submenu-${groupIndex}`"
               class="nav-subnav"
               role="group"
@@ -529,7 +533,7 @@ onBeforeUnmount(() => {
                 <span v-if="isActive(item.path)" class="nav-subitem__current">当前</span>
               </router-link>
             </div>
-          </Transition>
+          </div>
         </template>
       </nav>
 
@@ -672,17 +676,17 @@ onBeforeUnmount(() => {
 .nav {
   display: flex;
   flex-direction: column;
-  gap: var(--s1);
+  gap: 2px;
   flex: 1;
   overflow-y: auto;
-  padding: var(--s4) var(--s3) var(--s5);
+  padding: var(--s3) var(--s3) var(--s4);
 }
 .item {
   display: flex;
   align-items: center;
   gap: 14px;
   width: 100%;
-  height: 50px;
+  height: 44px;
   flex: 0 0 auto;
   padding: 0 14px;
   border: 0;
@@ -715,7 +719,7 @@ onBeforeUnmount(() => {
 .navgroup__arrow {
   flex: 0 0 auto;
   color: var(--t3);
-  transition: transform var(--dur) var(--ease);
+  transition: transform calc(var(--dur) * 1.8) var(--ease);
 }
 .navgroup__arrow.is-open {
   transform: rotate(90deg);
@@ -724,12 +728,33 @@ onBeforeUnmount(() => {
   color: var(--pri-ink);
 }
 
+.nav-subnav-shell {
+  display: grid;
+  flex: 0 0 auto;
+  grid-template-rows: minmax(0, 0fr);
+  overflow: hidden;
+  opacity: 0;
+  transition:
+    grid-template-rows calc(var(--dur) * 1.8) var(--ease),
+    opacity calc(var(--dur) * 1.25) var(--ease);
+}
+.nav-subnav-shell.open {
+  grid-template-rows: minmax(0, 1fr);
+  opacity: 1;
+}
 .nav-subnav {
   display: grid;
   gap: 2px;
+  min-height: 0;
+  overflow: hidden;
   margin: 1px 0 8px 22px;
   padding: 3px 0 3px var(--s3);
   border-left: 1px solid var(--bd);
+  transform: translateY(-5px);
+  transition: transform calc(var(--dur) * 1.8) var(--ease);
+}
+.nav-subnav-shell.open .nav-subnav {
+  transform: translateY(0);
 }
 .nav-subitem {
   display: flex;
@@ -774,17 +799,6 @@ onBeforeUnmount(() => {
   font-weight: 600;
   line-height: 18px;
   white-space: nowrap;
-}
-.submenu-enter-active,
-.submenu-leave-active {
-  transition:
-    opacity var(--dur) var(--ease),
-    transform var(--dur) var(--ease);
-}
-.submenu-enter-from,
-.submenu-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
 }
 .sfoot {
   display: flex;
@@ -1119,7 +1133,7 @@ onBeforeUnmount(() => {
     padding-top: var(--s2);
   }
   .item {
-    height: 48px;
+    height: 46px;
     font-size: 14px;
   }
   .nav-subitem {

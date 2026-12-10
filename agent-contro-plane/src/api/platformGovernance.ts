@@ -1,5 +1,5 @@
 import { ApiError, apiResponse } from '@/lib/apiClient';
-import { authHeaders, renewSession } from '@/lib/auth';
+import { authHeaders, redirectToLogin, renewSession } from '@/lib/auth';
 
 export type AgentPermissionType = 'menu' | 'button' | 'api';
 
@@ -135,6 +135,7 @@ async function iamFetch(path: string, init: RequestInit | undefined, allowRenew:
     const renewed = await renewSession();
     if (renewed) return iamFetch(path, init, false);
   }
+  if (response.status === 401) redirectToLogin();
   return response;
 }
 

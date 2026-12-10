@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
   PLATFORM_PERMISSION_WILDCARD,
+  portalLoginUrl,
   readCurrentUsername,
   readPlatformPermissions,
 } from '@/lib/auth';
@@ -52,5 +53,15 @@ describe('平台菜单权限', () => {
     localStorage.setItem('md.token', jwt({ preferred_username: 'bob' }));
 
     expect(readCurrentUsername()).toBe('bob');
+  });
+});
+
+describe('登录回跳地址', () => {
+  it('从子平台回到统一登录并保留当前页面', () => {
+    expect(
+      portalLoginUrl('https://console.example.com/agent/traces/run-1?tab=tree#node', '/'),
+    ).toBe(
+      'https://console.example.com/login?redirect=%2Fagent%2Ftraces%2Frun-1%3Ftab%3Dtree%23node',
+    );
   });
 });

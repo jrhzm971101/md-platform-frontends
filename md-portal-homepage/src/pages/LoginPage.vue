@@ -13,7 +13,7 @@
  * 反过来写会多一个"登录成功但拿不到用户信息"的中间态。
  */
 import { ref } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { useRoute } from 'vue-router';
 import BrandMark from '@/components/BrandMark.vue';
 import { fetchMe, login } from '@/api/auth';
 import { ApiError } from '@/api/http';
@@ -24,7 +24,6 @@ import { clearSession, setSession, setUser } from '@/lib/session';
 import type { PortalUser } from '@/api/types';
 
 const route = useRoute();
-const router = useRouter();
 
 const username = ref('');
 const password = ref('');
@@ -91,7 +90,8 @@ async function submit(): Promise<void> {
       console.warn('[portal] 获取用户信息失败，先用登录响应中的基础信息进入门户', profileError);
     }
 
-    await router.push(redirectTarget());
+    // redirect 可能是 /agent、/data、/personnel 下的另一个 SPA，必须整页跳转。
+    window.location.replace(redirectTarget());
   } catch (err) {
     error.value = err instanceof Error && err.message ? err.message : '登录失败，请稍后重试';
   } finally {

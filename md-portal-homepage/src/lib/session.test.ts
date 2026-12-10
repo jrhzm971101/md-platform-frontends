@@ -5,6 +5,7 @@ import {
   currentUser,
   greeting,
   isLoggedIn,
+  portalLoginUrl,
   refreshToken,
   sessionRemaining,
   sessionNeedsRenewal,
@@ -113,6 +114,24 @@ describe('会话读写', () => {
     const fresh = await import('./session');
     expect(fresh.currentUser.value).toBeNull();
     expect(fresh.isLoggedIn.value).toBe(false);
+  });
+});
+
+describe('登录回跳地址', () => {
+  it('保留原页面路径、查询串与锚点', () => {
+    expect(
+      portalLoginUrl('https://console.example.com/agent/models?tab=detail#runtime', '/'),
+    ).toBe(
+      'https://console.example.com/login?redirect=%2Fagent%2Fmodels%3Ftab%3Ddetail%23runtime',
+    );
+  });
+
+  it('支持门户部署在子路径下', () => {
+    expect(
+      portalLoginUrl('https://console.example.com/data/alerts?level=P1', '/portal/'),
+    ).toBe(
+      'https://console.example.com/portal/login?redirect=%2Fdata%2Falerts%3Flevel%3DP1',
+    );
   });
 });
 

@@ -116,6 +116,37 @@ export function clearSession(): void {
   }
 }
 
+let redirectingToLogin = false;
+
+/**
+ * 统一登录地址。portalBase 允许门户挂在前缀下，默认使用站点根路径。
+ */
+export function portalLoginUrl(currentHref: string, portalBase = '/'): string {
+  const current = new URL(currentHref);
+  const base = new URL(portalBase || '/', current.origin);
+  const baseHref = base.href.endsWith('/') ? base.href : `${base.href}/`;
+  const login = new URL('login', baseHref);
+  if (current.pathname !== login.pathname) {
+    login.searchParams.set(
+      'redirect',
+      `${current.pathname}${current.search}${current.hash}`,
+    );
+  }
+  return login.toString();
+}
+
+/** 会话失效时清理本地状态并立即回登录页，登录后会回到当前地址。 */
+export function redirectToLogin(): void {
+  if (typeof window === 'undefined') return;
+  if (window.location.pathname.endsWith('/login')) return;
+  clearSession();
+  if (redirectingToLogin) return;
+  redirectingToLogin = true;
+  window.location.replace(
+    portalLoginUrl(window.location.href, import.meta.env.VITE_PORTAL_URL ?? '/'),
+  );
+}
+
 export function authHeaders(): Record<string, string> {
   return token.value ? { Authorization: `Bearer ${token.value}` } : {};
 }

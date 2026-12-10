@@ -124,7 +124,30 @@ onMounted(refreshClaims);
           <option value="data">数据平台</option>
         </select>
       </label>
-      <a class="btn btn--ghost" :href="portalUrl">返回门户</a>
+      <button
+        class="portal-button"
+        type="button"
+        title="返回统一门户"
+        aria-label="返回统一门户"
+        @click="backToPortal"
+      >
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M3 10.8 12 3l9 7.8" />
+          <path d="M5.5 9.5V21h13V9.5" />
+          <path d="M9.5 21v-6h5v6" />
+        </svg>
+        <span>门户</span>
+      </button>
     </header>
 
     <div class="admin-layout">

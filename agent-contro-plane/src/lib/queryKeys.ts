@@ -144,6 +144,17 @@ export const queryKeys = {
    * 另一个拿到形状不对的对象 —— 同一个坑在 traceRuns 上已经踩过一次。
    */
   chatAgents: ['chat', 'agents'] as const,
+  ragStats: ['rag', 'stats'] as const,
+  ragWikiStatus: ['rag', 'wiki-status'] as const,
+  ragDocuments: (filter: {
+    keyword: string;
+    docType: string;
+    page: number;
+    size: number;
+  }) => ['rag', 'documents', filter] as const,
+  ragDocumentsAll: ['rag', 'documents'] as const,
+  ragDocument: (documentId: string) => ['rag', 'document', documentId] as const,
+  ragChunks: (documentId: string) => ['rag', 'chunks', documentId] as const,
   workflows: ['workflows'] as const,
   workflow: (workflowId: string) => ['workflows', workflowId] as const,
   schedules: (filter: { keyword: string; state: string; agentName: string }) =>

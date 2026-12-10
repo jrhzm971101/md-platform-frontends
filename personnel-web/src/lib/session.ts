@@ -116,6 +116,33 @@ export function clearSession(): void {
   }
 }
 
+let redirectingToLogin = false;
+
+export function portalLoginUrl(currentHref: string, portalBase = '/'): string {
+  const current = new URL(currentHref);
+  const base = new URL(portalBase || '/', current.origin);
+  const baseHref = base.href.endsWith('/') ? base.href : `${base.href}/`;
+  const login = new URL('login', baseHref);
+  if (current.pathname !== login.pathname) {
+    login.searchParams.set(
+      'redirect',
+      `${current.pathname}${current.search}${current.hash}`,
+    );
+  }
+  return login.toString();
+}
+
+export function redirectToLogin(): void {
+  if (typeof window === 'undefined') return;
+  if (window.location.pathname.endsWith('/login')) return;
+  clearSession();
+  if (redirectingToLogin) return;
+  redirectingToLogin = true;
+  window.location.replace(
+    portalLoginUrl(window.location.href, import.meta.env.VITE_PORTAL_URL ?? '/'),
+  );
+}
+
 export function authHeaders(): Record<string, string> {
   return token.value ? { Authorization: `Bearer ${token.value}` } : {};
 }

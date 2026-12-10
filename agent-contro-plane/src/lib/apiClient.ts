@@ -2,7 +2,7 @@
  * 统一传输层。所有 api/* 模块只能通过这里发请求，
  * 便于以后统一加鉴权、重试、埋点（对齐官方 frontend/src/lib/apiClient.ts）。
  */
-import { authHeaders, readCurrentUsername, renewSession } from './auth';
+import { authHeaders, readCurrentUsername, redirectToLogin, renewSession } from './auth';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -97,7 +97,8 @@ async function apiResponseOnce(
   for (const [key, value] of Object.entries(authHeaders())) headers.set(key, value);
   const operator = readCurrentUsername();
   if (operator) headers.set('X-Operator', operator);
-  if (init?.body !== undefined && !headers.has('Content-Type')) {
+  const formBody = typeof FormData !== 'undefined' && init?.body instanceof FormData;
+  if (init?.body !== undefined && !formBody && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
   // 前缀在这里补，且只在这里补：调用方一律只写「相对后端根」的路径。
@@ -116,6 +117,7 @@ async function apiResponseOnce(
   }
 
   if (!response.ok) {
+    if (response.status === 401) redirectToLogin();
     const failure = await readApiFailure(response);
     throw new ApiError(failure.message, response.status, failure.detail);
   }

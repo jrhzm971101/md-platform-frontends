@@ -58,6 +58,27 @@ export const navGroups: NavGroup[] = [
     ],
   },
   {
+    title: '知识库',
+    /*
+     * 「维护」与「使用」分开：前者面向知识库运营者，会看到上传、同步、删除和 Chunk；
+     * 后者面向业务用户，只需要提问和查看可信引用。
+     */
+    items: [
+      {
+        key: 'knowledge-documents',
+        label: '文档维护',
+        path: '/knowledge/documents',
+        permissions: ['agent:use'],
+      },
+      {
+        key: 'knowledge-assistant',
+        label: '知识问答',
+        path: '/knowledge/assistant',
+        permissions: ['agent:use'],
+      },
+    ],
+  },
+  {
     title: '编排定义',
     // 模型排在最前：选谁当"脑子"是定义一个 agent 的第一步，其余三项都排在它的下游。
     // 「Agents」放能力型（REACT）：给提示词、挂工具与技能。
@@ -85,9 +106,9 @@ export const navGroups: NavGroup[] = [
     items: [
       { key: 'tools', label: '工具', path: '/tools' },
       { key: 'tool-groups', label: '工具组', path: '/tool-groups' },
-      { key: 'skills', label: '技能', path: '/skills' },
-      { key: 'prompts', label: '提示词', path: '/prompts' },
-      { key: 'mcp', label: '外部工具服务', path: '/mcp' },
+      { key: 'skills', label: 'Skills', path: '/skills' },
+      { key: 'prompts', label: 'Prompt', path: '/prompts' },
+      { key: 'mcp', label: 'MCP', path: '/mcp' },
       { key: 'middleware', label: '中间件', path: '/middleware' },
     ],
   },

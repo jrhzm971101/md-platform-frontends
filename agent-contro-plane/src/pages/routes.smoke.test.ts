@@ -2087,9 +2087,9 @@ const CASES: RouteCase[] = [
   { path: '/roles', title: '角色', page: 'PlatformRolesPage' },
   { path: '/tool-approvals', title: '工具审批', page: 'ToolApprovalsPage' },
   { path: '/permission-rules', title: '权限规则', page: 'PermissionRulesPage' },
-  { path: '/skills', title: '技能', page: 'SkillsPage' },
-  { path: '/prompts', title: '提示词', page: 'PromptsPage' },
-  { path: '/mcp', title: '外部工具服务', page: 'McpPage' },
+  { path: '/skills', title: 'Skills', page: 'SkillsPage' },
+  { path: '/prompts', title: 'Prompt', page: 'PromptsPage' },
+  { path: '/mcp', title: 'MCP', page: 'McpPage' },
   { path: '/middleware', title: '中间件', page: 'MiddlewarePage' },
   { path: '/channels', title: '渠道', page: 'ChannelsPage' },
   { path: '/gateway', title: '消息网关', page: 'GatewayPage' },
@@ -4027,8 +4027,8 @@ describe('页面标签栏', () => {
 
       await router.push('/skills');
       await settle();
-      expect(titles()).toEqual(['工具', '技能']);
-      expect(wrapper.find('.tab.on .tab__t').text()).toBe('技能');
+      expect(titles()).toEqual(['工具', 'Skills']);
+      expect(wrapper.find('.tab.on .tab__t').text()).toBe('Skills');
 
       const toolsTab = wrapper.findAll('.tab').find((tab) => tab.text().includes('工具'));
       expect(toolsTab).toBeTruthy();
@@ -4036,13 +4036,13 @@ describe('页面标签栏', () => {
       await settle();
 
       /* 切回来时标签仍在，说明点击别的页面没有把当前页关掉 */
-      expect(titles()).toEqual(['工具', '技能']);
+      expect(titles()).toEqual(['工具', 'Skills']);
       expect(router.currentRoute.value.path).toBe('/tools');
       expect(wrapper.find('.tab.on .tab__t').text()).toBe('工具');
 
       await wrapper.find('.tab.on .tab__x').trigger('click');
       await settle();
-      expect(titles()).toEqual(['技能']);
+      expect(titles()).toEqual(['Skills']);
       expect(router.currentRoute.value.path).toBe('/skills');
     } finally {
       wrapper.unmount();

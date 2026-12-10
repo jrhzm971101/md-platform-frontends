@@ -40,6 +40,7 @@ const IAM_BASE = import.meta.env.VITE_IAM_BASE ?? '';
 /** 与门户共用的存储键。改这里必须同时改 md-portal-homepage/src/lib/session.ts。 */
 const TOKEN_KEY = 'md.token';
 const REFRESH_KEY = 'md.refresh';
+const USER_KEY = 'md.user';
 
 function readToken(): string {
   try {
@@ -70,9 +71,37 @@ function clearTokens(): void {
   try {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(REFRESH_KEY);
+    localStorage.removeItem(USER_KEY);
   } catch {
     // 忽略
   }
+}
+
+let redirectingToLogin = false;
+
+export function portalLoginUrl(currentHref: string, portalBase = '/'): string {
+  const current = new URL(currentHref);
+  const base = new URL(portalBase || '/', current.origin);
+  const baseHref = base.href.endsWith('/') ? base.href : `${base.href}/`;
+  const login = new URL('login', baseHref);
+  if (current.pathname !== login.pathname) {
+    login.searchParams.set(
+      'redirect',
+      `${current.pathname}${current.search}${current.hash}`,
+    );
+  }
+  return login.toString();
+}
+
+export function redirectToLogin(): void {
+  if (AUTH_DISABLED || typeof window === 'undefined') return;
+  if (window.location.pathname.endsWith('/login')) return;
+  clearTokens();
+  if (redirectingToLogin) return;
+  redirectingToLogin = true;
+  window.location.replace(
+    portalLoginUrl(window.location.href, import.meta.env.VITE_PORTAL_URL ?? '/'),
+  );
 }
 
 /** 登录票请求头。关闭鉴权时一个都不发（带着过期票比不带更容易被 401）。 */
@@ -120,7 +149,10 @@ async function apiResponseOnce(
     if (renewed) return apiResponseOnce(path, init, false);
   }
 
-  if (!response.ok) throw new ApiError(await readApiError(response), response.status);
+  if (!response.ok) {
+    if (response.status === 401) redirectToLogin();
+    throw new ApiError(await readApiError(response), response.status);
+  }
   return response;
 }
 

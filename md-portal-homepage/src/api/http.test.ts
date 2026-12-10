@@ -88,7 +88,7 @@ describe('401 自救', () => {
     expect(refreshToken.value).toBe('');
   });
 
-  it('换票时网络断了：保留会话（网络抖动不等于票废了），把 401 抛给调用方', async () => {
+  it('换票时网络断了：仍按 401 回到登录页，避免停在失效页面', async () => {
     let firstCall = true;
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
       if (String(input) === REFRESH_PATH) throw new TypeError('network down');
@@ -100,7 +100,7 @@ describe('401 自救', () => {
     });
 
     await expect(apiJson('/api/me')).rejects.toBeInstanceOf(ApiError);
-    expect(token.value).toBe('old-token');
+    expect(token.value).toBe('');
   });
 
   it('登录接口的 401 不触发换票：它手上没有上一张票', async () => {

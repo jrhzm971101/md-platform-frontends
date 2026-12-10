@@ -87,6 +87,15 @@ import type { RunSummary } from '@/api/types';
 import type { TraceEvent, TraceRunInfo } from '@/features/traces/model';
 import type { StateMessage, StateSessionDetail, StateSessionPage, StateTableRow } from '@/api/state';
 import type { SessionDetail, SessionPage } from '@/api/sessions';
+import type {
+  RagAnswerResponse,
+  RagChunk,
+  RagDocument,
+  RagDocumentPage,
+  RagModuleStats,
+  RagSearchHit,
+  WikiSyncStatus,
+} from '@/api/rag';
 
 /*
  * jsdom 没有 ResizeObserver / matchMedia，而 Element Plus 的下拉、滚动容器会用到它们。
@@ -1824,6 +1833,97 @@ const pageOf = <T>(items: readonly T[]) => ({
   size: 10,
 });
 
+const RAG_STATS: RagModuleStats = {
+  indexName: 'doc_vector',
+  documentCount: 1,
+  chunkCount: 2,
+  documentsByType: { wiki: 1, upload: 0 },
+  syncRunning: false,
+  lastSyncAt: '2026-12-10T02:20:00Z',
+  lastSyncStatus: 'SUCCESS',
+  lastSyncMessage: '同步完成',
+};
+
+const RAG_WIKI_STATUS: WikiSyncStatus = {
+  running: false,
+  lastSyncAt: '2026-12-10T02:20:00Z',
+  lastSyncStatus: 'SUCCESS',
+  lastSyncMessage: '同步完成',
+};
+
+const RAG_DOCUMENT: RagDocument = {
+  documentId: 'wiki_1001',
+  title: '费用报销制度',
+  summary: '差旅与日常费用报销流程。',
+  sourceFileName: null,
+  sourceUrl: 'https://wiki.example.com/pages/1001',
+  channel: 'wiki',
+  docType: 'wiki',
+  ownerUserId: null,
+  visibility: 'PUBLIC',
+  spaceKey: 'FIN',
+  spaceName: '财务制度',
+  lastModified: '2026-12-09T08:00:00Z',
+  ingestedAt: 1_766_000_000_000,
+};
+
+const RAG_DOCUMENTS: RagDocumentPage = {
+  items: [RAG_DOCUMENT],
+  total: 1,
+  page: 1,
+  size: 10,
+};
+
+const RAG_CHUNKS: RagChunk[] = [
+  {
+    chunkId: 'wiki_1001-0',
+    chunkIndex: 0,
+    title: '费用报销制度',
+    content: '员工提交发票后，由直属主管审批，再由财务复核。',
+  },
+  {
+    chunkId: 'wiki_1001-1',
+    chunkIndex: 1,
+    title: '费用报销制度',
+    content: '差旅费用需要在出差结束后十个工作日内提交。',
+  },
+];
+
+const RAG_HITS: RagSearchHit[] = [
+  {
+    chunkId: 'wiki_1001-0',
+    documentId: 'wiki_1001',
+    title: '费用报销制度',
+    content: '员工提交发票后，由直属主管审批，再由财务复核。',
+    summary: '报销审批流程',
+    sourceUrl: 'https://wiki.example.com/pages/1001',
+    channel: 'wiki',
+    docType: 'wiki',
+    spaceKey: 'FIN',
+    score: 0.932,
+  },
+];
+
+const RAG_ANSWER: RagAnswerResponse = {
+  queryId: 'rag-answer-smoke',
+  query: '报销流程是什么？',
+  mode: 'MODEL',
+  promptVersion: 'rag-answer-v1',
+  answer: '先由直属主管审批，再由财务复核。[1]',
+  modelRef: 'deepseek-chat',
+  modelName: 'deepseek-chat',
+  provider: 'deepseek',
+  agentId: null,
+  sessionId: null,
+  runId: null,
+  sources: RAG_HITS,
+  retrievalElapsedMs: 42,
+  generationElapsedMs: 860,
+  elapsedMs: 902,
+  inputTokens: 520,
+  outputTokens: 48,
+};
+
 const RESPONSES: Record<string, unknown> = {
   /* 工作流：四个 pathname 互不为前缀（/runs 与 /versions 各是一段），按精确匹配不会串。 */
   '/api/workflows': pageOf([WORKFLOW_ROW]),
@@ -1919,6 +2019,13 @@ const RESPONSES: Record<string, unknown> = {
   '/api/env-groups/k8s/instances/default': ENV_INSTANCE_DEFAULT,
   '/api/sessions': SESSION_PAGE,
   '/api/sessions/detail': SESSION_DETAIL,
+  '/api/rag/stats': RAG_STATS,
+  '/api/rag/wiki/status': RAG_WIKI_STATUS,
+  '/api/rag/documents': RAG_DOCUMENTS,
+  '/api/rag/documents/wiki_1001': RAG_DOCUMENT,
+  '/api/rag/documents/wiki_1001/chunks': RAG_CHUNKS,
+  '/api/rag/search': RAG_HITS,
+  '/api/rag/answer': RAG_ANSWER,
 };
 
 function installFetchStub(): void {
@@ -2062,6 +2169,9 @@ const CASES: RouteCase[] = [
   { path: '/traces', title: '执行链路', page: 'TracesPage' },
   { path: '/traces/smoke-run-1', title: '链路详情 · smoke-run-1', page: 'TraceDetailPage' },
   { path: '/sessions', title: '会话记录', page: 'SessionsPage' },
+  { path: '/knowledge', title: '文档管理', page: '知识库重定向' },
+  { path: '/knowledge/documents', title: '文档管理', page: 'KnowledgeDocumentsPage' },
+  { path: '/knowledge/assistant', title: '知识问答', page: 'KnowledgeAssistantPage' },
   { path: '/agents', title: '智能体', page: 'AgentsPage' },
   { path: '/agents/test_agent', title: '智能体详情 · test_agent', page: 'AgentDetailPage（REACT）' },
   { path: '/agents/test_agent?tab=runtime', title: '智能体详情 · test_agent', page: 'AgentDetailPage（运行时页）' },
@@ -4055,6 +4165,66 @@ describe('页面标签栏', () => {
       expect(wrapper.find('.ns').exists()).toBe(false);
       expect(wrapper.find('.scope').exists()).toBe(false);
       expect(wrapper.text()).not.toContain('命名空间');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+});
+
+describe('知识问答历史会话', () => {
+  const userKey = 'md.user';
+  const knowledgeKey = 'agent-control-plane:knowledge-assistant:history-user';
+
+  beforeEach(() => {
+    installFetchStub();
+    warnSpy = spyOnWarnings();
+  });
+
+  afterEach(() => {
+    verifyNoUnresolvedComponents(warnSpy);
+    localStorage.removeItem(userKey);
+    localStorage.removeItem(knowledgeKey);
+    vi.unstubAllGlobals();
+  });
+
+  it('刷新后恢复历史会话，而不是只有当前一轮问答', async () => {
+    localStorage.setItem(userKey, JSON.stringify({ username: 'history-user' }));
+    localStorage.setItem(knowledgeKey, JSON.stringify({
+      version: 2,
+      activeSessionId: 'session-history',
+      sessions: [
+        {
+          id: 'session-history',
+          title: '历史项目管理规范',
+          mode: 'MODEL',
+          modelRef: 'ds-flash',
+          agentId: '',
+          agentSessionId: '',
+          createdAt: 1_790_000_000_000,
+          updatedAt: 1_790_000_100_000,
+          answers: [
+            {
+              id: 'qa-history',
+              query: '历史项目管理规范是什么？',
+              mode: 'MODEL',
+              modelRef: 'ds-flash',
+              agentId: '',
+              sessionId: '',
+              status: 'error',
+              response: null,
+              error: '上一次请求未完成',
+            },
+          ],
+        },
+      ],
+    }));
+
+    const wrapper = await mountRoute('/knowledge/assistant');
+    try {
+      expect(wrapper.find('.history-item').text()).toContain('历史项目管理规范');
+      expect(wrapper.find('.history-item').text()).toContain('标准问答');
+      expect(wrapper.text()).toContain('历史项目管理规范是什么？');
+      expect(wrapper.text()).toContain('上一次请求未完成');
     } finally {
       wrapper.unmount();
     }

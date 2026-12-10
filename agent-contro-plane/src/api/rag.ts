@@ -81,6 +81,37 @@ export interface WikiSyncResult {
 
 export type RagDocumentPage = PageResult<RagDocument>;
 
+export type RagAnswerMode = 'MODEL' | 'AGENT';
+
+export interface RagAnswerRequest {
+  query: string;
+  mode: RagAnswerMode;
+  modelRef?: string;
+  agentId?: string;
+  limit?: number;
+  sessionId?: string;
+}
+
+export interface RagAnswerResponse {
+  queryId: string;
+  query: string;
+  mode: RagAnswerMode;
+  promptVersion: string;
+  answer: string;
+  modelRef: string | null;
+  modelName: string | null;
+  provider: string | null;
+  agentId: string | null;
+  sessionId: string | null;
+  runId: string | null;
+  sources: RagSearchHit[];
+  retrievalElapsedMs: number;
+  generationElapsedMs: number;
+  elapsedMs: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
 const enc = encodeURIComponent;
 
 export const getRagStats = () => apiJson<RagModuleStats>('/api/rag/stats');
@@ -123,6 +154,19 @@ export const searchRag = (query: string, limit = 8) =>
   apiJson<RagSearchHit[]>('/api/rag/search', {
     method: 'POST',
     body: JSON.stringify({ query, limit }),
+  });
+
+/**
+ * 知识问答唯一入口：后端完成权限检索、引用整理和答案生成。
+ *
+ * <p>页面不再先调用 search、再把上下文交给 Agent。这样同一请求可以直接沉淀为
+ * 评测样本，MODEL 与 AGENT 两种模式也共享完全一致的检索参数。
+ */
+export const answerRagQuestion = (request: RagAnswerRequest, signal?: AbortSignal) =>
+  apiJson<RagAnswerResponse>('/api/rag/answer', {
+    method: 'POST',
+    body: JSON.stringify(request),
+    signal,
   });
 
 export const getWikiSyncStatus = () =>

@@ -35,6 +35,7 @@ import {
   Message,
   Odometer,
   Operation,
+  Reading,
   Search,
   Share,
   Star,
@@ -97,6 +98,8 @@ function goPortal(): void {
 const iconMap = {
   overview: Odometer,
   chat: ChatLineSquare,
+  'knowledge-documents': Document,
+  'knowledge-assistant': Reading,
   traces: Share,
   sessions: ChatDotRound,
   agents: User,
@@ -130,6 +133,7 @@ const iconMap = {
 
 const groupIconMap: Record<string, typeof Odometer> = {
   运行状态: Odometer,
+  知识库: Document,
   编排定义: Operation,
   能力资源: Collection,
   接入: Connection,

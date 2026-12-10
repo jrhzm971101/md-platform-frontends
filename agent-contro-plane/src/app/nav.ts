@@ -60,13 +60,13 @@ export const navGroups: NavGroup[] = [
   {
     title: '知识库',
     /*
-     * 「维护」与「使用」分开：前者面向知识库运营者，会看到上传、同步、删除和 Chunk；
+     * 「管理」与「使用」分开：前者面向知识库运营者，会看到上传、同步、删除和内容片段；
      * 后者面向业务用户，只需要提问和查看可信引用。
      */
     items: [
       {
         key: 'knowledge-documents',
-        label: '文档维护',
+        label: '文档管理',
         path: '/knowledge/documents',
         permissions: ['agent:use'],
       },

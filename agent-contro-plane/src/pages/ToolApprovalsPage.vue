@@ -340,7 +340,7 @@ function expiresAt(value: number): string {
   font-size: 12px;
   line-height: 1.65;
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 .approval-actions {
   position: sticky;

@@ -263,12 +263,6 @@ const statusText: Record<string, string> = {
 const toneVariant = (tone: Tone | undefined): BadgeVariant =>
   tone === 'ok' ? 'ok' : tone === 'err' ? 'err' : tone === 'run' ? 'hosted' : 'off';
 
-/** 成功率。一次都没跑过时给 0 而不是 NaN —— NaN 在页面上会显示成 "NaN%"。 */
-function successRate(row: SessionRow): number {
-  if (row.runs <= 0) return 0;
-  return Math.round(((row.runs - row.failed) / row.runs) * 100);
-}
-
 // ==================== 详情抽屉 ====================
 
 const drawerOpen = ref(false);

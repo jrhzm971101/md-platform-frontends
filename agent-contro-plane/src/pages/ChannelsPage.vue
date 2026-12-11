@@ -36,7 +36,7 @@
  * 页面直接掉进错误边界（这个坑在本项目发生过）。手工映射同时还能顺手做两件事：
  * 把 null 归一成界面好编辑的空值、把 roles 数组摊成逗号串。
  */
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { ElMessageBox } from 'element-plus';
 import { ArrowDown } from '@element-plus/icons-vue';
@@ -963,13 +963,7 @@ function confirmRollback(version: number) {
                     :key="item.name"
                     :label="item.displayName"
                     :value="item.name"
-                  >
-                    <span class="row">
-                      <span>{{ item.displayName }}</span>
-                      <span class="spacer" />
-                      <span class="hint mono">{{ item.name }}</span>
-                    </span>
-                  </el-option>
+                  />
                 </el-select>
               </el-form-item>
             </div>
@@ -1121,13 +1115,7 @@ function confirmRollback(version: number) {
                     :key="item.name"
                     :label="item.displayName"
                     :value="item.name"
-                  >
-                    <span class="row">
-                      <span>{{ item.displayName }}</span>
-                      <span class="spacer" />
-                      <span class="hint mono">{{ item.name }}</span>
-                    </span>
-                  </el-option>
+                  />
                 </el-select>
               </template>
             </el-table-column>

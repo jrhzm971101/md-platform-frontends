@@ -11,7 +11,7 @@ import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import DataPager from '@/components/ui/DataPager.vue';
 
-const { data: catalog, isLoading } = useQuery({
+const { data: catalog } = useQuery({
   queryKey: queryKeys.middlewareCatalog,
   queryFn: listMiddlewareCatalog,
 });

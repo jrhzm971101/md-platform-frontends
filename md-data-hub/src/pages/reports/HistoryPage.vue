@@ -22,7 +22,6 @@ import FilterField from '@/components/ui/FilterField.vue';
 import FilterChips from '@/components/ui/FilterChips.vue';
 import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
-import AppBadge from '@/components/ui/AppBadge.vue';
 import StatusDot from '@/components/ui/StatusDot.vue';
 
 const route = useRoute();

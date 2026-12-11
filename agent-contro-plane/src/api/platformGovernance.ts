@@ -172,10 +172,6 @@ function readError(text: string): string | null {
   return null;
 }
 
-function jsonBody(value: unknown): RequestInit {
-  return { method: 'POST', body: JSON.stringify(value) };
-}
-
 export const platformGovernanceApi = {
   listMembers(): Promise<AgentMember[]> {
     return iamJson<AgentMember[]>('/iam/members?platform=agent');

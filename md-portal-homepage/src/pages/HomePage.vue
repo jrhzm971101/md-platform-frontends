@@ -253,7 +253,7 @@ async function signOut(): Promise<void> {
               生产形态是同域的路径前缀（/data/、/agent/、/personnel/），
               所以 localStorage 里的 token 目标平台直接就能读到，前端什么都不用传
               （存储键 md.token / md.refresh，两边必须一致，见 lib/session.ts）。
-              TODO 跨域会话：真给三个平台配了独立子域，这条就不成立了，
+              跨域会话：若三个平台使用独立子域，这条就不成立，
               届时得改成 iam 下发 cookie（.mindigital.internal 域级）或者带 code 换票。
               Agent、Data 和 Personnel 都是同仓库内独立构建的 SPA，门户只负责导航。
             -->

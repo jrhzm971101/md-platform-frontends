@@ -846,7 +846,7 @@ function resourceLabel(type: DataRoleResourceType, resourceKey: string): string 
 }
 .form-error {
   margin: 0;
-  color: var(--err);
+  color: var(--red);
   font-size: 12.5px;
 }
 .resource-pickers {

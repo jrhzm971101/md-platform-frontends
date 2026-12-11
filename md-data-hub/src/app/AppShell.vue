@@ -16,7 +16,6 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router';
 import {
   Bell,
-  Box,
   ChatLineSquare,
   Connection,
   Cpu,
@@ -34,10 +33,8 @@ import {
   PieChart,
   Promotion,
   Search,
-  Setting,
   Tickets,
   Top,
-  TrendCharts,
   User,
   UserFilled,
 } from '@element-plus/icons-vue';

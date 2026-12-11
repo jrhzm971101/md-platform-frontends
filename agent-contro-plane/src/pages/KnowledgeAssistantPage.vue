@@ -936,7 +936,7 @@ async function copyWithFallback(text: string): Promise<void> {
   border-radius: var(--r-sm);
   background: transparent;
   color: var(--t2);
-  font: 600 13px/1.4 var(--font);
+  font: 600 13px/1.4 var(--sans);
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;

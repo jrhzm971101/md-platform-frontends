@@ -29,7 +29,6 @@ import {
   WORKFLOW_STAGE_TONE,
   workflowRunBlockedReason,
   workflowStageOf,
-  type WorkflowStage,
 } from '@/features/controlplane/workflowStage';
 import { queryKeys } from '@/lib/queryKeys';
 import { formatRelative } from '@/lib/format';
@@ -77,7 +76,6 @@ watch([keyword, stageChip], () => {
 const stageOf = workflowStageOf;
 const STAGE_TEXT = WORKFLOW_STAGE_TEXT;
 const STAGE_TONE = WORKFLOW_STAGE_TONE;
-type Stage = WorkflowStage;
 
 const chips = [
   { key: 'all', label: '全部' },
@@ -398,6 +396,6 @@ const runBlockedReasonOf = (row: WorkflowRow) =>
   color: var(--t3);
 }
 .hint.warn {
-  color: var(--err, #c45656);
+  color: var(--red);
 }
 </style>

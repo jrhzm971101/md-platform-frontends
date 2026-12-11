@@ -298,7 +298,7 @@ const ruleOf = (ruleId: number) => (rulesQuery.data.value ?? []).find((item) => 
   border-radius: var(--r-md);
   color: var(--t2);
   line-height: 1.65;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 .mc__ft {
   display: flex;

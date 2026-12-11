@@ -27,7 +27,6 @@ import { useRouter } from 'vue-router';
 import { ArrowDown } from '@element-plus/icons-vue';
 import {
   createAgent,
-  deleteAgent,
   listAgents,
   listAgentsPage,
   listMcpServers,
@@ -408,14 +407,6 @@ const reloadAllMutation = useMutation({
   onError: (err) => notifyFailure(err, '全量重载失败'),
 });
 
-const removeMutation = useMutation({
-  mutationFn: (name: string) => deleteAgent(name),
-  onSuccess: () => {
-    void queryClient.invalidateQueries({ queryKey: queryKeys.agents });
-    notifySuccess('已删除');
-  },
-  onError: (err) => notifyFailure(err, '删除失败'),
-});
 </script>
 
 <template>

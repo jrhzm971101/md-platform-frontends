@@ -29,6 +29,7 @@ describe('侧边导航分组', () => {
       '',
       '运行状态',
       '知识库',
+      '质量评测',
       '编排定义',
       '能力资源',
       '接入',
@@ -56,6 +57,7 @@ describe('侧边导航分组', () => {
 
     expect(itemsOf('编排定义')).toEqual(['models', 'agents', 'harness', 'workflows', 'schedules']);
     expect(itemsOf('运行状态')).toEqual(['chat', 'traces', 'sessions']);
+    expect(itemsOf('质量评测')).toEqual(['evaluations']);
     expect(itemsOf('运行产物')).toEqual(['workspace', 'storage']);
     expect(itemsOf('运营治理')).toEqual([
       'analytics-models',

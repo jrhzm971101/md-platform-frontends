@@ -17,7 +17,7 @@ import { useRouter } from 'vue-router';
 import { listAgents } from '@/api/controlplane';
 import { queryKeys } from '@/lib/queryKeys';
 import { agentDetailLink, sessionsLink } from '@/lib/links';
-import { formatDuration, formatTokens } from '@/lib/format';
+import { formatTokens } from '@/lib/format';
 import { agentDisplayName } from '@/lib/agentDisplay';
 import { useRunEvents } from '@/features/traces/useRunEvents';
 import { usePageActive } from '@/lib/usePageActive';

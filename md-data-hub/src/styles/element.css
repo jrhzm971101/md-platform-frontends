@@ -290,7 +290,7 @@
 .el-table .cell {
   padding: 0 var(--s3);
   line-height: 1.5;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 /* 行悬停与当前行：悬停用浅紫底，当前行再加左侧紫条，保证不靠颜色单打独斗 */

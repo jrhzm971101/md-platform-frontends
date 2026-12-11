@@ -554,7 +554,7 @@ function prev() {
   border-radius: var(--r-sm);
   color: var(--t1);
   line-height: 1.65;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .wf {

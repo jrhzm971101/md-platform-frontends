@@ -14,7 +14,6 @@ import { formatDateTime, formatRelative } from '@/lib/format';
 import LevelBadge from './ui/LevelBadge.vue';
 import AppBadge from './ui/AppBadge.vue';
 import StatusDot from './ui/StatusDot.vue';
-import BarList from './ui/BarList.vue';
 import type { AiBaselineRow } from '@/api/types';
 import type { BadgeVariant } from './ui/types';
 
@@ -34,12 +33,6 @@ const { data, isLoading, error } = useQuery({
 watch(open, (value) => {
   if (value) tab.value = 0;
 });
-
-const LINK_TONE: Record<'ok' | 'warn' | 'err', 'ok' | 'run' | 'err'> = {
-  ok: 'ok',
-  warn: 'run',
-  err: 'err',
-};
 
 const VERDICT_TEXT: Record<'ok' | 'warn' | 'err', string> = {
   ok: '正常',

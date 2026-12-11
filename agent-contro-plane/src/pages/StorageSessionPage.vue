@@ -391,6 +391,6 @@ async function confirmDelete(): Promise<void> {
   color: var(--t2);
   /* 预览段落可能很长：折行保留换行，但绝不撑出横向滚动条 */
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 </style>

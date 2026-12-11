@@ -252,7 +252,7 @@ const muteMutation = useMutation({
   color: var(--t1);
   font-size: 12.5px;
   line-height: 1.7;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .recv {

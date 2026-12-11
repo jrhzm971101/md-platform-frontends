@@ -94,6 +94,12 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/pages/SessionsPage.vue'),
   },
   {
+    path: '/evaluations',
+    name: 'evaluations',
+    meta: { wide: true },
+    component: () => import('@/pages/EvaluationPage.vue'),
+  },
+  {
     path: '/knowledge',
     redirect: '/knowledge/documents',
   },

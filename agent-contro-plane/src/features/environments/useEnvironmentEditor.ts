@@ -66,7 +66,6 @@ export function useEnvironmentEditor(catalog: EnvironmentCatalog) {
     groupByCode,
     savedInstancesOfGroup,
     refreshEnvironments,
-    refreshGroups,
   } = catalog;
 
   const drawerOpen = ref(false);

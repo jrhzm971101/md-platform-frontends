@@ -79,6 +79,17 @@ export const navGroups: NavGroup[] = [
     ],
   },
   {
+    title: '质量评测',
+    items: [
+      {
+        key: 'evaluations',
+        label: '评测',
+        path: '/evaluations',
+        permissions: ['agent:use'],
+      },
+    ],
+  },
+  {
     title: '编排定义',
     // 模型排在最前：选谁当"脑子"是定义一个 agent 的第一步，其余三项都排在它的下游。
     // 「Agents」放能力型（REACT）：给提示词、挂工具与技能。

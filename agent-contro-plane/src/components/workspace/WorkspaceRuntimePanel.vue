@@ -396,7 +396,7 @@ function timeOf(value: number | null | undefined): string {
   font-size: 12.5px;
   line-height: 1.75;
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 .meta {
   display: flex;

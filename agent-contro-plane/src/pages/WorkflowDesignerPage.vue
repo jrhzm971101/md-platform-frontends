@@ -674,7 +674,7 @@ const publishMutation = useMutation({
 
 const rollbackMutation = useMutation({
   mutationFn: (version: number) => rollbackWorkflow(workflowKey.value, version),
-  onSuccess: async (result) => {
+  onSuccess: async () => {
     // 回滚只把内容写回草稿，线上不动 —— 提示里必须说清"还要再发一次"
     notifySuccess('已回滚到草稿');
     await queryClient.invalidateQueries({ queryKey: queryKeys.workflow(workflowKey.value) });

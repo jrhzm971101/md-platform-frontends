@@ -24,6 +24,14 @@ export default defineConfig(({ mode }) => {
     port: 5275,
     proxy: {
       /*
+       * 全平台智能客服统一调用 Agent 服务的 Agentic RAG 接口。
+       * 页面仍由本 Vite 服务提供，但 /agent-platform/** 先交给 Gateway。
+       */
+      '/agent-platform': {
+        target: GATEWAY,
+        changeOrigin: true,
+      },
+      /*
        * 业务接口先到 Gateway，再由 /data-platform/** 路由到数据服务。
        * 换票与 IAM 管理使用各自的路径前缀，不能错误拼成
        * /data-platform/api/auth/refresh。

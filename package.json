@@ -6,7 +6,8 @@
     "md-portal-homepage",
     "agent-contro-plane",
     "md-data-hub",
-    "personnel-web"
+    "personnel-web",
+    "customer-service-widget"
   ],
   "scripts": {
     "dev": "concurrently -n portal,agent,data,personnel -c cyan,blue,green,magenta \"npm run dev -w md-portal-homepage\" \"npm run dev -w agent-control-plane-console\" \"npm run dev -w md-data-hub-console\" \"npm run dev -w md-personnel-web\"",

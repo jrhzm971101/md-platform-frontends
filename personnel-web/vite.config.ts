@@ -17,6 +17,7 @@ export default defineConfig(({ mode }) => {
       host: '0.0.0.0',
       port: 5276,
       proxy: {
+        '/agent-platform': { target: GATEWAY, changeOrigin: true },
         '/api': { target: GATEWAY, changeOrigin: true },
         '/user': { target: GATEWAY, changeOrigin: true },
         '/iam': { target: GATEWAY, changeOrigin: true },

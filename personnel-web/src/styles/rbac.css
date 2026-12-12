@@ -41,7 +41,7 @@
 .admin-brand em {
   color: var(--t3);
   font-style: normal;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .admin-top__sep {
@@ -82,24 +82,6 @@
 .portal-button:focus-visible {
   outline: 2px solid var(--pri);
   outline-offset: 2px;
-}
-
-.platform-picker {
-  display: flex;
-  align-items: center;
-  flex: 0 0 auto;
-  gap: 8px;
-  color: var(--t3);
-  font-size: 11px;
-}
-
-.platform-picker select {
-  height: 32px;
-  padding: 0 28px 0 10px;
-  border: 1px solid var(--bd);
-  border-radius: var(--r-md);
-  background: var(--panel);
-  color: var(--t1);
 }
 
 .admin-layout {
@@ -162,7 +144,7 @@
 .admin-who em {
   color: var(--t3);
   font-style: normal;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .admin-nav {
@@ -204,9 +186,11 @@
   border-radius: var(--r-sm);
   background: var(--panel-tint);
   color: var(--pri-ink);
-  font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 700;
+}
+
+.admin-nav__ico svg {
+  width: 17px;
+  height: 17px;
 }
 
 .admin-nav button > span:last-child {
@@ -224,7 +208,7 @@
 .admin-nav em {
   color: var(--t3);
   font-style: normal;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .admin-main {
@@ -264,7 +248,7 @@
   display: grid;
   gap: 5px;
   color: var(--t3);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .search-box input {
@@ -381,6 +365,60 @@
   font-size: 12px;
 }
 
+.user-role-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 220px;
+  padding-block: 8px;
+}
+
+.user-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--bd-soft);
+  border-radius: 999px;
+  background: var(--panel-soft);
+  color: var(--t2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.user-role small {
+  color: var(--t3);
+  font-size: 11px;
+}
+
+.role-cell {
+  min-width: 260px;
+  padding-block: 8px;
+}
+
+.role-cell__main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.role-cell b {
+  color: var(--t1);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.role-cell em {
+  max-width: 52ch;
+  overflow: hidden;
+  color: var(--t3);
+  font-size: 12px;
+  font-style: normal;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .action-cell {
   white-space: nowrap;
 }
@@ -425,6 +463,20 @@
   padding: 48px 16px !important;
   text-align: center !important;
   color: var(--t3);
+}
+
+.load-error {
+  display: grid;
+  justify-items: center;
+  gap: var(--s3);
+  padding: var(--s7) var(--s4);
+  text-align: center;
+}
+
+.load-error p {
+  margin: 0;
+  color: var(--red);
+  font-size: 13px;
 }
 
 .form-stack {
@@ -528,6 +580,66 @@
   text-transform: none;
 }
 
+.membership-head .hint {
+  margin: 4px 0 0;
+}
+
+.role-platform-field {
+  margin-bottom: var(--s4);
+}
+
+.detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s4);
+  padding-bottom: var(--s4);
+  border-bottom: 1px solid var(--bd-soft);
+}
+
+.detail-head h3 {
+  margin: 10px 0 4px;
+  color: var(--t1);
+  font-size: 18px;
+}
+
+.detail-head p,
+.permission-role-head p {
+  margin: 0;
+  color: var(--t3);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.detail-permissions {
+  margin-top: var(--s4);
+}
+
+.detail-permissions__hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  margin-bottom: var(--s3);
+}
+
+.detail-permissions__hd b {
+  color: var(--t1);
+  font-size: 13px;
+}
+
+.detail-permissions__hd span {
+  color: var(--t3);
+  font-size: 12px;
+}
+
+.permission-role-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-bottom: var(--s4);
+}
+
 .role-picker,
 .permission-picker {
   display: grid;
@@ -561,6 +673,12 @@
   background: var(--panel-soft);
 }
 
+.role-picker:disabled label,
+.permission-picker:disabled label {
+  cursor: default;
+  opacity: 0.7;
+}
+
 .role-picker input,
 .permission-picker input {
   margin-top: 3px;
@@ -582,7 +700,7 @@
 .permission-picker em {
   color: var(--t3);
   font-style: normal;
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 .permission-picker section {
@@ -597,7 +715,7 @@
   grid-column: 1 / -1;
   margin: 6px 0 2px;
   color: var(--t3);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .access-summary {
@@ -616,7 +734,7 @@
 
 .access-summary dt {
   color: var(--t3);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .access-summary dd {
@@ -626,81 +744,11 @@
   font-weight: 600;
 }
 
-.role-list {
-  display: grid;
-}
-
-.role-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: 14px;
-  align-items: center;
-  padding: 16px 18px;
-  border-bottom: 1px solid var(--bd-soft);
-}
-
-.role-row:last-child {
-  border-bottom: 0;
-}
-
-.role-row__main {
-  display: flex;
-  align-items: flex-start;
-  gap: 11px;
-}
-
-.role-row__mark {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  flex: 0 0 auto;
-  border: 1px solid var(--pri-line);
-  border-radius: var(--r-sm);
-  background: var(--pri-soft);
-  color: var(--pri-ink);
-  font-family: var(--mono);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.role-row h3 {
-  margin: 0 0 3px;
-  color: var(--t1);
-  font-size: 13px;
-  letter-spacing: 0;
-  text-transform: none;
-}
-
-.role-row p {
-  max-width: 56ch;
-  color: var(--t3);
-  font-size: 11px;
-}
-
-.role-row__meta,
-.role-row__actions,
 .chips {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-}
-
-.role-row__perms {
-  grid-column: 1 / -1;
-  margin-left: 41px;
-  color: var(--t3);
-  font-size: 11px;
-}
-
-.role-row__perms summary {
-  width: max-content;
-  cursor: pointer;
-}
-
-.role-row__perms .chips {
-  margin-top: 8px;
 }
 
 .danger-text,
@@ -775,9 +823,6 @@
     display: none;
   }
 
-  .role-row {
-    grid-template-columns: 1fr;
-  }
 }
 
 @media (max-width: 720px) {
@@ -799,13 +844,13 @@
   }
 
   .admin-brand em,
-  .platform-picker > span,
   .admin-top > .btn {
     display: none;
   }
 
   .portal-button {
-    width: var(--ctl-h);
+    width: 44px;
+    height: 44px;
     justify-content: center;
     padding: 0;
   }
@@ -816,10 +861,6 @@
 
   .admin-brand b {
     font-size: 13px;
-  }
-
-  .platform-picker select {
-    max-width: 108px;
   }
 
   .admin-side {
@@ -838,6 +879,7 @@
   .admin-nav button {
     display: flex;
     justify-content: center;
+    min-height: 44px;
     padding: 10px 4px;
     text-align: center;
   }
@@ -877,10 +919,13 @@
 
   .search-box input {
     width: 100%;
+    height: 44px;
+    font-size: 16px;
   }
 
   .rbac-actions > .btn {
     flex: 0 0 auto;
+    height: 44px;
   }
 
   .form-cols,
@@ -889,21 +934,26 @@
     grid-template-columns: 1fr;
   }
 
-  .user-table-wrap {
+  .user-table-wrap,
+  .role-table-wrap {
     overflow: visible;
   }
 
   .user-table,
-  .user-table tbody {
+  .user-table tbody,
+  .role-table,
+  .role-table tbody {
     display: block;
     width: 100%;
   }
 
-  .user-table thead {
+  .user-table thead,
+  .role-table thead {
     display: none;
   }
 
-  .user-table tr {
+  .user-table tr,
+  .role-table tr {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: var(--s2) var(--s3);
@@ -911,11 +961,13 @@
     border-bottom: 1px solid var(--bd-soft);
   }
 
-  .user-table tr:last-child {
+  .user-table tr:last-child,
+  .role-table tr:last-child {
     border-bottom: 0;
   }
 
-  .user-table td {
+  .user-table td,
+  .role-table td {
     display: block;
     width: auto;
     height: auto;
@@ -925,26 +977,36 @@
   }
 
   .user-table td:nth-child(1),
-  .user-table td:nth-child(4),
-  .user-table td:nth-child(5) {
+  .user-table td:nth-child(3),
+  .user-table td:nth-child(5),
+  .user-table td:nth-child(6),
+  .role-table td:nth-child(1),
+  .role-table td:nth-child(5) {
     grid-column: 1 / -1;
   }
 
   .user-table td:nth-child(2),
-  .user-table td:nth-child(3) {
+  .user-table td:nth-child(4),
+  .role-table td:nth-child(2),
+  .role-table td:nth-child(3),
+  .role-table td:nth-child(4) {
     display: flex;
     align-items: center;
     gap: var(--s2);
   }
 
   .user-table td[data-label='全局身份']::before,
+  .user-table td[data-label='平台角色']::before,
   .user-table td[data-label='状态']::before,
-  .user-table td[data-label='创建时间']::before {
+  .user-table td[data-label='创建时间']::before,
+  .role-table td[data-label='平台']::before,
+  .role-table td[data-label='来源']::before,
+  .role-table td[data-label='状态']::before {
     content: attr(data-label);
     flex: 0 0 auto;
     color: var(--t3);
     font-family: var(--sans);
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 500;
   }
 
@@ -955,7 +1017,27 @@
     font-size: 12px;
   }
 
-  .user-table .action-cell {
+  .user-table td[data-label='平台角色'] {
+    display: block;
+  }
+
+  .user-table .user-role-list {
+    min-width: 0;
+    margin-top: var(--s2);
+    padding-block: 0;
+  }
+
+  .role-table .role-cell {
+    min-width: 0;
+    padding-block: 0;
+  }
+
+  .role-table .role-cell em {
+    white-space: normal;
+  }
+
+  .user-table .action-cell,
+  .role-table .action-cell {
     display: flex !important;
     flex-wrap: wrap;
     justify-content: flex-start !important;
@@ -963,26 +1045,47 @@
     text-align: left;
   }
 
-  .user-table .action-cell .btn {
-    height: 32px;
+  .user-table .action-cell .btn,
+  .role-table .action-cell .btn {
+    min-height: 44px;
+    height: auto;
     padding: 0 10px;
     border: 1px solid var(--bd);
     border-radius: var(--r-sm);
     background: var(--panel-soft);
   }
 
-  .user-table .action-cell .btn:first-child {
+  .user-table .action-cell .btn:first-child,
+  .role-table .action-cell .btn:first-child {
     border-color: var(--pri-line);
     background: var(--pri-soft);
     color: var(--pri-ink);
   }
 
-  .user-table .action-cell .btn + .btn {
+  .user-table .action-cell .btn + .btn,
+  .role-table .action-cell .btn + .btn {
     margin-left: 0;
   }
 
-  .user-table .empty-cell {
+  .user-table .empty-cell,
+  .role-table .empty-cell {
     grid-column: 1 / -1;
     padding: var(--s8) var(--s4) !important;
   }
+
+  .app-modal .input {
+    font-size: 16px;
+  }
+
+  .app-modal__ft .btn,
+  .icon-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .role-picker label,
+  .permission-picker label {
+    min-height: 44px;
+  }
+
 }

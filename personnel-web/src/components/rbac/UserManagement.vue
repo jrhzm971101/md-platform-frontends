@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import AppModal from '@/components/AppModal.vue';
 import { rbacApi } from '@/api/rbac';
 import type {
@@ -9,23 +9,26 @@ import type {
   UserRow,
 } from '@/api/types';
 import { currentUser } from '@/lib/session';
-
-const props = defineProps<{ platform: PlatformCode }>();
+import { PLATFORM_CODES, platformLabel } from '@/lib/platformLabels';
 
 const users = ref<UserRow[]>([]);
-const roles = ref<RoleView[]>([]);
+const accessByUser = ref<Record<number, AccessView>>({});
+const rolesByPlatform = ref<Partial<Record<PlatformCode, RoleView[]>>>({});
 const keyword = ref('');
 const loading = ref(false);
+const loadError = ref('');
 const saving = ref(false);
+const modalLoading = ref(false);
 const notice = ref('');
 
 const createOpen = ref(false);
 const editOpen = ref(false);
 const passwordOpen = ref(false);
-const membershipOpen = ref(false);
+const roleDefinitionOpen = ref(false);
 const editing = ref<UserRow | null>(null);
 const selected = ref<UserRow | null>(null);
 const access = ref<AccessView | null>(null);
+const selectedPlatform = ref<PlatformCode>('personnel');
 const membershipRoleCodes = ref<string[]>([]);
 
 const createForm = reactive({
@@ -48,37 +51,106 @@ const canManageMembership = computed(
   () => isSuperAdmin.value
     || personnelPermissions.value.includes('platform_member:manage'),
 );
-const canManageRoles = computed(
-  () => isSuperAdmin.value
-    || (currentUser.value?.platformPermissions?.[props.platform] ?? [])
-      .includes('access:role:manage'),
+const readablePlatforms = computed(() =>
+  PLATFORM_CODES.filter((platform) => canReadRolesOn(platform)),
 );
+const isMember = computed(
+  () => access.value?.platforms.includes(selectedPlatform.value) ?? false,
+);
+const selectedPlatformRoles = computed(
+  () => rolesByPlatform.value[selectedPlatform.value] ?? [],
+);
+const selectedPlatformPermissionCount = computed(
+  () => access.value?.platformPermissions[selectedPlatform.value]?.length ?? 0,
+);
+const canEditSelectedRoles = computed(
+  () =>
+    isMember.value
+      ? canManageRolesOn(selectedPlatform.value)
+      : canManageMembership.value && canReadRolesOn(selectedPlatform.value),
+);
+
+function permissionsOn(platform: PlatformCode): string[] {
+  return currentUser.value?.platformPermissions?.[platform] ?? [];
+}
+
+function canReadRolesOn(platform: PlatformCode): boolean {
+  return isSuperAdmin.value
+    || permissionsOn(platform).includes('access:role:manage')
+    || permissionsOn(platform).includes('access:member:read');
+}
+
+function canManageRolesOn(platform: PlatformCode): boolean {
+  return isSuperAdmin.value
+    || permissionsOn(platform).includes('access:role:manage');
+}
+
+function roleName(platform: PlatformCode, code: string): string {
+  return rolesByPlatform.value[platform]?.find((role) => role.code === code)?.name
+    ?? '已绑定角色';
+}
+
+function roleBindings(userId: number): Array<{
+  key: string;
+  platform: PlatformCode;
+  code: string;
+  name: string;
+}> {
+  const userAccess = accessByUser.value[userId];
+  if (!userAccess) return [];
+  return PLATFORM_CODES.flatMap((platform) =>
+    (userAccess.platformRoles[platform] ?? []).map((code) => ({
+      key: `${platform}:${code}`,
+      platform,
+      code,
+      name: roleName(platform, code),
+    })),
+  );
+}
 
 const filteredUsers = computed(() => {
   const needle = keyword.value.trim().toLowerCase();
   if (!needle) return users.value;
-  return users.value.filter((user) =>
-    [user.username, user.displayName, user.role]
-      .some((value) => value.toLowerCase().includes(needle)),
-  );
+  return users.value.filter((user) => {
+    const roleText = roleBindings(user.id)
+      .map((role) => `${platformLabel(role.platform)} ${role.name}`)
+      .join(' ');
+    return [user.username, user.displayName, user.role, roleText]
+      .some((value) => value.toLowerCase().includes(needle));
+  });
 });
 
-const isMember = computed(
-  () => access.value?.platforms.includes(props.platform) ?? false,
-);
+async function loadAllRoles(): Promise<void> {
+  const results = await Promise.allSettled(
+    readablePlatforms.value.map(async (platform) => {
+      const rows = await rbacApi.listRoles(platform);
+      return [platform, rows] as const;
+    }),
+  );
+  const next: Partial<Record<PlatformCode, RoleView[]>> = {};
+  for (const result of results) {
+    if (result.status === 'fulfilled') {
+      next[result.value[0]] = result.value[1];
+    }
+  }
+  rolesByPlatform.value = next;
+}
 
 async function load(): Promise<void> {
   loading.value = true;
+  loadError.value = '';
   notice.value = '';
   try {
-    users.value = await rbacApi.listUsers();
-    if (canManageRoles.value) {
-      roles.value = await rbacApi.listRoles(props.platform);
-    } else {
-      roles.value = [];
-    }
+    const rows = await rbacApi.listUsers();
+    const entries = await Promise.all(
+      rows.map(async (user) =>
+        [user.id, await rbacApi.userAccess(user.id)] as const),
+    );
+    users.value = rows;
+    accessByUser.value = Object.fromEntries(entries);
+    await loadAllRoles();
   } catch (error) {
-    notice.value = messageOf(error);
+    loadError.value = messageOf(error);
   } finally {
     loading.value = false;
   }
@@ -173,28 +245,61 @@ async function submitPassword(): Promise<void> {
   }
 }
 
-async function openMembership(user: UserRow): Promise<void> {
+async function ensurePlatformRoles(platform: PlatformCode): Promise<void> {
+  if (rolesByPlatform.value[platform] || !canReadRolesOn(platform)) return;
+  const rows = await rbacApi.listRoles(platform);
+  rolesByPlatform.value = {
+    ...rolesByPlatform.value,
+    [platform]: rows,
+  };
+}
+
+function syncMembershipCodes(): void {
+  membershipRoleCodes.value = [
+    ...(access.value?.platformRoles[selectedPlatform.value] ?? []),
+  ];
+}
+
+async function openRoleDefinition(user: UserRow): Promise<void> {
   selected.value = user;
-  membershipOpen.value = true;
-  loading.value = true;
+  roleDefinitionOpen.value = true;
   notice.value = '';
+  modalLoading.value = true;
   try {
-    if (canManageRoles.value) {
-      roles.value = await rbacApi.listRoles(props.platform);
-    }
-    access.value = await rbacApi.userAccess(user.id, props.platform);
-    membershipRoleCodes.value = [
-      ...(access.value.platformRoles[props.platform] ?? []),
-    ];
+    const nextAccess = await rbacApi.userAccess(user.id);
+    access.value = nextAccess;
+    accessByUser.value = {
+      ...accessByUser.value,
+      [user.id]: nextAccess,
+    };
+    selectedPlatform.value =
+      PLATFORM_CODES.find((platform) => nextAccess.platforms.includes(platform))
+      ?? 'personnel';
+    syncMembershipCodes();
+    await ensurePlatformRoles(selectedPlatform.value);
   } catch (error) {
     notice.value = messageOf(error);
   } finally {
-    loading.value = false;
+    modalLoading.value = false;
+  }
+}
+
+async function changePlatform(event: Event): Promise<void> {
+  selectedPlatform.value = (event.target as HTMLSelectElement).value as PlatformCode;
+  syncMembershipCodes();
+  notice.value = '';
+  modalLoading.value = true;
+  try {
+    await ensurePlatformRoles(selectedPlatform.value);
+  } catch (error) {
+    notice.value = messageOf(error);
+  } finally {
+    modalLoading.value = false;
   }
 }
 
 async function saveMembership(): Promise<void> {
-  if (!selected.value) return;
+  if (!selected.value || !canEditSelectedRoles.value) return;
   saving.value = true;
   notice.value = '';
   try {
@@ -202,20 +307,22 @@ async function saveMembership(): Promise<void> {
     if (wasMember) {
       access.value = await rbacApi.setMemberRoles(
         selected.value.id,
-        props.platform,
+        selectedPlatform.value,
         membershipRoleCodes.value,
       );
     } else {
       await rbacApi.grantMembership(
         selected.value.id,
-        props.platform,
+        selectedPlatform.value,
         membershipRoleCodes.value,
       );
-      access.value = await rbacApi.userAccess(selected.value.id, props.platform);
+      access.value = await rbacApi.userAccess(selected.value.id);
     }
-    membershipRoleCodes.value = [
-      ...(access.value.platformRoles[props.platform] ?? []),
-    ];
+    accessByUser.value = {
+      ...accessByUser.value,
+      [selected.value.id]: access.value,
+    };
+    syncMembershipCodes();
     notice.value = wasMember ? '平台角色已更新' : '已加入平台';
   } catch (error) {
     notice.value = messageOf(error);
@@ -226,15 +333,19 @@ async function saveMembership(): Promise<void> {
 
 async function removeMembership(): Promise<void> {
   if (!selected.value) return;
-  if (!window.confirm(`确认移除 ${selected.value.displayName} 的 ${props.platform} 平台成员身份？`)) {
-    return;
-  }
+  const target = `${selected.value.displayName} 的${platformLabel(selectedPlatform.value)}角色`;
+  if (!window.confirm(`确认移除 ${target}？`)) return;
   saving.value = true;
+  notice.value = '';
   try {
-    await rbacApi.removeMembership(selected.value.id, props.platform);
-    access.value = await rbacApi.userAccess(selected.value.id, props.platform);
-    membershipRoleCodes.value = [];
-    notice.value = '平台成员已移除';
+    await rbacApi.removeMembership(selected.value.id, selectedPlatform.value);
+    access.value = await rbacApi.userAccess(selected.value.id);
+    accessByUser.value = {
+      ...accessByUser.value,
+      [selected.value.id]: access.value,
+    };
+    syncMembershipCodes();
+    notice.value = '平台角色已移除';
   } catch (error) {
     notice.value = messageOf(error);
   } finally {
@@ -243,7 +354,7 @@ async function removeMembership(): Promise<void> {
 }
 
 async function removeUser(user: UserRow): Promise<void> {
-  if (!window.confirm(`确认删除用户 ${user.displayName}？其平台成员、角色绑定和登录票会一并清理。`)) {
+  if (!window.confirm(`确认删除用户 ${user.displayName}？其平台角色和登录票会一并清理。`)) {
     return;
   }
   notice.value = '';
@@ -276,26 +387,18 @@ function globalRoleLabel(role: string): string {
   return labels[role] ?? '普通用户';
 }
 
-watch(
-  () => props.platform,
-  () => {
-    membershipOpen.value = false;
-    void load();
-  },
-);
-
 onMounted(load);
 </script>
 
 <template>
   <section class="rbac-header">
     <div>
-      <h1>用户与平台成员</h1>
+      <h1>用户与角色</h1>
     </div>
     <div class="rbac-actions">
       <label class="search-box">
         <span>搜索用户</span>
-        <input v-model="keyword" type="search" placeholder="用户名、姓名或全局角色" />
+        <input v-model="keyword" type="search" placeholder="用户名、姓名、全局身份或平台角色" />
       </label>
       <button v-if="canManageUsers" class="btn btn--primary" type="button" @click="openCreate">
         新建用户
@@ -307,19 +410,24 @@ onMounted(load);
 
   <section class="rbac-card">
     <div class="rbac-card__hd">
-      <span>全局用户</span>
+      <span>全部用户</span>
       <em>{{ filteredUsers.length }} / {{ users.length }}</em>
     </div>
-    <div v-if="loading" class="loading">正在加载用户…</div>
+    <div v-if="loading" class="loading" role="status">正在加载用户和角色…</div>
+    <div v-else-if="loadError" class="load-error" role="alert">
+      <p>{{ loadError }}</p>
+      <button class="btn btn--ghost" type="button" @click="load">重新加载</button>
+    </div>
     <div v-else class="table-wrap user-table-wrap">
       <table class="rbac-table user-table">
         <thead>
           <tr>
-            <th>用户</th>
-            <th>全局身份</th>
-            <th>状态</th>
-            <th>创建时间</th>
-            <th class="right">操作</th>
+            <th scope="col">用户</th>
+            <th scope="col">全局身份</th>
+            <th scope="col">平台角色</th>
+            <th scope="col">状态</th>
+            <th scope="col">创建时间</th>
+            <th scope="col" class="right">操作</th>
           </tr>
         </thead>
         <tbody>
@@ -327,10 +435,28 @@ onMounted(load);
             <td>
               <div class="user-cell">
                 <span class="user-cell__av">{{ user.displayName.slice(0, 1).toUpperCase() }}</span>
-                <span><b>{{ user.displayName }}</b></span>
+                <span>
+                  <b>{{ user.displayName }}</b>
+                  <em>{{ user.username }}</em>
+                </span>
               </div>
             </td>
-            <td data-label="全局身份"><span class="tag-chip">{{ globalRoleLabel(user.role) }}</span></td>
+            <td data-label="全局身份">
+              <span class="tag-chip">{{ globalRoleLabel(user.role) }}</span>
+            </td>
+            <td data-label="平台角色">
+              <div v-if="roleBindings(user.id).length" class="user-role-list">
+                <span
+                  v-for="binding in roleBindings(user.id)"
+                  :key="binding.key"
+                  class="user-role"
+                >
+                  <small>{{ platformLabel(binding.platform) }}</small>
+                  <span>{{ binding.name }}</span>
+                </span>
+              </div>
+              <span v-else class="muted">未绑定角色</span>
+            </td>
             <td data-label="状态">
               <span class="state" :class="user.status === 1 ? 'state--ok' : 'state--off'">
                 {{ user.status === 1 ? '启用' : '禁用' }}
@@ -338,8 +464,8 @@ onMounted(load);
             </td>
             <td class="mono muted" data-label="创建时间">{{ formatTime(user.createdAt) }}</td>
             <td class="right action-cell" data-label="操作">
-              <button class="btn btn--text" type="button" @click="openMembership(user)">
-                平台权限
+              <button class="btn btn--text" type="button" @click="openRoleDefinition(user)">
+                角色定义
               </button>
               <button v-if="canManageUsers" class="btn btn--text" type="button" @click="openEdit(user)">
                 编辑
@@ -347,13 +473,20 @@ onMounted(load);
               <button v-if="canManageUsers" class="btn btn--text" type="button" @click="openPassword(user)">
                 重置密码
               </button>
-              <button v-if="canManageUsers" class="btn btn--text danger-text" type="button" @click="removeUser(user)">
+              <button
+                v-if="canManageUsers"
+                class="btn btn--text danger-text"
+                type="button"
+                @click="removeUser(user)"
+              >
                 删除
               </button>
             </td>
           </tr>
           <tr v-if="!filteredUsers.length">
-            <td colspan="5" class="empty-cell">没有匹配的用户</td>
+            <td colspan="6" class="empty-cell">
+              {{ keyword.trim() ? '没有匹配的用户' : '暂无用户' }}
+            </td>
           </tr>
         </tbody>
       </table>
@@ -385,7 +518,7 @@ onMounted(load);
           <option v-if="isSuperAdmin" value="SUPER_ADMIN">超级管理员</option>
         </select>
       </label>
-      <p class="hint">创建后请为用户分配平台角色。</p>
+      <p class="hint">创建后可通过“角色定义”为用户分配各平台角色。</p>
     </form>
     <template #footer>
       <button class="btn btn--ghost" type="button" @click="createOpen = false">取消</button>
@@ -434,49 +567,81 @@ onMounted(load);
   </AppModal>
 
   <AppModal
-    :open="membershipOpen"
-    :title="`${selected?.displayName ?? ''} · 平台权限`"
+    :open="roleDefinitionOpen"
+    :title="`${selected?.displayName ?? ''} · 角色定义`"
     wide
-    @close="membershipOpen = false"
+    @close="roleDefinitionOpen = false"
   >
     <div class="membership-head">
       <div>
-        <span class="tag-chip">当前平台</span>
-        <h3>{{ isMember ? '当前平台成员' : '尚未加入该平台' }}</h3>
+        <span class="tag-chip">用户角色</span>
+        <h3>{{ selected?.displayName }}</h3>
+        <p class="hint">{{ selected?.username }}</p>
       </div>
       <span class="state" :class="isMember ? 'state--ok' : 'state--off'">
-        {{ isMember ? '已加入' : '未加入' }}
+        {{ isMember ? '已加入平台' : '未加入平台' }}
       </span>
     </div>
 
-    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+    <label class="field role-platform-field">
+      <span class="field__label">选择平台</span>
+      <select
+        class="input"
+        :value="selectedPlatform"
+        :disabled="modalLoading || saving"
+        @change="changePlatform"
+      >
+        <option
+          v-for="platform in PLATFORM_CODES"
+          :key="platform"
+          :value="platform"
+        >
+          {{ platformLabel(platform) }}
+        </option>
+      </select>
+    </label>
 
-    <fieldset v-if="canManageRoles" class="role-picker">
-      <legend>平台角色</legend>
-      <label v-for="role in roles.filter((item) => item.status === 1)" :key="role.id">
+    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+    <div v-if="modalLoading" class="loading" role="status">正在加载平台角色…</div>
+
+    <fieldset
+      v-else
+      class="role-picker"
+      :disabled="!canEditSelectedRoles || saving"
+    >
+      <legend>{{ platformLabel(selectedPlatform) }}角色</legend>
+      <label
+        v-for="role in selectedPlatformRoles.filter((item) => item.status === 1)"
+        :key="role.id"
+      >
         <input v-model="membershipRoleCodes" type="checkbox" :value="role.code" />
         <span>
           <b>{{ role.name }}</b>
-          <em>{{ role.permissions.length }} 项权限</em>
+          <em>{{ role.description || `${role.permissions.length} 项权限` }}</em>
         </span>
       </label>
-      <p v-if="!roles.length" class="hint">当前平台还没有可用角色。</p>
+      <p v-if="!selectedPlatformRoles.length" class="hint">
+        当前平台还没有可用角色。
+      </p>
     </fieldset>
-    <p v-else class="notice notice--info">当前账号只能查看成员关系，不能分配角色。</p>
+
+    <p v-if="!modalLoading && !canEditSelectedRoles" class="notice notice--info">
+      {{ isMember ? '当前账号只能查看该平台角色，不能修改绑定。' : '当前账号没有加入该平台或分配角色的权限。' }}
+    </p>
 
     <dl v-if="access" class="access-summary">
       <div>
-        <dt>平台</dt>
-        <dd>{{ access.platforms.length ? access.platforms.join(' / ') : '无' }}</dd>
+        <dt>已加入平台</dt>
+        <dd>{{ access.platforms.length ? access.platforms.map(platformLabel).join(' / ') : '无' }}</dd>
       </div>
       <div>
-        <dt>当前权限</dt>
-        <dd>{{ access.platformPermissions[platform]?.length ?? 0 }} 项</dd>
+        <dt>当前平台权限</dt>
+        <dd>{{ selectedPlatformPermissionCount }} 项</dd>
       </div>
     </dl>
 
     <template #footer>
-      <button class="btn btn--ghost" type="button" @click="membershipOpen = false">关闭</button>
+      <button class="btn btn--ghost" type="button" @click="roleDefinitionOpen = false">关闭</button>
       <button
         v-if="isMember && canManageMembership"
         class="btn btn--danger"
@@ -484,16 +649,16 @@ onMounted(load);
         :disabled="saving"
         @click="removeMembership"
       >
-        移除成员
+        移除平台角色
       </button>
       <button
-        v-if="canManageRoles && (isMember || canManageMembership)"
+        v-if="canEditSelectedRoles"
         class="btn btn--primary"
         type="button"
-        :disabled="saving"
+        :disabled="saving || modalLoading"
         @click="saveMembership"
       >
-        {{ saving ? '保存中…' : isMember ? '保存角色' : '加入平台' }}
+        {{ saving ? '保存中…' : isMember ? '保存角色' : '加入平台并绑定' }}
       </button>
     </template>
   </AppModal>

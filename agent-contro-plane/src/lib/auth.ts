@@ -95,6 +95,12 @@ export function readCurrentUsername(): string {
   return typeof preferred === 'string' ? preferred.trim() : '';
 }
 
+/** 当前登录用户 ID。知识库维护归属使用 JWT subject，与展示用户名分开。 */
+export function readCurrentUserId(): string {
+  const subject = jwtPayload()?.sub;
+  return typeof subject === 'string' ? subject.trim() : '';
+}
+
 /** 本平台权限码，仅用于菜单和按钮显隐。 */
 export function readPlatformPermissions(): Set<string> | null {
   const payload = jwtPayload();

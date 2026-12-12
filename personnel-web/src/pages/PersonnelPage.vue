@@ -9,6 +9,7 @@ import { currentUser, setUser } from '@/lib/session';
 import UserManagement from '@/components/rbac/UserManagement.vue';
 import RoleManagement from '@/components/rbac/RoleManagement.vue';
 import PermissionManagement from '@/components/rbac/PermissionManagement.vue';
+import { PLATFORM_CODES } from '@/lib/platformLabels';
 
 const route = useRoute();
 const router = useRouter();
@@ -18,7 +19,6 @@ const section = computed(() => {
   const value = String(route.params.section ?? '');
   return ['users', 'roles', 'permissions'].includes(value) ? value : 'users';
 });
-const platform = ref<PlatformCode>(readPlatform());
 const refreshing = ref(true);
 const notice = ref('');
 
@@ -33,28 +33,16 @@ const globalRoleLabel = computed(() => {
   return labels[user.value?.role ?? ''] ?? '普通用户';
 });
 
-function readPlatform(): PlatformCode {
-  try {
-    const saved = localStorage.getItem('md.personnel.platform');
-    if (saved === 'agent' || saved === 'data' || saved === 'personnel') return saved;
-  } catch {
-    // ignore
-  }
-  return 'personnel';
-}
-
-function setPlatform(next: PlatformCode): void {
-  platform.value = next;
-  try {
-    localStorage.setItem('md.personnel.platform', next);
-  } catch {
-    // ignore
-  }
-}
-
-function can(permission: string): boolean {
+function canOn(platform: PlatformCode, permission: string): boolean {
   if (isSuperAdmin.value) return true;
-  return (user.value?.platformPermissions?.[platform.value] ?? []).includes(permission);
+  return (user.value?.platformPermissions?.[platform] ?? []).includes(permission);
+}
+
+function canAny(...permissions: string[]): boolean {
+  if (isSuperAdmin.value) return true;
+  return PLATFORM_CODES.some((platform) =>
+    permissions.some((permission) => canOn(platform, permission)),
+  );
 }
 
 const canReadUsers = computed(
@@ -62,9 +50,9 @@ const canReadUsers = computed(
     || (user.value?.platformPermissions?.personnel ?? []).includes('user:read'),
 );
 const canReadRoles = computed(
-  () => can('access:role:manage') || can('access:member:read'),
+  () => canAny('access:role:manage', 'access:member:read'),
 );
-const canManageRoles = computed(() => can('access:role:manage'));
+const canManageRoles = computed(() => canAny('access:role:manage'));
 
 const sectionAllowed = computed(() => {
   if (section.value === 'users') return canReadUsers.value;
@@ -88,8 +76,8 @@ async function refreshClaims(): Promise<void> {
     setUser(await fetchMe());
   } catch (error) {
     notice.value = error instanceof ApiError
-      ? `刷新 RBAC 权限失败：${error.message}`
-      : '刷新 RBAC 权限失败，请刷新页面重试';
+      ? `刷新权限信息失败：${error.message}`
+      : '刷新权限信息失败，请刷新页面重试';
   } finally {
     refreshing.value = false;
   }
@@ -111,19 +99,6 @@ onMounted(refreshClaims);
       <span class="admin-top__sep" aria-hidden="true"></span>
       <span class="admin-top__title">权限管理</span>
       <span class="spacer"></span>
-      <label class="platform-picker">
-        <span>当前平台</span>
-        <select
-          :value="platform"
-          :disabled="refreshing"
-          aria-label="当前平台"
-          @change="setPlatform(($event.target as HTMLSelectElement).value as PlatformCode)"
-        >
-          <option value="personnel">人事平台</option>
-          <option value="agent">Agent 平台</option>
-          <option value="data">数据平台</option>
-        </select>
-      </label>
       <button
         class="portal-button"
         type="button"
@@ -151,7 +126,7 @@ onMounted(refreshClaims);
     </header>
 
     <div class="admin-layout">
-      <aside class="admin-side" aria-label="RBAC 管理导航">
+      <aside class="admin-side" aria-label="权限管理导航">
         <div class="admin-who">
           <span class="admin-who__av">
             {{ (user?.displayName || user?.username || '?').slice(0, 1).toUpperCase() }}
@@ -170,8 +145,14 @@ onMounted(refreshClaims);
             :aria-current="section === 'users' ? 'page' : undefined"
             @click="go('users')"
           >
-            <span class="admin-nav__ico" aria-hidden="true">01</span>
-            <span><b>用户与成员</b><em>全局账号、平台访问与角色</em></span>
+            <span class="admin-nav__ico" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none">
+                <circle cx="7.2" cy="6.4" r="2.7" stroke="currentColor" stroke-width="1.5" />
+                <path d="M2.8 15.8c.3-2.6 1.9-4.2 4.4-4.2s4.1 1.6 4.4 4.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                <path d="M12.2 5.5a2.3 2.3 0 0 1 0 4.4M13.3 12c2 .4 3.2 1.8 3.5 3.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
+            </span>
+            <span><b>用户与角色</b><em>全局账号与各平台角色绑定</em></span>
           </button>
           <button
             v-if="canReadRoles"
@@ -180,7 +161,12 @@ onMounted(refreshClaims);
             :aria-current="section === 'roles' ? 'page' : undefined"
             @click="go('roles')"
           >
-            <span class="admin-nav__ico" aria-hidden="true">02</span>
+            <span class="admin-nav__ico" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none">
+                <path d="M10 2.5 16 5v4.5c0 3.4-2.2 6-6 7.9-3.8-1.9-6-4.5-6-7.9V5l6-2.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+                <path d="m7.5 9.8 1.6 1.6 3.4-3.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </span>
             <span><b>角色管理</b><em>角色定义与权限组合</em></span>
           </button>
           <button
@@ -190,7 +176,12 @@ onMounted(refreshClaims);
             :aria-current="section === 'permissions' ? 'page' : undefined"
             @click="go('permissions')"
           >
-            <span class="admin-nav__ico" aria-hidden="true">03</span>
+            <span class="admin-nav__ico" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none">
+                <rect x="3" y="4" width="14" height="12" rx="2.5" stroke="currentColor" stroke-width="1.5" />
+                <path d="M3 8h14M8 8v8" stroke="currentColor" stroke-width="1.5" />
+              </svg>
+            </span>
             <span><b>权限目录</b><em>菜单、操作与数据权限</em></span>
           </button>
         </nav>
@@ -202,15 +193,15 @@ onMounted(refreshClaims);
         <div v-if="refreshing" class="loading">正在刷新权限信息…</div>
         <div v-else-if="!sectionAllowed" class="admin-denied">
           <h1>当前账号无权访问此页</h1>
-          <p>请切换到有权限的平台，或联系管理员补充对应的 RBAC 权限。</p>
+          <p>请联系管理员补充对应平台的访问或管理权限。</p>
           <button class="btn btn--primary" type="button" @click="backToPortal">
             返回门户
           </button>
         </div>
         <template v-else>
-          <UserManagement v-if="section === 'users'" :platform="platform" />
-          <RoleManagement v-else-if="section === 'roles'" :platform="platform" />
-          <PermissionManagement v-else :platform="platform" />
+          <UserManagement v-if="section === 'users'" />
+          <RoleManagement v-else-if="section === 'roles'" />
+          <PermissionManagement v-else />
         </template>
       </main>
     </div>

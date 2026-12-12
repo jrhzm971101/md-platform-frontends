@@ -53,10 +53,9 @@ export const rbacApi = {
     });
   },
 
-  userAccess(userId: number, platform: PlatformCode): Promise<AccessView> {
-    return apiJson<AccessView>(
-      `/iam/users/${userId}/access?platform=${encodeURIComponent(platform)}`,
-    );
+  userAccess(userId: number, platform?: PlatformCode): Promise<AccessView> {
+    const query = platform ? `?platform=${encodeURIComponent(platform)}` : '';
+    return apiJson<AccessView>(`/iam/users/${userId}/access${query}`);
   },
 
   grantMembership(
@@ -99,6 +98,13 @@ export const rbacApi = {
     return apiJson<RoleView>(`/iam/roles/${roleId}`, {
       method: 'PUT',
       body: JSON.stringify(input),
+    });
+  },
+
+  setRolePermissions(roleId: number, permissionIds: number[]): Promise<RoleView> {
+    return apiJson<RoleView>(`/iam/roles/${roleId}/permissions`, {
+      method: 'PUT',
+      body: JSON.stringify({ permissionIds }),
     });
   },
 

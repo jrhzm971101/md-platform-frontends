@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   PLATFORM_PERMISSION_WILDCARD,
   portalLoginUrl,
+  readCurrentUserId,
   readCurrentUsername,
   readPlatformPermissions,
 } from '@/lib/auth';
@@ -53,6 +54,17 @@ describe('平台菜单权限', () => {
     localStorage.setItem('md.token', jwt({ preferred_username: 'bob' }));
 
     expect(readCurrentUsername()).toBe('bob');
+  });
+
+  it('知识库维护归属读取 JWT subject，而不是展示用户名', () => {
+    localStorage.setItem('md.token', jwt({
+      sub: '42',
+      preferred_username: 'alice',
+      role: 'USER',
+    }));
+
+    expect(readCurrentUserId()).toBe('42');
+    expect(readCurrentUsername()).toBe('alice');
   });
 });
 

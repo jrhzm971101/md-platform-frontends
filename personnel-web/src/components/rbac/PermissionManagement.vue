@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import AppModal from '@/components/AppModal.vue';
 import { rbacApi } from '@/api/rbac';
 import type {
@@ -7,18 +7,19 @@ import type {
   PlatformCode,
 } from '@/api/types';
 import { currentUser } from '@/lib/session';
-
-const props = defineProps<{ platform: PlatformCode }>();
+import { PLATFORM_CODES, platformLabel } from '@/lib/platformLabels';
 
 const permissions = ref<PermissionView[]>([]);
 const keyword = ref('');
 const loading = ref(false);
+const loadError = ref('');
 const saving = ref(false);
 const notice = ref('');
 const modalOpen = ref(false);
 const editing = ref<PermissionView | null>(null);
 
 const form = reactive({
+  platform: 'personnel' as PlatformCode,
   code: '',
   name: '',
   type: 'api' as PermissionView['type'],
@@ -28,32 +29,69 @@ const form = reactive({
 });
 
 const isSuperAdmin = computed(() => currentUser.value?.role === 'SUPER_ADMIN');
-const canManage = computed(
-  () => isSuperAdmin.value
-    || (currentUser.value?.platformPermissions?.[props.platform] ?? [])
-      .includes('access:role:manage'),
+const manageablePlatforms = computed(() =>
+  PLATFORM_CODES.filter((platform) => canManagePlatform(platform)),
 );
+const canManageAny = computed(() => manageablePlatforms.value.length > 0);
+
+function permissionsOn(platform: PlatformCode): string[] {
+  return currentUser.value?.platformPermissions?.[platform] ?? [];
+}
+
+function canManagePlatform(platform: PlatformCode): boolean {
+  return isSuperAdmin.value
+    || permissionsOn(platform).includes('access:role:manage');
+}
+
+function sortPermissions(rows: PermissionView[]): PermissionView[] {
+  return [...rows].sort((left, right) =>
+    PLATFORM_CODES.indexOf(left.platform) - PLATFORM_CODES.indexOf(right.platform)
+    || left.sort - right.sort
+    || left.code.localeCompare(right.code),
+  );
+}
 
 const filtered = computed(() => {
   const needle = keyword.value.trim().toLowerCase();
   if (!needle) return permissions.value;
   return permissions.value.filter((permission) =>
-    [permission.name, permission.code, permission.type]
-      .some((value) => value.toLowerCase().includes(needle)),
+    [
+      permission.name,
+      permission.code,
+      permission.type,
+      platformLabel(permission.platform),
+    ].some((value) => value.toLowerCase().includes(needle)),
   );
 });
 
 const parentOptions = computed(() =>
-  permissions.value.filter((permission) => permission.id !== editing.value?.id),
+  permissions.value.filter((permission) =>
+    permission.platform === form.platform
+    && permission.id !== editing.value?.id,
+  ),
 );
 
 async function load(): Promise<void> {
   loading.value = true;
+  loadError.value = '';
   notice.value = '';
   try {
-    permissions.value = await rbacApi.listPermissions(props.platform);
+    const results = await Promise.allSettled(
+      manageablePlatforms.value.map((platform) => rbacApi.listPermissions(platform)),
+    );
+    const rows = results.flatMap((result) =>
+      result.status === 'fulfilled' ? result.value : [],
+    );
+    if (!rows.length && manageablePlatforms.value.length > 0
+      && results.every((result) => result.status === 'rejected')) {
+      const firstFailure = results.find(
+        (result): result is PromiseRejectedResult => result.status === 'rejected',
+      );
+      throw firstFailure?.reason;
+    }
+    permissions.value = sortPermissions(rows);
   } catch (error) {
-    notice.value = messageOf(error);
+    loadError.value = messageOf(error);
   } finally {
     loading.value = false;
   }
@@ -62,6 +100,7 @@ async function load(): Promise<void> {
 function openCreate(): void {
   editing.value = null;
   Object.assign(form, {
+    platform: manageablePlatforms.value[0] ?? 'personnel',
     code: '',
     name: '',
     type: 'api',
@@ -69,12 +108,15 @@ function openCreate(): void {
     sort: 10,
     enabled: true,
   });
+  notice.value = '';
   modalOpen.value = true;
 }
 
 function openEdit(permission: PermissionView): void {
+  if (!canManagePlatform(permission.platform)) return;
   editing.value = permission;
   Object.assign(form, {
+    platform: permission.platform,
     code: permission.code,
     name: permission.name,
     type: permission.type,
@@ -82,7 +124,12 @@ function openEdit(permission: PermissionView): void {
     sort: permission.sort,
     enabled: permission.status === 1,
   });
+  notice.value = '';
   modalOpen.value = true;
+}
+
+function changeFormPlatform(): void {
+  form.parentId = null;
 }
 
 async function save(): Promise<void> {
@@ -90,11 +137,15 @@ async function save(): Promise<void> {
     notice.value = '权限名称和权限标识不能为空';
     return;
   }
+  if (!canManagePlatform(form.platform)) {
+    notice.value = '当前账号没有该平台的权限管理权限';
+    return;
+  }
   saving.value = true;
   notice.value = '';
   try {
     const payload = {
-      platform: props.platform,
+      platform: form.platform,
       code: form.code.trim(),
       name: form.name.trim(),
       type: form.type,
@@ -118,6 +169,7 @@ async function save(): Promise<void> {
 }
 
 async function remove(permission: PermissionView): Promise<void> {
+  if (!canManagePlatform(permission.platform)) return;
   if (!window.confirm(`确认删除权限 ${permission.name}？仍被角色引用的权限不能删除。`)) {
     return;
   }
@@ -132,7 +184,7 @@ async function remove(permission: PermissionView): Promise<void> {
 
 function parentName(parentId: number | null): string {
   if (!parentId) return '—';
-  return permissions.value.find((item) => item.id === parentId)?.name ?? `#${parentId}`;
+  return permissions.value.find((item) => item.id === parentId)?.name ?? '未命名权限';
 }
 
 function messageOf(error: unknown): string {
@@ -140,16 +192,8 @@ function messageOf(error: unknown): string {
 }
 
 function permissionTypeLabel(type: PermissionView['type']): string {
-  return type === 'menu' ? '菜单' : type === 'button' ? '按钮' : 'API';
+  return type === 'menu' ? '菜单' : type === 'button' ? '按钮' : '接口';
 }
-
-watch(
-  () => props.platform,
-  () => {
-    modalOpen.value = false;
-    void load();
-  },
-);
 
 onMounted(load);
 </script>
@@ -162,9 +206,9 @@ onMounted(load);
     <div class="rbac-actions">
       <label class="search-box">
         <span>搜索权限</span>
-        <input v-model="keyword" type="search" placeholder="权限名称、编码或类型" />
+        <input v-model="keyword" type="search" placeholder="权限名称、所属平台或类型" />
       </label>
-      <button v-if="canManage" class="btn btn--primary" type="button" @click="openCreate">
+      <button v-if="canManageAny" class="btn btn--primary" type="button" @click="openCreate">
         新建权限
       </button>
     </div>
@@ -174,21 +218,26 @@ onMounted(load);
 
   <section class="rbac-card">
     <div class="rbac-card__hd">
-      <span>{{ platform }} 平台权限目录</span>
+      <span>全部平台权限</span>
       <em>{{ filtered.length }} / {{ permissions.length }}</em>
     </div>
-    <div v-if="loading" class="loading">正在加载权限…</div>
+    <div v-if="loading" class="loading" role="status">正在加载权限…</div>
+    <div v-else-if="loadError" class="load-error" role="alert">
+      <p>{{ loadError }}</p>
+      <button class="btn btn--ghost" type="button" @click="load">重新加载</button>
+    </div>
     <div v-else class="table-wrap">
-      <table class="rbac-table">
+      <table class="rbac-table permission-table">
         <thead>
           <tr>
-            <th>权限</th>
-            <th>类型</th>
-            <th>父权限</th>
-            <th>排序</th>
-            <th>来源</th>
-            <th>状态</th>
-            <th v-if="canManage" class="right">操作</th>
+            <th scope="col">权限</th>
+            <th scope="col">平台</th>
+            <th scope="col">类型</th>
+            <th scope="col">父权限</th>
+            <th scope="col">排序</th>
+            <th scope="col">来源</th>
+            <th scope="col">状态</th>
+            <th v-if="canManageAny" scope="col" class="right">操作</th>
           </tr>
         </thead>
         <tbody>
@@ -197,6 +246,9 @@ onMounted(load);
               <div class="permission-cell">
                 <b>{{ permission.name }}</b>
               </div>
+            </td>
+            <td>
+              <span class="tag-chip">{{ platformLabel(permission.platform) }}</span>
             </td>
             <td><span class="tag-chip">{{ permissionTypeLabel(permission.type) }}</span></td>
             <td>{{ parentName(permission.parentId) }}</td>
@@ -207,20 +259,27 @@ onMounted(load);
                 {{ permission.status === 1 ? '启用' : '禁用' }}
               </span>
             </td>
-            <td v-if="canManage" class="right action-cell">
-              <button class="btn btn--text" type="button" @click="openEdit(permission)">编辑</button>
-              <button
-                v-if="!permission.builtIn"
-                class="btn btn--text danger-text"
-                type="button"
-                @click="remove(permission)"
-              >
-                删除
-              </button>
+            <td v-if="canManageAny" class="right action-cell">
+              <template v-if="canManagePlatform(permission.platform)">
+                <button class="btn btn--text" type="button" @click="openEdit(permission)">
+                  编辑
+                </button>
+                <button
+                  v-if="!permission.builtIn"
+                  class="btn btn--text danger-text"
+                  type="button"
+                  @click="remove(permission)"
+                >
+                  删除
+                </button>
+              </template>
+              <span v-else class="muted">仅查看</span>
             </td>
           </tr>
           <tr v-if="!filtered.length">
-            <td :colspan="canManage ? 7 : 6" class="empty-cell">当前平台还没有权限定义</td>
+            <td :colspan="canManageAny ? 8 : 7" class="empty-cell">
+              {{ keyword.trim() ? '没有匹配的权限' : '暂无权限定义' }}
+            </td>
           </tr>
         </tbody>
       </table>
@@ -233,12 +292,30 @@ onMounted(load);
     @close="modalOpen = false"
   >
     <form class="form-stack" @submit.prevent="save">
+      <p v-if="notice" class="notice" role="alert">{{ notice }}</p>
+      <label class="field">
+        <span class="field__label">所属平台 *</span>
+        <select
+          v-model="form.platform"
+          class="input"
+          :disabled="Boolean(editing)"
+          @change="changeFormPlatform"
+        >
+          <option
+            v-for="platform in manageablePlatforms"
+            :key="platform"
+            :value="platform"
+          >
+            {{ platformLabel(platform) }}
+          </option>
+        </select>
+      </label>
       <div class="form-cols" :class="{ 'form-cols--single': Boolean(editing) }">
         <label class="field">
           <span class="field__label">权限名称 *</span>
           <input v-model="form.name" class="input" placeholder="例如：查看审批工单" />
         </label>
-        <label v-if="!editing" class="field">
+        <label class="field">
           <span class="field__label">权限标识 *</span>
           <input
             v-model="form.code"
@@ -252,7 +329,7 @@ onMounted(load);
         <label class="field">
           <span class="field__label">权限类型</span>
           <select v-model="form.type" class="input">
-            <option value="api">API</option>
+            <option value="api">接口</option>
             <option value="menu">菜单</option>
             <option value="button">按钮</option>
           </select>
@@ -278,7 +355,7 @@ onMounted(load);
           <option :value="false">禁用</option>
         </select>
       </label>
-      <p class="hint">内置权限不能修改或删除。</p>
+      <p class="hint">父权限与当前权限必须属于同一平台；内置权限不能修改或删除。</p>
     </form>
     <template #footer>
       <button class="btn btn--ghost" type="button" @click="modalOpen = false">取消</button>

@@ -26,6 +26,12 @@ import MetricCard from '@/components/ui/MetricCard.vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import TableCard from '@/components/ui/TableCard.vue';
 import { notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import {
+  AUTH_DISABLED,
+  PLATFORM_PERMISSION_WILDCARD,
+  readCurrentUserId,
+  readPlatformPermissions,
+} from '@/lib/auth';
 import { formatDateTime, formatRelative } from '@/lib/format';
 import { queryKeys } from '@/lib/queryKeys';
 import { useDebounce } from '@/lib/useDebounce';
@@ -41,6 +47,9 @@ const route = useRoute();
 const router = useRouter();
 const queryClient = useQueryClient();
 const pageActive = usePageActive();
+const currentUserId = readCurrentUserId();
+const canManageAllDocuments = AUTH_DISABLED
+  || (readPlatformPermissions()?.has(PLATFORM_PERMISSION_WILDCARD) ?? false);
 
 const page = ref(1);
 const pageSize = ref(10);
@@ -330,12 +339,17 @@ function typeTone(row: RagDocument): 'harness' | 'managed' {
   return row.docType === 'wiki' ? 'harness' : 'managed';
 }
 
-function visibilityText(row: RagDocument): string {
-  return row.visibility === 'PRIVATE' ? '私有' : '公开';
+function canModify(row: Pick<RagDocument, 'ownerUserId'>): boolean {
+  return canManageAllDocuments
+    || Boolean(currentUserId && row.ownerUserId === currentUserId);
 }
 
-function visibilityTone(row: RagDocument): 'off' | 'ok' {
-  return row.visibility === 'PRIVATE' ? 'off' : 'ok';
+function accessText(row: Pick<RagDocument, 'ownerUserId'>): string {
+  return canModify(row) ? '可维护' : '只读';
+}
+
+function accessTone(row: Pick<RagDocument, 'ownerUserId'>): 'off' | 'ok' {
+  return canModify(row) ? 'ok' : 'off';
 }
 
 function syncStatusText(status: string | null | undefined, running = false): string {
@@ -460,9 +474,9 @@ onMounted(() => {
             <div class="cell-sub">{{ sourceLabel(row) }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="可见范围" width="110">
+        <el-table-column label="维护权限" width="110">
           <template #default="{ row }">
-            <AppBadge :variant="visibilityTone(row)">{{ visibilityText(row) }}</AppBadge>
+            <AppBadge :variant="accessTone(row)">{{ accessText(row) }}</AppBadge>
           </template>
         </el-table-column>
         <el-table-column label="入库时间" width="150">
@@ -473,7 +487,14 @@ onMounted(() => {
         <el-table-column label="操作" width="150" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click.stop="openDocument(row)">查看详情</el-button>
-            <el-button link type="danger" @click.stop="confirmDelete(row)">删除</el-button>
+            <el-button
+              v-if="canModify(row)"
+              link
+              type="danger"
+              @click.stop="confirmDelete(row)"
+            >
+              删除
+            </el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -525,7 +546,7 @@ onMounted(() => {
       </header>
       <dl class="meta">
         <div><dt>来源</dt><dd>{{ sourceLabel(selectedDocument) }}</dd></div>
-        <div><dt>可见范围</dt><dd>{{ visibilityText(selectedDocument) }}</dd></div>
+        <div><dt>维护权限</dt><dd>{{ accessText(selectedDocument) }}</dd></div>
         <div><dt>最近入库</dt><dd>{{ formatDateTime(selectedDocument.ingestedAt) }}</dd></div>
         <div><dt>Wiki 修改</dt><dd>{{ selectedDocument.lastModified || '—' }}</dd></div>
       </dl>

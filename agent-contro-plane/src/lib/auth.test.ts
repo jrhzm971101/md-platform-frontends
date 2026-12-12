@@ -43,17 +43,18 @@ describe('平台菜单权限', () => {
     );
   });
 
-  it('优先使用门户用户快照中的用户名', () => {
-    localStorage.setItem('md.user', JSON.stringify({ username: 'alice' }));
-    localStorage.setItem('md.token', jwt({ preferred_username: 'fallback' }));
+  it('当前 JWT 身份优先于可能残留的门户用户快照', () => {
+    localStorage.setItem('md.user', JSON.stringify({ username: 'admin' }));
+    localStorage.setItem('md.token', jwt({ preferred_username: 'liuwei' }));
 
-    expect(readCurrentUsername()).toBe('alice');
+    expect(readCurrentUsername()).toBe('liuwei');
   });
 
-  it('没有用户快照时从 JWT preferred_username 读取', () => {
-    localStorage.setItem('md.token', jwt({ preferred_username: 'bob' }));
+  it('JWT 缺少 preferred_username 时回退到门户用户快照', () => {
+    localStorage.setItem('md.user', JSON.stringify({ username: 'alice' }));
+    localStorage.setItem('md.token', jwt({ sub: '11' }));
 
-    expect(readCurrentUsername()).toBe('bob');
+    expect(readCurrentUsername()).toBe('alice');
   });
 
   it('知识库维护归属读取 JWT subject，而不是展示用户名', () => {

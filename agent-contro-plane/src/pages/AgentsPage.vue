@@ -505,6 +505,10 @@ const reloadAllMutation = useMutation({
 
   <el-dialog v-model="wizardOpen" title="新建智能体" width="720px" destroy-on-close>
     <el-form label-position="top">
+      <section class="form-section form-section--first">
+        <div class="form-section__hd">
+          <h3>基本信息</h3>
+        </div>
       <el-form-item required>
         <template #label>
           <FieldLabel
@@ -557,9 +561,12 @@ const reloadAllMutation = useMutation({
           </el-select>
         </el-form-item>
       </div>
+      </section>
 
-      <div class="wiz__sec">
-        <h3>引用</h3>
+      <section class="form-section">
+        <div class="form-section__hd">
+          <h3>引用</h3>
+        </div>
         <el-form-item>
           <template #label>
             <FieldLabel label="系统提示词" help="选择智能体启动时注入的角色、目标和行为约束。" />
@@ -705,10 +712,12 @@ const reloadAllMutation = useMutation({
             </el-option>
           </el-select>
         </el-form-item>
-      </div>
+      </section>
 
-      <div class="wiz__sec">
-        <h3>运行配置</h3>
+      <section class="form-section">
+        <div class="form-section__hd">
+          <h3>运行配置</h3>
+        </div>
         <div class="form-2col">
           <el-form-item>
             <template #label>
@@ -776,7 +785,7 @@ const reloadAllMutation = useMutation({
             />
           </el-select>
         </el-form-item>
-      </div>
+      </section>
     </el-form>
 
     <ul v-if="wizardProblems.length > 0" class="wiz__problems" role="alert">
@@ -804,16 +813,8 @@ const reloadAllMutation = useMutation({
 <style scoped>
 .form-2col {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 var(--s4);
-}
-.wiz__sec {
-  padding-top: var(--s4);
-  margin-top: var(--s4);
-  border-top: 1px solid var(--bd-soft);
-}
-.wiz__sec h3 {
-  margin-bottom: var(--s3);
 }
 .wiz__problems {
   margin: var(--s3) 0 0;

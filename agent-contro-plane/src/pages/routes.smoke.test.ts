@@ -2206,7 +2206,7 @@ const CASES: RouteCase[] = [
   { path: '/mcp', title: 'MCP', page: 'McpPage' },
   { path: '/middleware', title: '中间件', page: 'MiddlewarePage' },
   { path: '/channels', title: '渠道', page: 'ChannelsPage' },
-  { path: '/gateway', title: '消息网关', page: 'GatewayPage' },
+  { path: '/gateway', title: '控制台', page: 'GatewayPage' },
   { path: '/models', title: '模型', page: 'ModelsPage' },
   { path: '/environments', title: '环境', page: 'EnvironmentsPage' },
   { path: '/storage', title: '状态存储', page: 'StoragePage（列表）' },

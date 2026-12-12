@@ -528,8 +528,8 @@ function resetAudit(): void {
   </template>
 
   <el-dialog v-model="quotaOpen" :title="`配置配额 · ${editingQuota.displayName}`" width="640px">
-    <el-form label-width="150px">
-      <el-form-item label="配额组">
+    <el-form label-position="top" class="quota-form">
+      <el-form-item label="配额组" class="span-2">
         <el-input v-model="editingQuota.quotaGroup" placeholder="相同 API Key 的模型可用同一配额组" />
       </el-form-item>
       <el-form-item label="RPM 上限">
@@ -551,7 +551,7 @@ function resetAudit(): void {
         <el-input-number v-model="editingQuota.warningPercent" :min="1" :max="100" />
         <span class="unit">%</span>
       </el-form-item>
-      <el-form-item label="启用">
+      <el-form-item label="启用" class="span-2">
         <el-switch v-model="editingQuota.enabled" />
       </el-form-item>
     </el-form>
@@ -563,6 +563,14 @@ function resetAudit(): void {
 </template>
 
 <style scoped>
+.quota-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 var(--s4);
+}
+.quota-form .span-2 {
+  grid-column: 1 / -1;
+}
 .filters,
 .audit-filters {
   display: flex;
@@ -638,5 +646,14 @@ function resetAudit(): void {
 
 .tabs :deep(.el-tabs__content) {
   overflow: visible;
+}
+
+@media (max-width: 900px) {
+  .quota-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .quota-form .span-2 {
+    grid-column: auto;
+  }
 }
 </style>

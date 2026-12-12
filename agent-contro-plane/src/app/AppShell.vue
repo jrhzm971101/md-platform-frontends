@@ -49,7 +49,7 @@ import RouteBoundary from './RouteBoundary.vue';
 import { visibleNavGroups, type NavGroup } from './nav';
 import { otherPlatforms, PORTAL_URL, type PlatformEntry } from './platforms';
 import { tabKeyForRoute, tabTitleForRoute, type PageTab } from './tabs';
-import { readPlatformPermissions } from '@/lib/auth';
+import { readCurrentUsername, readPlatformPermissions } from '@/lib/auth';
 import PlugIcon from '@/components/ui/PlugIcon.vue';
 
 const route = useRoute();
@@ -61,6 +61,11 @@ const navPanelRef = ref<HTMLElement | null>(null);
 const openGroups = ref<string[]>([]);
 const platformPermissions = readPlatformPermissions();
 const sideNavGroups = computed(() => visibleNavGroups(platformPermissions));
+const loggedInUsername = computed(() => readCurrentUsername() || '未登录');
+const loggedInInitials = computed(() => {
+  const name = loggedInUsername.value.trim();
+  return name && name !== '未登录' ? name.slice(0, 2).toUpperCase() : '?';
+});
 const NAV_FOCUS_DELAY_MS = 220;
 let navFocusTimer: number | undefined;
 
@@ -542,10 +547,10 @@ onBeforeUnmount(() => {
       </nav>
 
       <div class="sfoot">
-        <span class="sfoot__av">AD</span>
+        <span class="sfoot__av">{{ loggedInInitials }}</span>
         <span class="sfoot__tx">
           <em>已登录</em>
-          <b>admin</b>
+          <b>{{ loggedInUsername }}</b>
         </span>
         <button class="sfoot__set" type="button" @click="paletteOpen = true">设置</button>
       </div>

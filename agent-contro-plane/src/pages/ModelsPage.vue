@@ -898,7 +898,7 @@ const defaultItems = computed(() =>
 }
 .form-2col {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 var(--s4);
 }
 .form-2col--single {

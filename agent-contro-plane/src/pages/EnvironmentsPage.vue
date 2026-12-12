@@ -949,10 +949,6 @@ closeGroupInInstanceManager = (groupCode) => {
 .form-grid__wide {
   grid-column: 1 / -1;
 }
-.form-grid :deep(.el-form-item) {
-  margin-bottom: 14px;
-}
-
 /* ---------- 变量值 ---------- */
 
 .vars {
@@ -1000,9 +996,6 @@ closeGroupInInstanceManager = (groupCode) => {
 
 .add-form :deep(.el-select) {
   width: 100%;
-}
-.add-form :deep(.el-form-item) {
-  margin-bottom: 16px;
 }
 .add-form .hint {
   margin-top: 6px;
@@ -1163,11 +1156,16 @@ closeGroupInInstanceManager = (groupCode) => {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0 var(--s4);
 }
-.gd__grid :deep(.el-form-item) {
-  margin-bottom: 14px;
-}
 .gd__danger {
   margin-right: auto;
+}
+@media (max-width: 900px) {
+  .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .form-grid__wide {
+    grid-column: auto;
+  }
 }
 .keys {
   margin-top: var(--s2);

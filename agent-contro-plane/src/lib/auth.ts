@@ -75,11 +75,17 @@ function jwtPayload(): Record<string, unknown> | null {
 }
 
 /**
- * 当前登录用户名。优先门户写入的 md.user 快照，其次 JWT preferred_username。
+ * 当前登录用户名。优先当前 JWT 的 preferred_username，其次门户用户快照。
  *
- * <p>只用于请求归属和页面展示；真正的权限判断仍由后端完成。
+ * <p>JWT 是当前会话的权威身份；{@code md.user} 只是门户用于展示的快照。
+ * 如果先读快照，在同一 origin 曾经登录过其他账号时会继续显示旧用户名。
+ * 当前身份只用于请求归属和页面展示，真正的权限判断仍由后端完成。
  */
 export function readCurrentUsername(): string {
+  const preferred = jwtPayload()?.preferred_username;
+  if (typeof preferred === 'string' && preferred.trim()) {
+    return preferred.trim();
+  }
   try {
     const raw = localStorage.getItem(USER_KEY);
     if (raw) {
@@ -89,10 +95,9 @@ export function readCurrentUsername(): string {
       }
     }
   } catch {
-    // 坏快照不阻断请求，继续从 JWT 读取
+    // 坏快照不阻断请求
   }
-  const preferred = jwtPayload()?.preferred_username;
-  return typeof preferred === 'string' ? preferred.trim() : '';
+  return '';
 }
 
 /** 当前登录用户 ID。知识库维护归属使用 JWT subject，与展示用户名分开。 */

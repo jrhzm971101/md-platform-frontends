@@ -127,9 +127,6 @@ export const navGroups: NavGroup[] = [
     title: '接入',
     items: [
       { key: 'channels', label: '渠道', path: '/channels' },
-      // Gateway 放在 Channels 下面：「渠道进来的消息最终交给谁」由它决定，
-      // 读者先看到入口、再看到落点，顺序与排查问题的顺序一致。
-      { key: 'gateway', label: '消息网关', path: '/gateway' },
     ],
   },
   {

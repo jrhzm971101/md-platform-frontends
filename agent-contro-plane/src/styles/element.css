@@ -220,6 +220,98 @@
   font-weight: 550;
 }
 
+/* ============ 表单 ============ */
+/*
+ * 所有表单字段使用同一套垂直节奏：
+ * 12.5px 标签、6px 标签间距、20px 字段间距、紧贴字段的错误提示。
+ * 页面只需要决定字段放在单列还是双列，不再各写一套 label/control 尺寸。
+ */
+.el-form {
+  --el-form-label-font-size: 12.5px;
+}
+.el-form-item {
+  margin-bottom: var(--s5);
+}
+.el-form-item:last-child {
+  margin-bottom: 0;
+}
+.el-form-item__label {
+  justify-content: flex-start;
+  align-items: center;
+  min-height: 24px;
+  padding-bottom: 6px !important;
+  color: var(--t2);
+  font-weight: 550;
+  line-height: 1.4;
+}
+.el-form-item__content {
+  min-width: 0;
+  line-height: 1.5;
+}
+.el-form-item__error {
+  position: static;
+  padding-top: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.el-form-item__content > .el-input,
+.el-form-item__content > .el-select,
+.el-form-item__content > .el-input-number,
+.el-form-item__content > .el-date-editor,
+.el-form-item__content > .el-cascader,
+.el-form-item__content > .el-autocomplete {
+  width: 100%;
+}
+
+/* 双列表单：列间距统一，行间距由 form-item 自己负责。 */
+.form-2col,
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 0 var(--s4);
+}
+.form-2col--single,
+.form-grid--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+.span-2,
+.form-grid__wide {
+  grid-column: 1 / -1;
+}
+
+.form-section {
+  padding-top: var(--s5);
+  margin-top: var(--s5);
+  border-top: 1px solid var(--bd-soft);
+}
+.form-section--first,
+.form-section:first-child {
+  padding-top: 0;
+  margin-top: 0;
+  border-top: 0;
+}
+.form-section__hd {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  margin-bottom: var(--s4);
+}
+.form-section__hd h3 {
+  margin: 0;
+  color: var(--t1);
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-transform: none;
+}
+.form-section__hd p {
+  margin: 5px 0 0;
+  color: var(--t3);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
 /* ============ 表格 ============ */
 /*
  * 列宽约定（踩过坑，改列宽前先看这段）：
@@ -519,6 +611,21 @@
 }
 
 @media (max-width: 900px) {
+  body .el-form .form-2col,
+  body .el-form .form-grid,
+  .form-2col,
+  .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  body .el-form .span-2,
+  body .el-form .form-grid__wide,
+  .span-2,
+  .form-grid__wide {
+    grid-column: auto;
+  }
+  .el-form-item {
+    margin-bottom: var(--s4);
+  }
   .el-dialog {
     width: calc(100vw - var(--s4) - var(--s4)) !important;
     margin-top: var(--s4) !important;

@@ -458,6 +458,10 @@ function handleCardCommand(command: unknown) {
 
   <el-dialog v-model="dialogOpen" title="新建编排型智能体" width="720px" destroy-on-close>
     <el-form label-position="top">
+      <section class="form-section form-section--first">
+        <div class="form-section__hd">
+          <h3>基本信息</h3>
+        </div>
       <el-form-item>
         <template #label>
           <FieldLabel
@@ -505,7 +509,12 @@ function handleCardCommand(command: unknown) {
           </el-select>
         </el-form-item>
       </div>
+      </section>
 
+      <section class="form-section">
+        <div class="form-section__hd">
+          <h3>运行配置</h3>
+        </div>
       <div class="form-2col">
         <el-form-item>
           <template #label>
@@ -574,7 +583,12 @@ function handleCardCommand(command: unknown) {
           <el-option label="编辑模式" value="ACCEPT_EDITS" />
         </el-select>
       </el-form-item>
+      </section>
 
+      <section class="form-section">
+        <div class="form-section__hd">
+          <h3>工具与编排</h3>
+        </div>
       <el-form-item>
         <template #label>
           <FieldLabel
@@ -619,6 +633,7 @@ function handleCardCommand(command: unknown) {
           </el-option>
         </el-select>
       </el-form-item>
+      </section>
     </el-form>
 
     <ul v-if="problems.length > 0" class="wiz__problems">
@@ -646,7 +661,7 @@ function handleCardCommand(command: unknown) {
 <style scoped>
 .form-2col {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 var(--s4);
 }
 .wiz__problems {

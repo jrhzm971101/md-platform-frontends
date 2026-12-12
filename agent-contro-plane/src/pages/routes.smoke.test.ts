@@ -1860,6 +1860,7 @@ const RAG_DOCUMENT: RagDocument = {
   channel: 'wiki',
   docType: 'wiki',
   ownerUserId: null,
+  ownerName: null,
   visibility: 'PUBLIC',
   spaceKey: 'FIN',
   spaceName: '财务制度',

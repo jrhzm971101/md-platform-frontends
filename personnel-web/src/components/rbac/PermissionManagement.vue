@@ -202,7 +202,11 @@ onMounted(load);
   <section class="rbac-header">
     <div>
       <h1>权限目录</h1>
+      <p>查看并维护各平台的菜单、操作与接口权限。</p>
     </div>
+  </section>
+
+  <section class="rbac-toolbar">
     <div class="rbac-actions">
       <label class="search-box">
         <span>搜索权限</span>
@@ -315,12 +319,11 @@ onMounted(load);
           <span class="field__label">权限名称 *</span>
           <input v-model="form.name" class="input" placeholder="例如：查看审批工单" />
         </label>
-        <label class="field">
+        <label v-if="!editing" class="field">
           <span class="field__label">权限标识 *</span>
           <input
             v-model="form.code"
             class="input"
-            :disabled="Boolean(editing)"
             placeholder="例如：approval:read"
           />
         </label>

@@ -152,7 +152,7 @@ onMounted(refreshClaims);
                 <path d="M12.2 5.5a2.3 2.3 0 0 1 0 4.4M13.3 12c2 .4 3.2 1.8 3.5 3.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
               </svg>
             </span>
-            <span><b>用户与角色</b><em>全局账号与各平台角色绑定</em></span>
+            <span class="admin-nav__label">用户与角色</span>
           </button>
           <button
             v-if="canReadRoles"
@@ -167,7 +167,7 @@ onMounted(refreshClaims);
                 <path d="m7.5 9.8 1.6 1.6 3.4-3.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
             </span>
-            <span><b>角色管理</b><em>角色定义与权限组合</em></span>
+            <span class="admin-nav__label">角色管理</span>
           </button>
           <button
             v-if="canManageRoles"
@@ -182,7 +182,7 @@ onMounted(refreshClaims);
                 <path d="M3 8h14M8 8v8" stroke="currentColor" stroke-width="1.5" />
               </svg>
             </span>
-            <span><b>权限目录</b><em>菜单、操作与数据权限</em></span>
+            <span class="admin-nav__label">权限目录</span>
           </button>
         </nav>
 

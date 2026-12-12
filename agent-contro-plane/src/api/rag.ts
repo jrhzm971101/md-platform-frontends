@@ -25,6 +25,7 @@ export interface RagDocument {
   channel: string | null;
   docType: string | null;
   ownerUserId: string | null;
+  ownerName: string | null;
   visibility: RagVisibility | null;
   spaceKey: string | null;
   spaceName: string | null;

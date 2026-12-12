@@ -394,11 +394,15 @@ onMounted(load);
   <section class="rbac-header">
     <div>
       <h1>用户与角色</h1>
+      <p>统一查看全局账号及其在各平台绑定的角色。</p>
     </div>
+  </section>
+
+  <section class="rbac-toolbar">
     <div class="rbac-actions">
       <label class="search-box">
         <span>搜索用户</span>
-        <input v-model="keyword" type="search" placeholder="用户名、姓名、全局身份或平台角色" />
+        <input v-model="keyword" type="search" placeholder="姓名、全局身份或平台角色" />
       </label>
       <button v-if="canManageUsers" class="btn btn--primary" type="button" @click="openCreate">
         新建用户
@@ -435,10 +439,7 @@ onMounted(load);
             <td>
               <div class="user-cell">
                 <span class="user-cell__av">{{ user.displayName.slice(0, 1).toUpperCase() }}</span>
-                <span>
-                  <b>{{ user.displayName }}</b>
-                  <em>{{ user.username }}</em>
-                </span>
+                <b>{{ user.displayName }}</b>
               </div>
             </td>
             <td data-label="全局身份">
@@ -576,7 +577,6 @@ onMounted(load);
       <div>
         <span class="tag-chip">用户角色</span>
         <h3>{{ selected?.displayName }}</h3>
-        <p class="hint">{{ selected?.username }}</p>
       </div>
       <span class="state" :class="isMember ? 'state--ok' : 'state--off'">
         {{ isMember ? '已加入平台' : '未加入平台' }}

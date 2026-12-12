@@ -241,7 +241,11 @@ onMounted(load);
   <section class="rbac-header">
     <div>
       <h1>角色管理</h1>
+      <p>查看各平台角色，管理角色详情和权限组合。</p>
     </div>
+  </section>
+
+  <section class="rbac-toolbar">
     <div class="rbac-actions">
       <label class="search-box">
         <span>搜索角色</span>
@@ -285,7 +289,6 @@ onMounted(load);
               <div class="role-cell">
                 <div class="role-cell__main">
                   <b>{{ role.name }}</b>
-                  <em>{{ role.description || '暂无角色说明' }}</em>
                 </div>
               </div>
             </td>
@@ -363,12 +366,11 @@ onMounted(load);
           <span class="field__label">角色名称 *</span>
           <input v-model="form.name" class="input" placeholder="例如：运营审批员" />
         </label>
-        <label class="field">
+        <label v-if="!editing" class="field">
           <span class="field__label">角色标识 *</span>
           <input
             v-model="form.code"
             class="input"
-            :disabled="Boolean(editing)"
             placeholder="例如：OPS_APPROVER"
           />
         </label>

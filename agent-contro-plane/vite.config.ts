@@ -3,8 +3,11 @@ import vue from '@vitejs/plugin-vue';
 import Components from 'unplugin-vue-components/vite';
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers';
 import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
+
+const require = createRequire(import.meta.url);
 
 /*
  * Element Plus 的组件样式由 unplugin-vue-components 在编译期按需注入，
@@ -22,9 +25,16 @@ import { fileURLToPath, URL } from 'node:url';
  * 也就不会重新出现这个 reload。该配置只影响 dev 预构建，不改变生产产物。
  */
 function elementPlusStyleDeps(): string[] {
-  const componentsDir = fileURLToPath(
-    new URL('./node_modules/element-plus/es/components', import.meta.url),
-  );
+  let componentsDir: string;
+  try {
+    componentsDir = join(
+      dirname(require.resolve('element-plus/package.json')),
+      'es',
+      'components',
+    );
+  } catch {
+    return [];
+  }
   if (!existsSync(componentsDir)) return [];
 
   return readdirSync(componentsDir, { withFileTypes: true })

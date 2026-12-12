@@ -16,6 +16,10 @@ import {
   type RagDocument,
   type RagIngestionResult,
 } from '@/api/rag';
+import {
+  platformGovernanceApi,
+  type AgentMember,
+} from '@/api/platformGovernance';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import DataPager from '@/components/ui/DataPager.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
@@ -30,6 +34,7 @@ import {
   AUTH_DISABLED,
   PLATFORM_PERMISSION_WILDCARD,
   readCurrentUserId,
+  readCurrentUsername,
   readPlatformPermissions,
 } from '@/lib/auth';
 import { formatDateTime, formatRelative } from '@/lib/format';
@@ -48,8 +53,21 @@ const router = useRouter();
 const queryClient = useQueryClient();
 const pageActive = usePageActive();
 const currentUserId = readCurrentUserId();
+const currentUsername = readCurrentUsername();
 const canManageAllDocuments = AUTH_DISABLED
   || (readPlatformPermissions()?.has(PLATFORM_PERMISSION_WILDCARD) ?? false);
+
+const { data: platformMembers } = useQuery<AgentMember[]>({
+  queryKey: queryKeys.platformMembers,
+  queryFn: platformGovernanceApi.listMembers,
+  enabled: computed(() => pageActive.value && canManageAllDocuments),
+});
+const ownerNameById = computed(() => new Map(
+  (platformMembers.value ?? []).map((member) => [
+    String(member.userId),
+    member.displayName?.trim() || member.username,
+  ]),
+));
 
 const page = ref(1);
 const pageSize = ref(10);
@@ -324,11 +342,24 @@ async function submitLocation() {
 
 function sourceLabel(row: RagDocument): string {
   if (row.docType === 'wiki') return row.spaceName || row.spaceKey || 'Wiki';
-  return row.ownerUserId ? `上传人 ${row.ownerUserId}` : '本地文件';
+  const ownerName = row.ownerName?.trim()
+    || (row.ownerUserId ? ownerNameById.value.get(row.ownerUserId) : '')
+    || (
+      row.ownerUserId
+      && (row.ownerUserId === currentUserId || row.ownerUserId === currentUsername)
+        ? currentUsername
+        : ''
+    );
+  if (ownerName) return `上传人 ${ownerName}`;
+  return row.ownerUserId ? '上传人信息待同步' : '本地文件';
 }
 
 function documentTitle(row: RagDocument): string {
-  return row.title || row.sourceFileName || '未命名文档';
+  return withoutLegacyChunkSuffix(row.title || row.sourceFileName || '未命名文档');
+}
+
+function withoutLegacyChunkSuffix(value: string): string {
+  return value.replace(/\s+-\s*片段\s*\d+\s*$/u, '').trim() || '未命名文档';
 }
 
 function typeText(row: RagDocument): string {
@@ -352,16 +383,17 @@ function accessTone(row: Pick<RagDocument, 'ownerUserId'>): 'off' | 'ok' {
   return canModify(row) ? 'ok' : 'off';
 }
 
-function syncStatusText(status: string | null | undefined, running = false): string {
-  if (running) return '同步中';
+const wikiSyncText = computed(() => {
+  if (wiki.value?.running) return '同步中';
   const labels: Record<string, string> = {
     SUCCESS: '已完成',
     FAILED: '同步失败',
     RUNNING: '同步中',
     NEVER: '尚未同步',
   };
+  const status = wiki.value?.lastSyncStatus;
   return status ? (labels[status] ?? '状态未知') : '尚未同步';
-}
+});
 
 function openSource(url: string | null) {
   if (!url) return;
@@ -404,7 +436,7 @@ onMounted(() => {
     />
     <MetricCard
       label="Wiki 同步"
-      :value="syncStatusText(wiki?.lastSyncStatus, wiki?.running)"
+      :value="wikiSyncText"
       :badge="{
         text: wiki?.running ? '进行中' : (wiki?.lastSyncStatus === 'SUCCESS' ? '正常' : '待检查'),
         variant: wiki?.running ? 'wait' : (wiki?.lastSyncStatus === 'SUCCESS' ? 'ok' : 'off'),

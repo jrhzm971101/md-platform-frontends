@@ -105,6 +105,7 @@ export interface ToolApproval {
   agentId: string;
   sessionId: string;
   userId: string;
+  approvalMode: 'SELF' | 'ADMIN';
   replyId: string;
   tools: ToolApprovalTool[];
   createdAtMs: number;

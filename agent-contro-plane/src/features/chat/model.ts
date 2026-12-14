@@ -35,6 +35,7 @@ export interface PendingToolConfirmation {
 export interface ChatConfirmation {
   confirmationId: string;
   replyId: string;
+  approvalMode: 'SELF' | 'ADMIN';
   tools: PendingToolConfirmation[];
   expiresAtMs: number;
 }

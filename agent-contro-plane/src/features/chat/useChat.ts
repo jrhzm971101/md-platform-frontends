@@ -487,6 +487,8 @@ function parseConfirmation(data: Record<string, unknown>): ChatConfirmation | nu
   const confirmationId = text(data.confirmationId);
   const replyId = text(data.replyId);
   const expiresAtMs = typeof data.expiresAtMs === 'number' ? data.expiresAtMs : 0;
+  const rawMode = text(data.approvalMode);
+  const approvalMode = rawMode === 'ADMIN' ? 'ADMIN' : 'SELF';
   if (!confirmationId || !Array.isArray(data.tools)) return null;
   const tools = data.tools.flatMap((item) => {
     if (typeof item !== 'object' || item === null) return [];
@@ -504,7 +506,7 @@ function parseConfirmation(data: Record<string, unknown>): ChatConfirmation | nu
     }];
   });
   if (!tools.length) return null;
-  return { confirmationId, replyId, tools, expiresAtMs };
+  return { confirmationId, replyId, approvalMode, tools, expiresAtMs };
 }
 
 function nextId(prefix: string): string {

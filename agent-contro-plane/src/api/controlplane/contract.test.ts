@@ -328,6 +328,7 @@ describe('权限规则路由', () => {
     displayName: '删除 Pod 前确认',
     description: null,
     behavior: 'ASK',
+    approvalMode: 'SELF',
     ruleContent: null,
     enabled: true,
     targets: [

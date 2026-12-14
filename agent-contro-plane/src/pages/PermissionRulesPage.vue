@@ -17,6 +17,7 @@ import {
   savePermissionRule,
 } from '@/api/controlplane';
 import type {
+  ApprovalMode,
   PermissionBehavior,
   PermissionRuleTargetRef,
   PermissionRuleUpsert,
@@ -99,6 +100,11 @@ function behaviorTone(value: PermissionBehavior): 'ok' | 'rw' | 'err' {
   return 'err';
 }
 
+function approvalModeLabel(value: ApprovalMode | null | undefined): string {
+  if (value === 'ADMIN') return '管理员审批';
+  return '本人确认';
+}
+
 function targetSummary(rule: PermissionRuleView): string {
   const tools = rule.targets.filter((target) => target.targetType === 'TOOL').length;
   const groups = rule.targets.filter((target) => target.targetType === 'TOOL_GROUP').length;
@@ -133,6 +139,7 @@ interface FormState {
   displayName: string;
   description: string;
   behavior: PermissionBehavior;
+  approvalMode: ApprovalMode;
   ruleContent: string;
   enabled: boolean;
   toolTargets: string[];
@@ -145,6 +152,7 @@ function blankForm(): FormState {
     displayName: '',
     description: '',
     behavior: 'ASK',
+    approvalMode: 'SELF',
     ruleContent: '',
     enabled: true,
     toolTargets: [],
@@ -172,6 +180,7 @@ function openEdit(rule: PermissionRuleView) {
     displayName: rule.displayName,
     description: rule.description ?? '',
     behavior: rule.behavior,
+    approvalMode: rule.approvalMode ?? 'SELF',
     ruleContent: rule.ruleContent ?? '',
     enabled: rule.enabled,
     toolTargets: rule.targets
@@ -235,6 +244,7 @@ function payload(): PermissionRuleUpsert {
     displayName: form.value.displayName.trim(),
     description: form.value.description.trim() || null,
     behavior: form.value.behavior,
+    approvalMode: form.value.behavior === 'ASK' ? form.value.approvalMode : null,
     ruleContent: form.value.ruleContent.trim() || null,
     enabled: form.value.enabled,
     targets: targets(),
@@ -339,6 +349,11 @@ async function confirmDelete(rule: PermissionRuleView) {
           </AppBadge>
         </template>
       </el-table-column>
+      <el-table-column label="确认人" width="130">
+        <template #default="{ row }">
+          <span>{{ row.behavior === 'ASK' ? approvalModeLabel(row.approvalMode) : '—' }}</span>
+        </template>
+      </el-table-column>
       <el-table-column label="关联目标" width="180">
         <template #default="{ row }">
           <button
@@ -434,6 +449,17 @@ async function confirmDelete(rule: PermissionRuleView) {
         </section>
 
         <section class="detail-section">
+          <div class="detail-section__hd">
+            <h3>确认人</h3>
+          </div>
+          <AppBadge :variant="selectedRule.approvalMode === 'ADMIN' ? 'err' : 'rw'">
+            {{ selectedRule.behavior === 'ASK'
+              ? approvalModeLabel(selectedRule.approvalMode)
+              : '不适用' }}
+          </AppBadge>
+        </section>
+
+        <section class="detail-section">
           <div class="detail-section__hd"><h3>规则说明</h3></div>
           <p>{{ selectedRule.description || '没有填写规则说明。' }}</p>
           <p class="hint">最近修改：{{ formatRelative(selectedRule.updatedAtMs) }}</p>
@@ -496,6 +522,18 @@ async function confirmDelete(rule: PermissionRuleView) {
             <el-option label="允许" value="ALLOW" />
             <el-option label="需要确认" value="ASK" />
             <el-option label="拒绝" value="DENY" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="form.behavior === 'ASK'" required>
+          <template #label>
+            <FieldLabel
+              label="确认人"
+              help="本人确认允许申请人自行处理；管理员审批只能由具备 approval:review 的用户处理。"
+            />
+          </template>
+          <el-select v-model="form.approvalMode" style="width: 100%">
+            <el-option label="本人确认" value="SELF" />
+            <el-option label="管理员审批" value="ADMIN" />
           </el-select>
         </el-form-item>
         <el-form-item>

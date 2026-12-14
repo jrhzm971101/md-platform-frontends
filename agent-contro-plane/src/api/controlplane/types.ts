@@ -679,6 +679,7 @@ export interface ToolGroupUpsert {
 // ==================================================================================
 
 export type PermissionBehavior = 'ALLOW' | 'ASK' | 'DENY';
+export type ApprovalMode = 'SELF' | 'ADMIN';
 export type PermissionTargetType = 'TOOL' | 'TOOL_GROUP';
 
 /** Tool 目标使用模型侧 @Tool 名；ToolGroup 目标使用 groupKey。 */
@@ -692,6 +693,7 @@ export interface PermissionRuleView {
   displayName: string;
   description: string | null;
   behavior: PermissionBehavior;
+  approvalMode: ApprovalMode | null;
   ruleContent: string | null;
   enabled: boolean;
   version: number;
@@ -708,6 +710,7 @@ export interface PermissionRuleUpsert {
   displayName: string;
   description: string | null;
   behavior: PermissionBehavior;
+  approvalMode: ApprovalMode | null;
   ruleContent: string | null;
   enabled: boolean;
   targets: PermissionRuleTargetRef[];
@@ -718,6 +721,7 @@ export interface PermissionRuleMatchView {
   ruleKey: string;
   displayName: string;
   behavior: PermissionBehavior;
+  approvalMode: ApprovalMode | null;
   ruleContent: string | null;
   /** TOOL 或 TOOL_GROUP:groupKey。 */
   matchSource: string;

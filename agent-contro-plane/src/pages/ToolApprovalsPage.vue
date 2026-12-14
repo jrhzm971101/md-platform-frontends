@@ -77,10 +77,16 @@ const approvalItems = computed<KVItem[]>(() => {
       note: current.agentId,
     },
     { label: '申请人', value: current.userId, mono: true },
+    { label: '确认人', value: approvalModeLabel(current.approvalMode) },
     { label: '会话', value: current.sessionId, mono: true },
     { label: '过期时间', value: expiresAt(current.expiresAtMs), mono: true },
   ];
 });
+
+function approvalModeLabel(value: ToolApproval['approvalMode']): string {
+  if (value === 'ADMIN') return '管理员审批';
+  return '本人确认';
+}
 
 function open(row: ToolApproval) {
   selected.value = row;
@@ -142,7 +148,7 @@ function expiresAt(value: number): string {
   </PageHeader>
 
   <AppNote>
-    审批请求 10 分钟后过期，请在失效前处理。
+    仅展示需要管理员处理的 ASK 工单；申请人自行确认的工单不会进入此列表。请求 10 分钟后过期。
   </AppNote>
 
   <FilterBar :result="{ count: visible.length, total: filteredRows.length, noun: '条待审批' }">
@@ -176,6 +182,11 @@ function expiresAt(value: number): string {
       <el-table-column label="申请人" width="120">
         <template #default="{ row }">
           <span class="mono">{{ row.userId }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="确认人" width="130">
+        <template #default="{ row }">
+          <span>{{ approvalModeLabel(row.approvalMode) }}</span>
         </template>
       </el-table-column>
       <el-table-column label="工具" width="140">

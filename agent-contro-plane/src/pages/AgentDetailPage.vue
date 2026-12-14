@@ -1457,6 +1457,9 @@ async function confirmRollback(version: number) {
                         <template v-if="rule.ruleContent">
                           · 参数匹配 {{ rule.ruleContent }}
                         </template>
+                        <template v-if="rule.behavior === 'ASK'">
+                          · 确认人 {{ rule.approvalMode === 'ADMIN' ? '管理员' : '本人' }}
+                        </template>
                       </span>
                     </div>
                     <AppBadge :variant="permissionBehaviorTone(rule.behavior)">

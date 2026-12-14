@@ -279,6 +279,7 @@ describe('useChat 工具确认', () => {
     await feed(frame('confirm', {
       confirmationId: 'cfm-123',
       replyId: 'reply-1',
+      approvalMode: 'SELF',
       expiresAtMs: Date.now() + 60_000,
       tools: [{
         toolCallId: 'call-1',
@@ -292,6 +293,7 @@ describe('useChat 工具确认', () => {
     const turn = reply(chat);
     expect(turn.status).toBe('awaiting');
     expect(chat.pendingConfirmation.value?.confirmationId).toBe('cfm-123');
+    expect(chat.pendingConfirmation.value?.approvalMode).toBe('SELF');
     harness.hold?.();
     await pending;
 

@@ -78,6 +78,7 @@ const stopping = computed(() => lastTurn.value?.status === 'stopping');
 
 type ConfirmationChoice = 'allow' | 'allow_tool' | 'deny';
 const confirmationChoices = ref<Record<string, ConfirmationChoice | undefined>>({});
+const confirmationPromptHidden = ref(false);
 
 const confirmationAllDecided = computed(() =>
   Boolean(pendingConfirmation.value)
@@ -85,6 +86,16 @@ const confirmationAllDecided = computed(() =>
       (tool) => typeof confirmationChoices.value[tool.toolCallId] === 'string',
     ),
 );
+const confirmationSelfServiceable = computed(
+  () => pendingConfirmation.value?.approvalMode !== 'ADMIN',
+);
+const confirmationDialogVisible = computed(
+  () => Boolean(pendingConfirmation.value) && !confirmationPromptHidden.value,
+);
+
+watch(pendingConfirmation, (confirmation) => {
+  if (confirmation) confirmationPromptHidden.value = false;
+});
 
 function decideAll(choice: ConfirmationChoice): void {
   const confirmation = pendingConfirmation.value;
@@ -96,7 +107,7 @@ function decideAll(choice: ConfirmationChoice): void {
 
 async function submitConfirmation(): Promise<void> {
   const confirmation = pendingConfirmation.value;
-  if (!confirmation || !confirmationAllDecided.value) return;
+  if (!confirmation || !confirmationSelfServiceable.value || !confirmationAllDecided.value) return;
   const decisions: ToolConfirmationDecision[] = confirmation.tools.map((tool) => ({
     toolCallId: tool.toolCallId,
     approved: confirmationChoices.value[tool.toolCallId] !== 'deny',
@@ -580,7 +591,7 @@ function idleHint(turn: ChatTurn): string {
     </div>
 
     <el-dialog
-      :model-value="Boolean(pendingConfirmation)"
+      :model-value="confirmationDialogVisible"
       title="工具调用需要确认"
       width="min(720px, calc(100vw - 32px))"
       :show-close="false"
@@ -590,11 +601,20 @@ function idleHint(turn: ChatTurn): string {
     >
       <template v-if="pendingConfirmation">
         <p class="confirm-intro">
-          Agent 请求执行以下工具。请逐项选择“允许”或“拒绝”，参数由服务端保存，页面修改不会生效。
+          <template v-if="confirmationSelfServiceable">
+            Agent 请求执行以下工具。请逐项选择“允许”或“拒绝”，参数由服务端保存，页面修改不会生效。
+          </template>
+          <template v-else>
+            以下工具调用需要管理员审批。请求已进入“工具审批”列表，管理员处理后 Agent 会从当前会话继续执行。
+          </template>
         </p>
         <div class="confirm-meta">
           <span class="mono">{{ pendingConfirmation.confirmationId }}</span>
           <span>有效期至 {{ formatDateTime(pendingConfirmation.expiresAtMs) }}</span>
+        </div>
+        <div v-if="!confirmationSelfServiceable" class="confirm-admin-required" role="status">
+          <b>需要管理员审批</b>
+          <span>当前用户不能自行允许或拒绝本次工具调用。</span>
         </div>
         <div class="confirm-tools">
           <section
@@ -607,7 +627,12 @@ function idleHint(turn: ChatTurn): string {
                 <b class="mono">{{ tool.name }}</b>
                 <span class="hint mono">{{ tool.toolCallId }}</span>
               </div>
-              <div class="confirm-choice" role="group" :aria-label="`${tool.name} 的执行决定`">
+              <div
+                v-if="confirmationSelfServiceable"
+                class="confirm-choice"
+                role="group"
+                :aria-label="`${tool.name} 的执行决定`"
+              >
                 <button
                   type="button"
                   :class="{ on: confirmationChoices[tool.toolCallId] === 'allow' }"
@@ -632,19 +657,23 @@ function idleHint(turn: ChatTurn): string {
             <pre class="confirm-input">{{ JSON.stringify(tool.input, null, 2) }}</pre>
           </section>
         </div>
-        <div class="confirm-bulk">
+        <div v-if="confirmationSelfServiceable" class="confirm-bulk">
           <el-button @click="decideAll('deny')">全部拒绝</el-button>
           <el-button @click="decideAll('allow')">全部允许本次</el-button>
         </div>
-        <p v-if="!confirmationAllDecided" class="confirm-hint" role="status">
+        <p v-if="confirmationSelfServiceable && !confirmationAllDecided" class="confirm-hint" role="status">
           每个工具都需要选择后才能继续。
         </p>
       </template>
       <template #footer>
-        <el-button :disabled="sending" @click="denyAllAndSubmit">
+        <el-button v-if="!confirmationSelfServiceable" @click="confirmationPromptHidden = true">
+          知道了，等待管理员
+        </el-button>
+        <el-button v-else :disabled="sending" @click="denyAllAndSubmit">
           拒绝并继续
         </el-button>
         <el-button
+          v-if="confirmationSelfServiceable"
           type="primary"
           :loading="sending"
           :disabled="!confirmationAllDecided"
@@ -748,6 +777,22 @@ function idleHint(turn: ChatTurn): string {
   color: var(--t2);
   font-size: 13.5px;
   line-height: 1.65;
+}
+.confirm-admin-required {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: var(--s4) 0;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--orange) 38%, var(--bd));
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--orange) 8%, var(--panel));
+  color: var(--t1);
+  line-height: 1.6;
+}
+.confirm-admin-required span {
+  color: var(--t2);
+  font-size: 13px;
 }
 .confirm-meta {
   display: flex;

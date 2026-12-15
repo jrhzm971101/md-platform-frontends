@@ -1,25 +1,4 @@
 <script setup lang="ts">
-/*
- * 概览页 —— 一屏看清"平台现在怎么样"。
- *
- * 三条贯穿全页的口径，写在这里免得每次改动都重新推一遍：
- *
- * 1. <b>只读</b>。这一页没有任何写操作：需要动手的事都去对应的资源页做。
- *    也正因为如此，「需要关注」里每一条都写明去处（去链路页 / 去渠道页 / 发布一次）。
- *
- * 2. <b>数字不在这里算</b>。除了一处例外（今日 vs 昨日的增量），所有数字都由
- *    GET /api/overview 一次给全 —— 拆成多个请求就做不到"这一屏是同一时刻的平台"，
- *    会出现「Agent 14 个、已发布 15 个」这种自相矛盾。
- *    唯一的例外是增量：后端给的是 today.total 与 yesterdayTotal 两个原始数字，
- *    页面自己算涨跌，这样"涨了多少"的分子分母都摆在明面上（见 deltaBadge）。
- *
- * 3. <b>没有数据时的显示要像"没有数据"，不能像 0</b>。窗口内一次执行都没有时，
- *    平均耗时显示「—」而不是「0s」—— 后者会被读成"每次都秒回"。
- *
- * 「最近执行」这一块与指标卡的口径不同，是有意的：指标卡打在 run 表上（要统计口径），
- * 而最近执行取内存注册表（要能点进去看链路）。用表里的历史行也能拼出同样形状，
- * 但那些 run 的事件可能已被保留期清掉，点进去会是一个空壳 —— 那比少显示几条更糟。
- */
 import { computed } from 'vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { useRouter } from 'vue-router';
@@ -37,6 +16,7 @@ import EmptyState from '@/components/ui/EmptyState.vue';
 import StatusDot from '@/components/ui/StatusDot.vue';
 import AppCard from '@/components/ui/AppCard.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
+import AppNote from '@/components/ui/AppNote.vue';
 import type { BadgeVariant, RunItem } from '@/components/ui/types';
 
 const router = useRouter();
@@ -62,7 +42,6 @@ function localizeAgentText(value: string): string {
   );
 }
 
-/** 后端的状态词表 → 中文。翻译只在这一处发生，页面别处不再写 if/else。 */
 const STATUS_TEXT: Record<string, string> = {
   running: '运行中',
   success: '成功',
@@ -72,9 +51,8 @@ const STATUS_TEXT: Record<string, string> = {
   rejected: '已拒绝',
 };
 
-/** 资源类型 → 中文名；用于「最近变更」里说明改的是哪一类资源。 */
 const TYPE_TEXT: Record<string, string> = {
-  AGENT: 'Agent',
+  AGENT: '智能体',
   PROMPT: 'Prompt',
   SKILL: 'Skill',
   MCP: 'MCP',
@@ -82,13 +60,6 @@ const TYPE_TEXT: Record<string, string> = {
   MODEL: '模型',
 };
 
-/**
- * 今日 vs 昨日的增量徽标。
- *
- * 为什么不显示 "+12%" 就完事：昨日为 0 时百分比没有定义（要么是"昨日起步"、
- * 要么是"昨天彻底没跑"），硬算会得到一个 ±∞ 或 0% 的假象。所以这两种情况
- * 单独给文字，不编数字。
- */
 const deltaBadge = computed<{ text: string; variant: BadgeVariant } | undefined>(() => {
   const stats = data.value?.metrics.executionsToday;
   if (!stats) return undefined;
@@ -105,27 +76,66 @@ const deltaBadge = computed<{ text: string; variant: BadgeVariant } | undefined>
     : { text: `较昨日 ${percent}%`, variant: 'wait' };
 });
 
-/** 今日一次执行都没有时，耗时与最慢 agent 都没有意义，显示「—」。 */
-const averageText = computed(() => {
+const executionFooter = computed(() => {
+  const stats = data.value?.metrics.executionsToday;
+  if (!stats) return '';
+  return `成功 ${stats.success} · 失败 ${stats.failed} · 运行中 ${stats.running}`;
+});
+
+const finishedCount = computed(() => {
+  const stats = data.value?.metrics.executionsToday;
+  if (!stats) return 0;
+  return stats.success + stats.failed + stats.cancelled + stats.timedOut + stats.rejected;
+});
+
+const successRateText = computed(() => {
+  const stats = data.value?.metrics.executionsToday;
+  if (!stats || finishedCount.value === 0) return '—';
+  return `${Math.round((stats.success * 100) / finishedCount.value)}%`;
+});
+
+const successRateFooter = computed(() => {
+  const stats = data.value?.metrics.executionsToday;
+  if (!stats || finishedCount.value === 0) return '今日暂无已结束执行';
+  const abnormal = stats.failed + stats.timedOut + stats.rejected;
+  return `成功 ${stats.success} / 已结束 ${finishedCount.value}${abnormal ? ` · 异常 ${abnormal}` : ''}`;
+});
+
+const successRateBadge = computed<{ text: string; variant: BadgeVariant } | undefined>(() => {
+  const stats = data.value?.metrics.executionsToday;
+  if (!stats || finishedCount.value === 0) return undefined;
+  const abnormal = stats.failed + stats.timedOut + stats.rejected;
+  return abnormal > 0
+    ? { text: `${abnormal} 次异常`, variant: 'err' }
+    : { text: '终态正常', variant: 'ok' };
+});
+
+const p95Text = computed(() => {
   const metrics = data.value?.metrics;
   if (!metrics || metrics.executionsToday.total === 0) return '—';
-  return formatDuration(metrics.latency.averageMs);
+  return formatDuration(metrics.latency.p95Ms);
 });
 
-/** 今日执行终态拆分。保留原始计数，不在页面上重新推导成功率。 */
-const executionBreakdown = computed(() => {
-  const stats = data.value?.metrics.executionsToday;
-  if (!stats) return undefined;
-  return [
-    `成功 ${stats.success}`,
-    `失败 ${stats.failed}`,
-    `超时 ${stats.timedOut ?? 0}`,
-    `拒绝 ${stats.rejected ?? 0}`,
-    `取消 ${stats.cancelled ?? 0}`,
-  ].join(' · ');
+const latencyFooter = computed(() => {
+  const metrics = data.value?.metrics;
+  if (!metrics || metrics.executionsToday.total === 0) return '今日暂无执行';
+  const average = formatDuration(metrics.latency.averageMs);
+  const slowest = metrics.latency.slowestAgent
+    ? `${displayNameOf.value(metrics.latency.slowestAgent)} ${formatDuration(metrics.latency.slowestMs)}`
+    : '—';
+  return `平均 ${average} · 最慢 ${slowest}`;
 });
 
-/** 「需要关注」直接喂给 RunItemList（tone 已经是组件认识的那两个值，不做二次映射）。 */
+const enabledAgentsFooter = computed(() => {
+  const stats = data.value?.metrics.agents;
+  if (!stats) return '';
+  return `Harness ${stats.harness} · React ${stats.react} · 已发布 ${stats.published}`;
+});
+
+const defaultModelText = computed(() =>
+  data.value?.metrics.models.defaultKey ? '已设置默认模型' : '使用系统默认模型',
+);
+
 const attention = computed<RunItem[]>(() =>
   (data.value?.attention ?? []).map((item, index) => ({
     id: `attention-${index}`,
@@ -136,7 +146,6 @@ const attention = computed<RunItem[]>(() =>
   })),
 );
 
-/** 「最近变更」的时间是相对时间：审计流水里"多久以前"比绝对时刻更有信息量。 */
 function changeLine(change: ChangeItem): string {
   const type = TYPE_TEXT[change.resourceType] ?? change.resourceType;
   return `${type} ${change.action}`;
@@ -155,69 +164,83 @@ function openRun(runId: string): void {
   </AppCard>
 
   <template v-else-if="data">
-    <PageHeader>
+    <PageHeader
+      title="运行总览"
+      subtitle="查看今日执行表现、异常事项和智能体运行资源。"
+    >
+      <template #meta>
+        <span class="updated-at">数据生成于 {{ formatRelative(data.generatedAtMs) }}</span>
+      </template>
       <template #actions>
         <el-button @click="queryClient.invalidateQueries({ queryKey: queryKeys.overview })">
           刷新
         </el-button>
-        <el-button @click="router.push('/analytics/model-usage')">模型用量</el-button>
-        <el-button @click="router.push('/traces')">查看执行链路</el-button>
-        <el-button type="primary" @click="router.push('/agents')">+ 新建 Agent</el-button>
+        <el-button @click="router.push('/analytics/model-usage')">用量分析</el-button>
+        <el-button type="primary" @click="router.push('/agents')">新建智能体</el-button>
       </template>
     </PageHeader>
 
-    <div class="grid-metrics mb">
-      <MetricCard
-        label="Agents"
-        :value="String(data.metrics.agents.total)"
-        :badge="{ text: `${data.metrics.agents.harness} Harness`, variant: 'harness' }"
-      />
-      <MetricCard
-        label="本地工具"
-        :value="String(data.metrics.tools.local)"
-      />
-      <MetricCard
-        label="MCP 服务"
-        :value="String(data.metrics.tools.mcpServers)"
-        :badge="{ text: `启用 ${data.metrics.tools.mcpEnabled}`, variant: 'external' }"
-      />
-      <MetricCard
-        label="模型"
-        :value="String(data.metrics.models.total)"
-        :badge="{
-          text: data.metrics.models.defaultKey ? '已设置默认模型' : '使用系统默认',
-          variant: 'managed',
-        }"
-      />
+    <PaneCard
+      v-if="attention.length > 0"
+      class="attention-panel"
+      title="需要处理"
+      :right="`${attention.length} 项`"
+    >
+      <RunItemList :items="attention" />
+    </PaneCard>
+    <AppNote v-else class="all-clear">
+      <b>当前没有需要处理的事项。</b>
+      引用关系、近期失败和未发布配置均未发现异常。
+    </AppNote>
+
+    <section class="metric-grid" aria-label="今日运行指标">
       <MetricCard
         label="今日执行"
         :value="String(data.metrics.executionsToday.total)"
         :badge="deltaBadge"
-        :footer="executionBreakdown"
+        :footer="executionFooter"
       />
       <MetricCard
-        label="今日平均耗时"
-        :value="averageText"
+        label="执行成功率"
+        :value="successRateText"
+        :badge="successRateBadge"
+        :footer="successRateFooter"
       />
       <MetricCard
-        label="今日 Token"
-        :value="formatTokens(data.metrics.tokens.today)"
+        label="P95 耗时"
+        :value="p95Text"
+        :footer="latencyFooter"
       />
       <MetricCard
-        label="缓存命中率"
-        :value="data.metrics.tokens.cacheHitRate"
+        label="已启用智能体"
+        :value="String(data.metrics.agents.enabled)"
+        :badge="{ text: `共 ${data.metrics.agents.total} 个`, variant: 'managed' }"
+        :footer="enabledAgentsFooter"
       />
-    </div>
+    </section>
 
-    <div class="split">
+    <div class="overview-grid">
       <div class="stack">
-        <TableCard>
+        <TableCard
+          title="最近执行"
+          :count="data.runs.length"
+        >
+          <template #actions>
+            <el-button link type="primary" @click="router.push('/traces')">
+              查看全部
+            </el-button>
+          </template>
           <EmptyState
             v-if="data.runs.length === 0"
             title="运行时注册表里还没有执行记录"
+            hint="新任务开始后，这里会显示最近的运行状态和耗时。"
           />
-          <el-table v-else :data="data.runs" @row-click="(row: Record<string, any>) => openRun(row.runId)">
-            <el-table-column label="Agent" min-width="160">
+          <el-table
+            v-else
+            :data="data.runs"
+            @row-click="(row: Record<string, any>) => openRun(row.runId)"
+          >
+            <el-table-column label="智能体" min-width="220">
               <template #default="{ row }">
                 <span class="strong">{{ displayNameOf(row.agentId) }}</span>
               </template>
@@ -225,24 +248,56 @@ function openRun(runId: string): void {
             <el-table-column label="状态" width="120">
               <template #default="{ row }">
                 <span class="row inline">
-                  <StatusDot :tone="row.tone" />{{ STATUS_TEXT[row.status] ?? row.status }}
-                  <span v-if="row.errorCode" class="hint mono">{{ row.errorCode }}</span>
+                  <StatusDot :tone="row.tone" />
+                  {{ STATUS_TEXT[row.status] ?? row.status }}
                 </span>
               </template>
             </el-table-column>
-            <el-table-column label="会话" min-width="160" show-overflow-tooltip>
-              <template #default="{ row }"><span class="mono">{{ row.sessionId }}</span></template>
+            <el-table-column label="开始时间" width="170">
+              <template #default="{ row }">
+                {{ formatDateTime(row.startedAt) }}
+              </template>
             </el-table-column>
-            <el-table-column label="开始时间" width="150">
-              <template #default="{ row }"><span class="mono">{{ formatDateTime(row.startedAt) }}</span></template>
-            </el-table-column>
-            <el-table-column label="耗时" width="92" align="right">
-              <template #default="{ row }"><span class="mono">{{ formatDuration(row.durationMs) }}</span></template>
+            <el-table-column label="耗时" width="100" align="right">
+              <template #default="{ row }">
+                <span class="mono">{{ formatDuration(row.durationMs) }}</span>
+              </template>
             </el-table-column>
           </el-table>
         </TableCard>
 
-        <PaneCard title="能力资源健康度">
+        <PaneCard title="运行资源" right="今日">
+          <div class="resource-grid">
+            <article class="resource-item">
+              <span>今日 Token</span>
+              <b>{{ formatTokens(data.metrics.tokens.today) }}</b>
+              <small>模型输入与输出总量</small>
+            </article>
+            <article class="resource-item">
+              <span>缓存命中率</span>
+              <b>{{ data.metrics.tokens.cacheHitRate }}</b>
+              <small>命中 Token / 输入 Token</small>
+            </article>
+            <article class="resource-item">
+              <span>工具能力</span>
+              <b>本地 {{ data.metrics.tools.local }}</b>
+              <small>
+                MCP 启用 {{ data.metrics.tools.mcpEnabled }} / 共
+                {{ data.metrics.tools.mcpServers }}
+              </small>
+            </article>
+            <article class="resource-item">
+              <span>模型配置</span>
+              <b>{{ data.metrics.models.enabled }} / {{ data.metrics.models.total }}</b>
+              <small>{{ defaultModelText }}</small>
+            </article>
+          </div>
+        </PaneCard>
+      </div>
+
+      <div class="stack">
+        <PaneCard title="配置覆盖" right="发布 / 引用 / 启用">
+          <p class="pane-note">反映配置完整度，不代表实时运行状态。</p>
           <div v-for="bar in data.health" :key="bar.label" class="hbar">
             <div class="hlbl">{{ bar.label }}</div>
             <div class="hbar-track"><i :style="{ width: `${Math.round(bar.ratio * 100)}%` }" /></div>
@@ -250,19 +305,13 @@ function openRun(runId: string): void {
           </div>
         </PaneCard>
 
-      </div>
-
-      <div class="stack">
-        <PaneCard title="需要关注" :right="String(attention.length)">
-          <RunItemList v-if="attention.length > 0" :items="attention" />
-          <EmptyState
-            v-else
-            title="没有需要关注的事"
-          />
-        </PaneCard>
-        <PaneCard title="最近变更">
+        <PaneCard title="最近发布">
           <div v-if="data.changes.length === 0" class="hint">还没有发布或回滚记录。</div>
-          <div v-for="change in data.changes" :key="`${change.resourceType}-${change.subject}-${change.atMs}`" class="change">
+          <div
+            v-for="change in data.changes"
+            :key="`${change.resourceType}-${change.subject}-${change.atMs}`"
+            class="change"
+          >
             <div class="change__r1">
               <b>{{ localizeAgentText(change.subject) }}</b>
               <span class="spacer" />
@@ -270,9 +319,11 @@ function openRun(runId: string): void {
             </div>
             <div class="change__r2">
               {{ changeLine(change) }}
-              <AppBadge variant="managed">{{ change.actor || 'console' }}</AppBadge>
+              <AppBadge variant="managed">{{ change.actor || '控制台' }}</AppBadge>
             </div>
-            <div v-if="change.note" class="change__note" :title="change.note">{{ change.note }}</div>
+            <div v-if="change.note" class="change__note" :title="change.note">
+              {{ change.note }}
+            </div>
           </div>
         </PaneCard>
       </div>
@@ -281,82 +332,149 @@ function openRun(runId: string): void {
 </template>
 
 <style scoped>
+.updated-at {
+  display: block;
+  margin-top: 6px;
+  color: var(--t3);
+  font-size: 12.5px;
+}
+
+.attention-panel,
+.all-clear {
+  margin-bottom: var(--s5);
+}
+
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s4);
+  margin-bottom: var(--s5);
+}
+
+.overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(320px, 0.55fr);
+  gap: var(--s4);
+  align-items: start;
+}
+
+.resource-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s3);
+}
+
+.resource-item {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--s4);
+  border: 1px solid var(--bd-soft);
+  border-radius: var(--r-md);
+  background: var(--panel-soft);
+}
+
+.resource-item span {
+  color: var(--t3);
+  font-size: 12.5px;
+}
+
+.resource-item b {
+  margin-top: var(--s2);
+  color: var(--t1);
+  font-size: 20px;
+  font-weight: 620;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.resource-item small {
+  margin-top: 5px;
+  color: var(--t3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.pane-note {
+  margin: 0 0 var(--s4);
+  color: var(--t3);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
 .hbar {
   display: flex;
   align-items: center;
   gap: var(--s3);
   margin-bottom: 11px;
 }
+
 .hbar:last-of-type {
   margin-bottom: 0;
 }
+
 .hlbl {
   width: 116px;
-  font-size: 13.5px;
   color: var(--t2);
+  font-size: 13.5px;
 }
+
 .hbar-track {
+  position: relative;
   flex: 1;
   height: 6px;
-  background: var(--panel-sunken);
-  border-radius: var(--r-xs);
-  position: relative;
   overflow: hidden;
+  border-radius: var(--r-xs);
+  background: var(--panel-sunken);
 }
+
 .hbar-track i {
   position: absolute;
-  left: 0;
   top: 0;
   bottom: 0;
-  background: var(--pri);
+  left: 0;
   border-radius: var(--r-xs);
+  background: var(--pri);
 }
+
 .hval {
   width: 56px;
-  text-align: right;
   color: var(--t3);
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;
+  text-align: right;
 }
-.facts {
-  margin: 0;
-  padding-left: 18px;
-  color: var(--t2);
-  font-size: 13px;
-  line-height: 1.8;
-}
-.facts b {
-  color: var(--t1);
-}
-.facts i {
-  font-style: normal;
-  font-weight: 600;
-}
+
 .change {
   padding: 9px 0;
   border-bottom: 1px solid var(--bd-soft);
 }
+
 .change:last-child {
   border-bottom: none;
 }
+
 .change__r1 {
   display: flex;
   align-items: center;
   gap: var(--s2);
 }
+
 .change__r1 b {
+  overflow: hidden;
   color: var(--t1);
   font-size: 13.5px;
   font-weight: 600;
-  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
 .change__t {
   color: var(--t3);
   font-size: 12.5px;
   white-space: nowrap;
 }
+
 .change__r2 {
   display: flex;
   align-items: center;
@@ -365,14 +483,32 @@ function openRun(runId: string): void {
   color: var(--t3);
   font-size: 12.5px;
 }
+
 .change__note {
+  display: -webkit-box;
   margin-top: 3px;
+  overflow: hidden;
   color: var(--t3);
   font-size: 12.5px;
   line-height: 1.6;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
-  overflow: hidden;
+  -webkit-line-clamp: 2;
+}
+
+@media (max-width: 1180px) {
+  .metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .overview-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .metric-grid,
+  .resource-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

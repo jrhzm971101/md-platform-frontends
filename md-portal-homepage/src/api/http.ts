@@ -74,7 +74,7 @@ async function apiJsonOnce<T>(path: string, init: RequestInit | undefined, allow
     if (response.status === 401 && !NO_RENEW_PATHS.includes(path)) {
       redirectToLogin();
     }
-    throw new ApiError(readMessage(text) ?? `请求失败 (${response.status})`, response.status, response.status);
+    throw new ApiError(readMessage(text) ?? statusFallback(response.status), response.status, response.status);
   }
   if (!text) {
     throw new ApiError('服务返回了空响应', response.status, response.status);
@@ -170,4 +170,10 @@ function readMessage(text: string): string | null {
     if (text.length < 300) return text;
   }
   return null;
+}
+
+function statusFallback(status: number): string {
+  if (status === 401) return '未登录或登录已过期，请重新登录';
+  if (status === 403) return '无权限执行该操作';
+  return `请求失败 (${status})`;
 }

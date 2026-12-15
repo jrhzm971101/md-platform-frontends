@@ -16,6 +16,7 @@ import { CONSOLE_USER_ID } from './model';
 import { readCurrentUsername } from '@/lib/auth';
 import type {
   ChatConfirmation,
+  ChatAttachment,
   ChatFrame,
   ChatTurn,
   ToolConfirmationDecision,
@@ -231,10 +232,10 @@ export function useChat(agentId: () => string) {
   }
 
   /** 发一轮。空文本与「这个 agent 上一条还没答完」都被静默忽略 —— 双击发送不该发出两条。 */
-  async function send(rawText: string): Promise<void> {
+  async function send(rawText: string, attachments: ChatAttachment[] = []): Promise<void> {
     const agent = agentId();
     const content = rawText.trim();
-    if (!content || !agent) return;
+    if ((!content && attachments.length === 0) || !agent) return;
     ensure(agent);
     const target = store[agent];
     // 上一条还没答完、或历史还没读完，都不发：那种情况下"我这个问题属于哪个会话"
@@ -244,7 +245,7 @@ export function useChat(agentId: () => string) {
 
     target.error = '';
     target.turns.push({
-      id: nextId('u'), role: 'user', text: content,
+      id: nextId('u'), role: 'user', text: content, attachments: [...attachments],
       // 用户这条没有思考过程，两个思考相关字段给「已收起 + 视作已被动过」，
       // 免得以后有人误判「这条消息的思考区还能自动展开」
       thinking: '', thinkingOpen: false, thinkingTouched: true,
@@ -264,7 +265,7 @@ export function useChat(agentId: () => string) {
     controllers.set(agent, controller);
     try {
       // 登录用户名决定会话记忆分区；服务端安全开启时仍会以 JWT 覆盖客户端值。
-      await streamChat(agent, content, target.sessionId, readCurrentUsername(),
+      await streamChat(agent, content, attachments, target.sessionId, readCurrentUsername(),
               (frame) => applyFrame(target, reply, frame), controller.signal);
       // 后端正常收口一定会发 done；这里兜的是「流被中间层掐断」的情况
       // （代理超时、后端重启），不兜的话气泡会永远停在生成中。

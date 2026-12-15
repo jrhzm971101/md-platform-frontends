@@ -4235,4 +4235,162 @@ describe('知识问答历史会话', () => {
       wrapper.unmount();
     }
   });
+
+  it('标准问答与智能体问答分别保留自己的会话、历史和上下文', async () => {
+    localStorage.setItem(userKey, JSON.stringify({ username: 'history-user' }));
+    localStorage.setItem(knowledgeKey, JSON.stringify({
+      version: 3,
+      activeMode: 'MODEL',
+      activeSessionIdByMode: {
+        MODEL: 'session-model',
+        AGENT: 'session-agent',
+      },
+      sessions: [
+        {
+          id: 'session-model',
+          title: '模型问题',
+          mode: 'MODEL',
+          modelRef: 'ds-flash',
+          agentId: '',
+          agentSessionId: '',
+          createdAt: 1_790_000_000_000,
+          updatedAt: 1_790_000_100_000,
+          answers: [{
+            id: 'answer-model',
+            query: '只属于模型问答的问题',
+            mode: 'MODEL',
+            modelRef: 'ds-flash',
+            agentId: '',
+            sessionId: '',
+            status: 'error',
+            response: null,
+            error: '模型样本',
+          }],
+        },
+        {
+          id: 'session-agent',
+          title: '智能体问题',
+          mode: 'AGENT',
+          modelRef: '',
+          agentId: 'test_agent',
+          agentSessionId: 'agent-context-1',
+          createdAt: 1_790_000_200_000,
+          updatedAt: 1_790_000_300_000,
+          answers: [{
+            id: 'answer-agent',
+            query: '只属于智能体问答的问题',
+            mode: 'AGENT',
+            modelRef: '',
+            agentId: 'test_agent',
+            sessionId: 'agent-context-1',
+            status: 'error',
+            response: null,
+            error: '智能体样本',
+          }],
+        },
+      ],
+    }));
+
+    const wrapper = await mountRoute('/knowledge/assistant');
+    try {
+      expect(wrapper.findAll('.history-item')).toHaveLength(1);
+      expect(wrapper.find('.history-item').text()).toContain('模型问题');
+      expect(wrapper.text()).toContain('只属于模型问答的问题');
+      expect(wrapper.text()).not.toContain('只属于智能体问答的问题');
+
+      const agentMode = wrapper.findAll('.mode-choice')
+        .find((button) => button.text().includes('智能体问答'));
+      await agentMode!.trigger('click');
+      await flushPromises();
+
+      expect(wrapper.findAll('.history-item')).toHaveLength(1);
+      expect(wrapper.find('.history-item').text()).toContain('智能体问题');
+      expect(wrapper.text()).toContain('只属于智能体问答的问题');
+      expect(wrapper.text()).not.toContain('只属于模型问答的问题');
+
+      const modelMode = wrapper.findAll('.mode-choice')
+        .find((button) => button.text().includes('标准问答'));
+      await modelMode!.trigger('click');
+      await flushPromises();
+
+      expect(wrapper.text()).toContain('只属于模型问答的问题');
+      expect(wrapper.text()).not.toContain('只属于智能体问答的问题');
+      const saved = JSON.parse(localStorage.getItem(knowledgeKey) ?? '{}') as {
+        version: number;
+        activeMode: string;
+        sessions: Array<{ id: string; agentSessionId: string }>;
+      };
+      expect(saved.version).toBe(3);
+      expect(saved.activeMode).toBe('MODEL');
+      expect(saved.sessions.find((session) => session.id === 'session-agent')?.agentSessionId)
+        .toBe('agent-context-1');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('升级旧混合会话时会按回答模式拆分历史', async () => {
+    localStorage.setItem(userKey, JSON.stringify({ username: 'history-user' }));
+    localStorage.setItem(knowledgeKey, JSON.stringify({
+      version: 2,
+      activeSessionId: 'legacy-mixed',
+      sessions: [{
+        id: 'legacy-mixed',
+        title: '旧混合会话',
+        mode: 'AGENT',
+        modelRef: 'ds-flash',
+        agentId: 'rag_agent',
+        agentSessionId: 'legacy-agent-context',
+        createdAt: 1_790_000_000_000,
+        updatedAt: 1_790_000_100_000,
+        answers: [
+          {
+            id: 'legacy-model-answer',
+            query: '旧模型回答',
+            mode: 'MODEL',
+            modelRef: 'ds-flash',
+            agentId: '',
+            sessionId: '',
+            status: 'error',
+            response: null,
+            error: '旧模型错误',
+          },
+          {
+            id: 'legacy-agent-answer',
+            query: '旧智能体回答',
+            mode: 'AGENT',
+            modelRef: '',
+            agentId: 'rag_agent',
+            sessionId: 'legacy-agent-context',
+            status: 'error',
+            response: null,
+            error: '旧智能体错误',
+          },
+        ],
+      }],
+    }));
+
+    const wrapper = await mountRoute('/knowledge/assistant');
+    try {
+      expect(wrapper.text()).toContain('旧智能体回答');
+      expect(wrapper.text()).not.toContain('旧模型回答');
+
+      const modelMode = wrapper.findAll('.mode-choice')
+        .find((button) => button.text().includes('标准问答'));
+      await modelMode!.trigger('click');
+      await flushPromises();
+
+      expect(wrapper.text()).toContain('旧模型回答');
+      expect(wrapper.text()).not.toContain('旧智能体回答');
+      const saved = JSON.parse(localStorage.getItem(knowledgeKey) ?? '{}') as {
+        version: number;
+        sessions: Array<{ mode: string }>;
+      };
+      expect(saved.version).toBe(3);
+      expect(saved.sessions.filter((session) => session.mode === 'MODEL')).toHaveLength(1);
+      expect(saved.sessions.filter((session) => session.mode === 'AGENT')).toHaveLength(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
 });

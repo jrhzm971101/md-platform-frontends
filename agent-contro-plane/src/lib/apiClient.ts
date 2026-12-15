@@ -145,12 +145,18 @@ async function readApiFailure(response: Response): Promise<{ message: string; de
       if (typeof body.message === 'string' && body.message) {
         return { message: body.message, detail: body };
       }
-      return { message: `请求失败 (${response.status})`, detail: body };
+      return { message: statusFallback(response.status), detail: body };
     } catch {
       if (text.length < 400) return { message: text, detail: null };
     }
   }
-  return { message: `请求失败 (${response.status})`, detail: null };
+  return { message: statusFallback(response.status), detail: null };
+}
+
+function statusFallback(status: number): string {
+  if (status === 401) return '未登录或登录已过期，请重新登录';
+  if (status === 403) return '无权限执行该操作';
+  return `请求失败 (${status})`;
 }
 
 /** 只要一句可展示的文案时用这个。 */

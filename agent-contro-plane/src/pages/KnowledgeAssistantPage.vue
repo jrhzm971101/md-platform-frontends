@@ -45,6 +45,13 @@ interface KnowledgeSession {
 }
 
 interface PersistedKnowledgeState {
+  version: 3;
+  activeMode: RagAnswerMode;
+  activeSessionIdByMode: Record<RagAnswerMode, string>;
+  sessions: KnowledgeSession[];
+}
+
+interface PersistedKnowledgeStateV2 {
   version: 2;
   activeSessionId: string;
   sessions: KnowledgeSession[];
@@ -59,7 +66,7 @@ interface PersistedKnowledgeStateV1 {
   answers: KnowledgeAnswer[];
 }
 
-const PERSISTENCE_VERSION = 2 as const;
+const PERSISTENCE_VERSION = 3 as const;
 const ANSWER_LIMIT = 12;
 const SESSION_LIMIT = 20;
 const storageKey = () =>
@@ -100,16 +107,95 @@ function normalizeSession(value: Partial<KnowledgeSession>): KnowledgeSession | 
 function createSession(source?: Partial<KnowledgeSession>): KnowledgeSession {
   const now = Date.now();
   return normalizeSession({
-    id: createSessionId(),
+    id: typeof source?.id === 'string' && source.id ? source.id : createSessionId(),
     title: '新对话',
     mode: source?.mode === 'AGENT' ? 'AGENT' : 'MODEL',
     modelRef: source?.modelRef ?? '',
     agentId: source?.agentId ?? '',
     agentSessionId: '',
-    createdAt: now,
-    updatedAt: now,
-    answers: [],
+    createdAt: typeof source?.createdAt === 'number' ? source.createdAt : now,
+    updatedAt: typeof source?.updatedAt === 'number' ? source.updatedAt : now,
+    answers: source?.answers ?? [],
   })!;
+}
+
+/**
+ * v1/v2 允许在同一会话内直接切换 mode。迁移时按每条回答的实际 mode 拆分，
+ * 防止历史消息在升级后继续串到另一种问答模式。
+ */
+function splitLegacySessions(value: Partial<KnowledgeSession>): KnowledgeSession[] {
+  if (!value || typeof value.id !== 'string' || !value.id) return [];
+  const answers = normalizeAnswers(value.answers);
+  if (!answers.length) {
+    return [normalizeSession({ ...value, mode: value.mode === 'AGENT' ? 'AGENT' : 'MODEL' })]
+      .filter((session): session is KnowledgeSession => session !== null);
+  }
+
+  const groups: Record<RagAnswerMode, KnowledgeAnswer[]> = {
+    MODEL: answers.filter((answer) => answer.mode === 'MODEL'),
+    AGENT: answers.filter((answer) => answer.mode === 'AGENT'),
+  };
+  const presentModes = (['MODEL', 'AGENT'] as const)
+    .filter((mode) => groups[mode].length > 0);
+  return presentModes.map((mode) => {
+    const modeAnswers = groups[mode];
+    const id = presentModes.length === 1 ? value.id! : `${value.id}-${mode}`;
+    const last = modeAnswers[modeAnswers.length - 1];
+    const session = createSession({
+      id,
+      title: modeAnswers[0]?.query || value.title || '新对话',
+      mode,
+      modelRef: mode === 'MODEL'
+        ? (last?.modelRef || value.modelRef || '')
+        : '',
+      agentId: mode === 'AGENT'
+        ? (last?.agentId || value.agentId || '')
+        : '',
+      agentSessionId: mode === 'AGENT' ? (value.agentSessionId || '') : '',
+      createdAt: value.createdAt,
+      updatedAt: value.updatedAt,
+      answers: modeAnswers,
+    });
+    session.title = modeAnswers[0]?.query || value.title || '新对话';
+    return session;
+  });
+}
+
+function stateFromSessions(
+  input: KnowledgeSession[],
+  preferredMode: RagAnswerMode = 'MODEL',
+  preferredIds: Partial<Record<RagAnswerMode, string>> = {},
+): PersistedKnowledgeState {
+  const rows = input
+    .map(normalizeSession)
+    .filter((session): session is KnowledgeSession => session !== null);
+
+  for (const mode of ['MODEL', 'AGENT'] as const) {
+    if (!rows.some((session) => session.mode === mode)) {
+      rows.push(createSession({ mode }));
+    }
+  }
+
+  const sessions = (['MODEL', 'AGENT'] as const)
+    .flatMap((mode) => rows
+      .filter((session) => session.mode === mode)
+      .sort((left, right) => right.updatedAt - left.updatedAt)
+      .slice(0, SESSION_LIMIT));
+  const activeSessionIdByMode = {} as Record<RagAnswerMode, string>;
+  for (const mode of ['MODEL', 'AGENT'] as const) {
+    const modeSessions = sessions.filter((session) => session.mode === mode);
+    const preferred = preferredIds[mode] || '';
+    const selected = modeSessions.find((session) => session.id === preferred)
+      ?? modeSessions.find((session) => session.id.startsWith(`${preferred}-`))
+      ?? modeSessions[0];
+    activeSessionIdByMode[mode] = selected?.id || '';
+  }
+  return {
+    version: PERSISTENCE_VERSION,
+    activeMode: preferredMode === 'AGENT' ? 'AGENT' : 'MODEL',
+    activeSessionIdByMode,
+    sessions,
+  };
 }
 
 function readPersistedState(): PersistedKnowledgeState | null {
@@ -120,35 +206,43 @@ function readPersistedState(): PersistedKnowledgeState | null {
     if (parsed.version === 1) {
       const legacy = parsed as unknown as PersistedKnowledgeStateV1;
       const answers = normalizeAnswers(legacy.answers);
-      const migrated = createSession({
+      const migrated = splitLegacySessions({
+        id: 'knowledge-v1',
+        title: answers[0]?.query || '新对话',
         mode: legacy.mode,
         modelRef: legacy.modelRef,
         agentId: legacy.agentId,
+        agentSessionId: legacy.agentSessionId ?? '',
+        answers,
       });
-      migrated.title = answers[0]?.query || '新对话';
-      migrated.agentSessionId = legacy.agentSessionId ?? '';
-      migrated.answers = answers;
-      return {
-        version: PERSISTENCE_VERSION,
-        activeSessionId: migrated.id,
-        sessions: [migrated],
-      };
+      return stateFromSessions(
+        migrated,
+        legacy.mode === 'AGENT' ? 'AGENT' : 'MODEL',
+        { [legacy.mode === 'AGENT' ? 'AGENT' : 'MODEL']: 'knowledge-v1' },
+      );
+    }
+    if (parsed.version === 2) {
+      const legacy = parsed as unknown as PersistedKnowledgeStateV2;
+      if (!Array.isArray(legacy.sessions)) return null;
+      const active = legacy.sessions.find((session) => session?.id === legacy.activeSessionId);
+      const sessions = legacy.sessions.flatMap(splitLegacySessions);
+      if (!sessions.length) return null;
+      const activeMode = active?.mode === 'AGENT' ? 'AGENT' : 'MODEL';
+      return stateFromSessions(
+        sessions,
+        activeMode,
+        { [activeMode]: legacy.activeSessionId },
+      );
     }
     if (parsed.version !== PERSISTENCE_VERSION) return null;
     const current = parsed as unknown as PersistedKnowledgeState;
     if (!Array.isArray(current.sessions)) return null;
-    const sessions = current.sessions
-      .map(normalizeSession)
-      .filter((session): session is KnowledgeSession => session !== null)
-      .slice(-SESSION_LIMIT);
-    if (!sessions.length) return null;
-    return {
-      version: PERSISTENCE_VERSION,
-      activeSessionId: sessions.some((session) => session.id === current.activeSessionId)
-        ? current.activeSessionId
-        : sessions[sessions.length - 1].id,
-      sessions,
-    };
+    if (!current.sessions.length) return null;
+    return stateFromSessions(
+      current.sessions,
+      current.activeMode === 'AGENT' ? 'AGENT' : 'MODEL',
+      current.activeSessionIdByMode,
+    );
   } catch {
     return null;
   }
@@ -181,13 +275,22 @@ const suggestions = [
 ];
 
 const restoredState = readPersistedState();
-const sessions = ref<KnowledgeSession[]>(
-  restoredState?.sessions.length ? restoredState.sessions : [createSession()],
-);
-const activeSessionId = ref(
-  restoredState?.activeSessionId || sessions.value[sessions.value.length - 1].id,
-);
-const draft = ref('');
+const initialState = restoredState ?? stateFromSessions([]);
+const sessions = ref<KnowledgeSession[]>(initialState.sessions);
+const activeMode = ref<RagAnswerMode>(initialState.activeMode);
+const activeSessionIdByMode = ref<Record<RagAnswerMode, string>>({
+  ...initialState.activeSessionIdByMode,
+});
+const draftsByMode = ref<Record<RagAnswerMode, string>>({
+  MODEL: '',
+  AGENT: '',
+});
+const draft = computed({
+  get: () => draftsByMode.value[activeMode.value],
+  set: (value: string) => {
+    draftsByMode.value[activeMode.value] = value;
+  },
+});
 const scroller = ref<HTMLElement | null>(null);
 const copyState = ref('');
 const stickToBottom = ref(true);
@@ -204,23 +307,24 @@ let scrollFrame = 0;
 let activeRequest: AbortController | null = null;
 
 const activeSession = computed(
-  () =>
-    sessions.value.find((session) => session.id === activeSessionId.value)
-    ?? sessions.value[0],
+  () => {
+    const currentModeSessions = sessions.value.filter(
+      (session) => session.mode === activeMode.value,
+    );
+    return currentModeSessions.find(
+      (session) => session.id === activeSessionIdByMode.value[activeMode.value],
+    )
+      ?? currentModeSessions[0];
+  },
 );
 const answers = computed(() => activeSession.value?.answers ?? []);
-const sessionList = computed(
-  () => [...sessions.value].sort((left, right) => right.updatedAt - left.updatedAt),
+const modeSessions = computed(
+  () => sessions.value.filter((session) => session.mode === activeMode.value),
 );
-const mode = computed<RagAnswerMode>({
-  get: () => activeSession.value?.mode ?? 'MODEL',
-  set: (value) => {
-    const session = activeSession.value;
-    if (!session) return;
-    session.mode = value;
-    session.updatedAt = Date.now();
-  },
-});
+const sessionList = computed(
+  () => [...modeSessions.value].sort((left, right) => right.updatedAt - left.updatedAt),
+);
+const mode = computed<RagAnswerMode>(() => activeMode.value);
 const modelRef = computed({
   get: () => activeSession.value?.modelRef ?? '',
   set: (value: string) => {
@@ -291,19 +395,14 @@ watch(
 );
 
 watch(
-  [sessions, activeSessionId],
+  [sessions, activeMode, activeSessionIdByMode],
   () => {
     try {
-      const state: PersistedKnowledgeState = {
-        version: PERSISTENCE_VERSION,
-        activeSessionId: activeSessionId.value,
-        sessions: sessionList.value
-          .slice(0, SESSION_LIMIT)
-          .map((session) => ({
-            ...session,
-            answers: session.answers.slice(-ANSWER_LIMIT),
-          })),
-      };
+      const state = stateFromSessions(
+        sessions.value,
+        activeMode.value,
+        activeSessionIdByMode.value,
+      );
       localStorage.setItem(storageKey(), JSON.stringify(state));
     } catch {
       // 隐私模式或配额不足时仍允许本次页面内继续使用。
@@ -318,12 +417,16 @@ onBeforeUnmount(() => {
   if (scrollFrame) cancelAnimationFrame(scrollFrame);
 });
 
-function updateAnswer(id: string, patch: Partial<KnowledgeAnswer>): void {
-  const session = activeSession.value;
+function updateAnswer(
+  sessionId: string,
+  answerId: string,
+  patch: Partial<KnowledgeAnswer>,
+): void {
+  const session = sessions.value.find((item) => item.id === sessionId);
   if (!session) return;
-  const index = answers.value.findIndex((item) => item.id === id);
+  const index = session.answers.findIndex((item) => item.id === answerId);
   if (index >= 0) {
-    answers.value[index] = { ...answers.value[index], ...patch };
+    session.answers[index] = { ...session.answers[index], ...patch };
     session.updatedAt = Date.now();
   }
 }
@@ -364,13 +467,15 @@ async function runQuestion(
   if (!cleanQuery) return;
   const session = activeSession.value;
   if (!session) return;
+  if (requestedMode !== session.mode) return;
+  const sessionId = session.id;
 
   let id = existingId;
   if (!id) {
     answerSeq += 1;
     id = `qa-${Date.now()}-${answerSeq}`;
     if (!session.answers.length) session.title = cleanQuery;
-    answers.value.push({
+    session.answers.push({
       id,
       query: cleanQuery,
       mode: requestedMode,
@@ -383,7 +488,7 @@ async function runQuestion(
     });
     session.updatedAt = Date.now();
   } else {
-    updateAnswer(id, {
+    updateAnswer(sessionId, id, {
       mode: requestedMode,
       modelRef: requestedMode === 'MODEL' ? requestedModelRef : '',
       agentId: requestedMode === 'AGENT' ? requestedAgentId : '',
@@ -410,7 +515,7 @@ async function runQuestion(
         : undefined,
       limit: 8,
     }, controller.signal);
-    updateAnswer(id, {
+    updateAnswer(sessionId, id, {
       status: 'success',
       response,
       error: '',
@@ -421,14 +526,14 @@ async function runQuestion(
     }
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {
-      updateAnswer(id, {
+      updateAnswer(sessionId, id, {
         status: 'cancelled',
         response: null,
         error: '',
       });
       return;
     }
-    updateAnswer(id, {
+    updateAnswer(sessionId, id, {
       status: 'error',
       response: null,
       error: error instanceof Error ? error.message : String(error),
@@ -438,7 +543,12 @@ async function runQuestion(
       activeRequest = null;
       stopping.value = false;
     }
-    await nextTick(scheduleFollowBottom);
+    if (
+      activeMode.value === requestedMode
+      && activeSessionIdByMode.value[requestedMode] === sessionId
+    ) {
+      await nextTick(scheduleFollowBottom);
+    }
   }
 }
 
@@ -481,7 +591,7 @@ function newConversation(): void {
     agentId: agentId.value,
   });
   sessions.value.push(session);
-  activeSessionId.value = session.id;
+  activeSessionIdByMode.value[mode.value] = session.id;
   draft.value = '';
   stickToBottom.value = true;
   citationDrawerOpen.value = false;
@@ -489,11 +599,30 @@ function newConversation(): void {
 }
 
 function switchSession(sessionId: string): void {
-  if (busy.value || sessionId === activeSessionId.value) return;
+  if (busy.value || sessionId === activeSessionIdByMode.value[activeMode.value]) return;
   const session = sessions.value.find((item) => item.id === sessionId);
-  if (!session) return;
-  activeSessionId.value = session.id;
+  if (!session || session.mode !== activeMode.value) return;
+  activeSessionIdByMode.value[activeMode.value] = session.id;
   draft.value = '';
+  stickToBottom.value = true;
+  citationDrawerOpen.value = false;
+  sourceDialogOpen.value = false;
+  void nextTick(followBottom);
+}
+
+function switchMode(next: RagAnswerMode): void {
+  if (next === activeMode.value) return;
+  // 模式是上下文边界：切换时中止旧请求，响应仍会写回它原来的会话。
+  activeRequest?.abort();
+  activeMode.value = next;
+  const selected = sessions.value.find((session) =>
+    session.mode === next
+    && session.id === activeSessionIdByMode.value[next]);
+  if (!selected) {
+    activeSessionIdByMode.value[next] = sessions.value.find(
+      (session) => session.mode === next,
+    )?.id ?? '';
+  }
   stickToBottom.value = true;
   citationDrawerOpen.value = false;
   sourceDialogOpen.value = false;
@@ -594,7 +723,7 @@ async function copyWithFallback(text: string): Promise<void> {
               class="mode-choice"
               :class="{ on: mode === item.value }"
               :aria-pressed="mode === item.value"
-              @click="mode = item.value"
+              @click="switchMode(item.value)"
             >
               {{ item.label }}
             </button>
@@ -667,8 +796,8 @@ async function copyWithFallback(text: string): Promise<void> {
 
         <section class="history" aria-label="历史会话">
           <header class="history__hd">
-            <b>历史会话</b>
-            <span>{{ sessions.length }}</span>
+            <b>{{ currentMode.label }}历史</b>
+            <span>{{ sessionList.length }}</span>
           </header>
           <div class="history__list">
             <button
@@ -676,7 +805,7 @@ async function copyWithFallback(text: string): Promise<void> {
               :key="session.id"
               type="button"
               class="history-item"
-              :class="{ on: session.id === activeSessionId }"
+              :class="{ on: session.id === activeSessionIdByMode[activeMode] }"
               :disabled="busy"
               :title="session.title"
               @click="switchSession(session.id)"

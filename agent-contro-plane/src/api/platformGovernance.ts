@@ -147,7 +147,7 @@ async function parseIamResponse<T>(response: Response): Promise<T> {
     throw new ApiError('IAM 接口返回了 HTML 页面，请检查 /iam 开发代理', response.status);
   }
   if (!response.ok) {
-    throw new ApiError(readError(text) ?? `请求失败 (${response.status})`, response.status);
+    throw new ApiError(readError(text) ?? statusFallback(response.status), response.status);
   }
   let body: R<T>;
   try {
@@ -159,6 +159,12 @@ async function parseIamResponse<T>(response: Response): Promise<T> {
     throw new ApiError(body.msg || `请求失败 (code=${body.code})`, response.status);
   }
   return body.data;
+}
+
+function statusFallback(status: number): string {
+  if (status === 401) return '未登录或登录已过期，请重新登录';
+  if (status === 403) return '无权限执行该操作';
+  return `请求失败 (${status})`;
 }
 
 function readError(text: string): string | null {

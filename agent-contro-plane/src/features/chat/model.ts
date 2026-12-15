@@ -47,6 +47,18 @@ export interface ToolConfirmationDecision {
   applyToolRule?: boolean;
 }
 
+export type ChatAttachmentType = 'IMAGE' | 'DOCUMENT';
+
+/** 随用户消息提交的图片或文档；data 为不含 data: 前缀的 Base64。 */
+export interface ChatAttachment {
+  id: string;
+  type: ChatAttachmentType;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  data: string;
+}
+
 /** 一轮对话里的一条消息。assistant 那条是「边收边长」的，所以带状态。 */
 export interface ChatTurn {
   id: string;
@@ -89,6 +101,8 @@ export interface ChatTurn {
   error: string;
   /** 当前待确认批次；确认提交或恢复后清空。 */
   confirmation?: ChatConfirmation | null;
+  /** 用户消息附带的图片和文档；助手消息为空。 */
+  attachments?: ChatAttachment[];
 }
 
 const FRAME_TYPES: readonly string[] = [

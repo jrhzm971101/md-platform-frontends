@@ -235,5 +235,11 @@ export async function readApiError(response: Response): Promise<string> {
       if (text.length < 400) return text;
     }
   }
-  return `请求失败 (${response.status})`;
+  return statusFallback(response.status);
+}
+
+function statusFallback(status: number): string {
+  if (status === 401) return '未登录或登录已过期，请重新登录';
+  if (status === 403) return '无权限执行该操作';
+  return `请求失败 (${status})`;
 }

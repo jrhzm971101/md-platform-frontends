@@ -14,6 +14,7 @@ import { apiJson, apiResponse, buildUrl } from '@/lib/apiClient';
 import type { AgentOption } from '@/api/controlplane/types';
 import {
   isChatFrameType,
+  type ChatAttachment,
   type ChatFrame,
   type ToolConfirmationDecision,
 } from './model';
@@ -96,6 +97,7 @@ export function decodeChatFrame(raw: RawSseFrame): ChatFrame | null {
 export async function streamChat(
   agentId: string,
   message: string,
+  attachments: ChatAttachment[],
   sessionId: string,
   userId: string,
   onFrame: (frame: ChatFrame) => void,
@@ -105,6 +107,16 @@ export async function streamChat(
     `/api/agents/${encodeURIComponent(agentId)}/chat`,
     {
       message,
+      ...(attachments.length ? {
+        parts: attachments.map((attachment) => ({
+          id: attachment.id,
+          type: attachment.type,
+          name: attachment.name,
+          mimeType: attachment.mimeType,
+          data: attachment.data,
+          sizeBytes: attachment.sizeBytes,
+        })),
+      } : {}),
       ...(sessionId ? { sessionId } : {}),
       ...(userId ? { userId } : {}),
     },

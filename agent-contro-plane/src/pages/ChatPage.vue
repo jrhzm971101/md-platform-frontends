@@ -22,7 +22,12 @@ import { queryKeys } from '@/lib/queryKeys';
 import { formatDateTime } from '@/lib/format';
 import { fetchChatAgents } from '@/features/chat/api';
 import { useChat } from '@/features/chat/useChat';
-import type { ChatTurn, ToolConfirmationDecision } from '@/features/chat/model';
+import type {
+  ChatAttachment,
+  ChatAttachmentType,
+  ChatTurn,
+  ToolConfirmationDecision,
+} from '@/features/chat/model';
 import ChatComposer from '@/components/ChatComposer.vue';
 import ChatMarkdown from '@/components/ChatMarkdown.vue';
 import ChatSessionList from '@/components/ChatSessionList.vue';
@@ -52,6 +57,9 @@ const {
 } = useChat(() => agentId.value);
 
 const draft = ref('');
+const pendingAttachments = ref<ChatAttachment[]>([]);
+const preparingAttachments = ref(false);
+const attachmentError = ref('');
 const scroller = ref<HTMLElement | null>(null);
 const copyFeedback = ref<{ id: string; ok: boolean } | null>(null);
 let copyFeedbackTimer = 0;
@@ -68,12 +76,127 @@ const agentList = computed(() => agents.value ?? []);
 const hasThread = computed(() => turns.value.length > 0 || Boolean(sessionId.value));
 
 const canSend = computed(() =>
-  Boolean(draft.value.trim())
+  (Boolean(draft.value.trim()) || pendingAttachments.value.length > 0)
     && !sending.value
+    && !preparingAttachments.value
     && !loadingHistory.value
     && !pendingConfirmation.value
     && Boolean(agentId.value),
 );
+
+const MAX_ATTACHMENTS = 8;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
+const MAX_TOTAL_ATTACHMENT_BYTES = 30 * 1024 * 1024;
+const DOCUMENT_EXTENSIONS = new Set([
+  'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx',
+  'txt', 'md', 'csv', 'json', 'yaml', 'yml',
+]);
+const MIME_BY_EXTENSION: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  txt: 'text/plain',
+  md: 'text/markdown',
+  csv: 'text/csv',
+  json: 'application/json',
+  yaml: 'text/yaml',
+  yml: 'text/yaml',
+};
+
+function fileExtension(name: string): string {
+  const dot = name.lastIndexOf('.');
+  return dot < 0 ? '' : name.slice(dot + 1).toLowerCase();
+}
+
+function attachmentType(file: File, mimeType: string): ChatAttachmentType | null {
+  if (mimeType.startsWith('image/')) return 'IMAGE';
+  return DOCUMENT_EXTENSIONS.has(fileExtension(file.name)) ? 'DOCUMENT' : null;
+}
+
+function readFileBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const comma = result.indexOf(',');
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('读取文件失败'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function addFiles(files: File[]): Promise<void> {
+  if (sending.value || preparingAttachments.value) return;
+  attachmentError.value = '';
+  preparingAttachments.value = true;
+  try {
+    for (const file of files) {
+      if (pendingAttachments.value.length >= MAX_ATTACHMENTS) {
+        attachmentError.value = `最多添加 ${MAX_ATTACHMENTS} 个附件`;
+        break;
+      }
+      const mimeType = file.type
+        || MIME_BY_EXTENSION[fileExtension(file.name)]
+        || '';
+      const type = attachmentType(file, mimeType);
+      if (!type) {
+        attachmentError.value = `不支持的文件类型：${file.name}`;
+        continue;
+      }
+      const limit = type === 'IMAGE' ? MAX_IMAGE_BYTES : MAX_DOCUMENT_BYTES;
+      if (file.size > limit) {
+        attachmentError.value = `${file.name} 超过 ${limit / 1024 / 1024}MB`;
+        continue;
+      }
+      const currentTotal = pendingAttachments.value.reduce(
+        (sum, item) => sum + item.sizeBytes,
+        0,
+      );
+      if (currentTotal + file.size > MAX_TOTAL_ATTACHMENT_BYTES) {
+        attachmentError.value = '附件总大小不能超过 30MB';
+        break;
+      }
+      pendingAttachments.value.push({
+        id: crypto.randomUUID?.() ?? `att-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+        type,
+        name: file.name,
+        mimeType,
+        sizeBytes: file.size,
+        data: await readFileBase64(file),
+      });
+    }
+  } catch (error) {
+    attachmentError.value = error instanceof Error ? error.message : '读取附件失败';
+  } finally {
+    preparingAttachments.value = false;
+  }
+}
+
+function removeAttachment(id: string): void {
+  pendingAttachments.value = pendingAttachments.value.filter((item) => item.id !== id);
+  attachmentError.value = '';
+}
+
+function attachmentHref(attachment: ChatAttachment): string {
+  return `data:${attachment.mimeType};base64,${attachment.data}`;
+}
+
+watch(agentId, () => {
+  pendingAttachments.value = [];
+  preparingAttachments.value = false;
+  attachmentError.value = '';
+});
 const stopping = computed(() => lastTurn.value?.status === 'stopping');
 
 type ConfirmationChoice = 'allow' | 'allow_tool' | 'deny';
@@ -283,18 +406,24 @@ onBeforeUnmount(() => {
 async function submit(): Promise<void> {
   if (!canSend.value) return;
   const content = draft.value.trim();
+  const attachments = [...pendingAttachments.value];
   // 先清空再 await：发送过程中接着打字不会被后面的赋值覆盖
   draft.value = '';
+  pendingAttachments.value = [];
+  attachmentError.value = '';
   followBottom();
-  await send(content);
+  await send(content, attachments);
 }
 
 /** 点建议卡片 = 直接发出去，少一步「复制到输入框再按回车」。 */
 async function useSuggestion(text: string): Promise<void> {
   if (!agentId.value || sending.value) return;
+  const attachments = [...pendingAttachments.value];
   draft.value = '';
+  pendingAttachments.value = [];
+  attachmentError.value = '';
   followBottom();
-  await send(text);
+  await send(text, attachments);
 }
 
 /** 写入剪贴板：优先用 Clipboard API，非安全上下文回退到隐藏 textarea。 */
@@ -466,9 +595,14 @@ function idleHint(turn: ChatTurn): string {
             :sending="sending"
             :stopping="stopping"
             :sendable="canSend"
+            :attachments="pendingAttachments"
+            :preparing="preparingAttachments"
+            @add-files="addFiles"
+            @remove-attachment="removeAttachment"
             @submit="submit"
             @stop="stop"
           />
+          <p v-if="attachmentError" class="foot__err">{{ attachmentError }}</p>
 
           <div class="tips">
             <button
@@ -519,6 +653,30 @@ function idleHint(turn: ChatTurn): string {
                     思考过程
                   </button>
                   <p v-show="turn.thinkingOpen" class="think__bd">{{ turn.thinking }}</p>
+                </div>
+
+                <div v-if="turn.attachments?.length" class="bub__attachments">
+                  <template v-for="attachment in turn.attachments" :key="attachment.id">
+                    <a
+                      v-if="attachment.type === 'IMAGE'"
+                      class="bub__image"
+                      :href="attachmentHref(attachment)"
+                      target="_blank"
+                      rel="noopener"
+                    >
+                      <img :src="attachmentHref(attachment)" :alt="attachment.name" />
+                      <span>{{ attachment.name }}</span>
+                    </a>
+                    <a
+                      v-else
+                      class="bub__document"
+                      :href="attachmentHref(attachment)"
+                      :download="attachment.name"
+                    >
+                      <span class="bub__document-badge">DOC</span>
+                      <span>{{ attachment.name }}</span>
+                    </a>
+                  </template>
                 </div>
 
                 <!--
@@ -580,11 +738,17 @@ function idleHint(turn: ChatTurn): string {
               :sending="sending"
               :stopping="stopping"
               :sendable="canSend"
+              :attachments="pendingAttachments"
+              :preparing="preparingAttachments"
+              @add-files="addFiles"
+              @remove-attachment="removeAttachment"
               @submit="submit"
               @stop="stop"
             />
           </div>
-          <p v-if="loadError || chatError" class="foot__err">{{ loadError || chatError }}</p>
+          <p v-if="attachmentError || loadError || chatError" class="foot__err">
+            {{ attachmentError || loadError || chatError }}
+          </p>
         </footer>
       </template>
       </div>
@@ -1106,6 +1270,59 @@ function idleHint(turn: ChatTurn): string {
     pointer-events: auto;
     transform: none;
   }
+}
+.bub__attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.bub__image,
+.bub__document {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 260px;
+  padding: 6px 8px;
+  border: 1px solid var(--bd-soft);
+  border-radius: var(--r-sm);
+  background: var(--panel-soft);
+  color: var(--t1);
+  font-size: 12px;
+  text-decoration: none;
+}
+.bub__image {
+  flex-wrap: wrap;
+}
+.bub__image img {
+  width: 100%;
+  max-height: 180px;
+  border-radius: 5px;
+  object-fit: contain;
+  background: var(--panel-sunken);
+}
+.bub__image span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bub__document span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bub__document-badge {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 5px;
+  background: var(--panel-sunken);
+  color: var(--t3);
+  font: 9px/1 var(--mono);
 }
 .bub__text {
   margin: 0;

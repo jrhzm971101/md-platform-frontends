@@ -44,6 +44,7 @@ vi.mock('./api', () => ({
   streamChat: (
     _agentId: string,
     _message: string,
+    _attachments: unknown[],
     _sessionId: string,
     userId: string,
     onFrame: (frame: unknown) => void,

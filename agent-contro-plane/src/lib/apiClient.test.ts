@@ -8,7 +8,7 @@
  * 不依赖环境变量，也就不会被 .env.local 怎么写影响。
  */
 import { describe, expect, it } from 'vitest';
-import { API_BASE, buildUrl, withApiBase } from './apiClient';
+import { API_BASE, buildUrl, readApiError, withApiBase } from './apiClient';
 
 describe('withApiBase', () => {
   it('前缀为空时原样返回（本地独立跑后端的形态）', () => {
@@ -73,5 +73,17 @@ describe('API_BASE', () => {
     // 这条守住"契约测试与 .env.local 解耦"这件事：如果哪天护栏被删掉，
     // 而本机 .env.local 恰好设了前缀，这条会先红，而不是让几十条路径断言一起红。
     expect(API_BASE).toBe('');
+  });
+});
+
+describe('权限错误兜底文案', () => {
+  it('403 且响应体为空时提示无权限而不是系统错误', async () => {
+    await expect(readApiError(new Response(null, { status: 403 })))
+      .resolves.toBe('无权限执行该操作');
+  });
+
+  it('401 且响应体为空时提示重新登录', async () => {
+    await expect(readApiError(new Response(null, { status: 401 })))
+      .resolves.toBe('未登录或登录已过期，请重新登录');
   });
 });

@@ -15,6 +15,7 @@ vi.mock('@/lib/apiClient', () => ({
   })),
 }));
 
+import { apiResponse } from '@/lib/apiClient';
 import { streamChat } from './api';
 
 describe('streamChat', () => {
@@ -34,6 +35,7 @@ describe('streamChat', () => {
     await streamChat(
       'demo',
       'hello',
+      [],
       'session',
       'admin',
       (frame) => frames.push(frame.type),
@@ -41,5 +43,53 @@ describe('streamChat', () => {
 
     expect(frames).toEqual(['done']);
     expect(streamHarness.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('文本、多个图片和文档一起编码到 parts', async () => {
+    const encoder = new TextEncoder();
+    streamHarness.read.mockReset();
+    streamHarness.read.mockResolvedValueOnce({
+      done: false,
+      value: encoder.encode('data: {"type":"done","data":{"status":"DONE"}}\n\n'),
+    });
+
+    await streamChat(
+      'demo',
+      '分析这些附件',
+      [
+        {
+          id: 'image-1', type: 'IMAGE', name: 'a.png', mimeType: 'image/png',
+          sizeBytes: 3, data: 'AAAA',
+        },
+        {
+          id: 'image-2', type: 'IMAGE', name: 'b.jpg', mimeType: 'image/jpeg',
+          sizeBytes: 3, data: 'BBBB',
+        },
+        {
+          id: 'doc-1', type: 'DOCUMENT', name: 'a.pdf', mimeType: 'application/pdf',
+          sizeBytes: 3, data: 'BBBB',
+        },
+        {
+          id: 'doc-2', type: 'DOCUMENT', name: 'b.txt', mimeType: 'text/plain',
+          sizeBytes: 3, data: 'CCCC',
+        },
+      ],
+      'session',
+      'admin',
+      () => undefined,
+    );
+
+    const init = vi.mocked(apiResponse).mock.calls.at(-1)?.[1];
+    const body = JSON.parse(String(init?.body)) as {
+      message: string;
+      parts: Array<{ type: string; name: string }>;
+    };
+    expect(body.message).toBe('分析这些附件');
+    expect(body.parts.map((part) => [part.type, part.name])).toEqual([
+      ['IMAGE', 'a.png'],
+      ['IMAGE', 'b.jpg'],
+      ['DOCUMENT', 'a.pdf'],
+      ['DOCUMENT', 'b.txt'],
+    ]);
   });
 });

@@ -16,9 +16,16 @@ vi.mock('@/lib/apiClient', () => ({
 }));
 
 import { apiResponse } from '@/lib/apiClient';
-import { streamChat } from './api';
+import { fileNameFromDisposition, streamChat } from './api';
 
 describe('streamChat', () => {
+  it('优先解析 RFC 5987 中文文件名', () => {
+    expect(fileNameFromDisposition(
+      `attachment; filename="fallback.csv"; filename*=UTF-8''%E6%B8%85%E5%8D%95.csv`,
+      'default.csv',
+    )).toBe('清单.csv');
+  });
+
   it('收到 done 后立即结束读取，不等待 SSE 连接关闭', async () => {
     const encoder = new TextEncoder();
     streamHarness.cancel.mockClear();

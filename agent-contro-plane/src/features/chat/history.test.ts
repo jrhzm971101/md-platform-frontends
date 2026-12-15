@@ -11,6 +11,7 @@
 import { describe, expect, it } from 'vitest';
 import { toChatTurns } from './history';
 import type { StateMessage } from '@/api/state';
+import type { ChatArtifact } from './model';
 
 /** 只写关心的字段，其余按"框架给出的空值"补上。 */
 function msg(partial: Partial<StateMessage>): StateMessage {
@@ -96,5 +97,26 @@ describe('会话消息 → 对话轮次', () => {
      * 点进一条不相干的链路。
      */
     expect(turns.every((t) => t.runId === '')).toBe(true);
+  });
+
+  it('按服务端 turnId 把文件恢复到该 Turn 最后一条 Assistant 消息', () => {
+    const artifact: ChatArtifact = {
+      artifactId: 'art-1',
+      turnId: 'turn-1',
+      fileName: '清单.csv',
+      mimeType: 'text/csv; charset=utf-8',
+      sizeBytes: 120,
+      sha256: 'abc',
+      status: 'READY',
+      downloadUrl: '/api/agents/demo/chat/artifacts/art-1/download',
+    };
+    const turns = toChatTurns([
+      msg({ role: 'USER', text: '导出', turnId: 'turn-1' }),
+      msg({ role: 'ASSISTANT', text: '', tools: ['artifact-export-csv'], turnId: 'turn-1' }),
+      msg({ role: 'ASSISTANT', text: '已生成', turnId: 'turn-1' }),
+    ], [artifact]);
+
+    expect(turns[1].artifacts).toBeUndefined();
+    expect(turns[2].artifacts).toEqual([artifact]);
   });
 });

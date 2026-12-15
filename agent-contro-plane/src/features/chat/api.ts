@@ -15,6 +15,7 @@ import type { AgentOption } from '@/api/controlplane/types';
 import {
   isChatFrameType,
   type ChatAttachment,
+  type ChatArtifact,
   type ChatFrame,
   type ToolConfirmationDecision,
 } from './model';
@@ -146,6 +147,99 @@ export async function streamConfirm(
     onFrame,
     signal,
   );
+}
+
+/** 恢复当前会话的平台文件；后端按 JWT/操作者身份校验归属。 */
+export async function fetchChatArtifacts(
+  agentId: string,
+  sessionId: string,
+): Promise<ChatArtifact[]> {
+  const rows = await apiJson<unknown[]>(
+    `/api/agents/${encodeURIComponent(agentId)}/chat/sessions/${encodeURIComponent(sessionId)}/artifacts`,
+  );
+  if (!Array.isArray(rows)) return [];
+  return rows.flatMap((value) => {
+    const item = parseChatArtifact(value);
+    return item ? [item] : [];
+  });
+}
+
+/**
+ * 用当前认证客户端取 Blob 再触发下载。
+ *
+ * 不能用普通 <a href>：原生跳转不会带平台的 Authorization Header，而且下载接口需要
+ * 每次重新校验当前主体。Object URL 用完立即释放，避免长会话泄漏页面内存。
+ */
+export async function downloadChatArtifact(artifact: ChatArtifact): Promise<void> {
+  if (!artifact.downloadUrl || artifact.status !== 'READY') {
+    throw new Error(artifact.status === 'EXPIRED' ? '文件已过期' : '文件不可下载');
+  }
+  const response = await apiResponse(buildUrl(artifact.downloadUrl));
+  const blob = await response.blob();
+  const fileName = fileNameFromDisposition(
+    response.headers.get('Content-Disposition'),
+    artifact.fileName,
+  );
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = fileName;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  } finally {
+    // 部分浏览器在 click 返回后异步启动下载；下一轮事件循环释放 Object URL 更稳，
+    // 同时仍能保证长会话不会累积大量 Blob 引用。
+    globalThis.setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
+  }
+}
+
+export function fileNameFromDisposition(header: string | null, fallback: string): string {
+  if (!header) return fallback;
+  const encoded = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(header)?.[1]?.trim();
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded.replace(/^"|"$/g, ''));
+    } catch {
+      // 非法百分号编码时回落到 ASCII 文件名。
+    }
+  }
+  const plain = /filename\s*=\s*"([^"]+)"/i.exec(header)?.[1];
+  return plain || fallback;
+}
+
+export function parseChatArtifact(value: unknown): ChatArtifact | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const item = value as Record<string, unknown>;
+  const artifactId = text(item.artifactId);
+  const turnId = text(item.turnId);
+  const fileName = text(item.fileName);
+  const mimeType = text(item.mimeType);
+  const sha256 = text(item.sha256);
+  const status = text(item.status);
+  if (!artifactId || !turnId || !fileName || !mimeType
+      || (status !== 'READY' && status !== 'EXPIRED' && status !== 'DELETED')) {
+    return null;
+  }
+  const sizeBytes = typeof item.sizeBytes === 'number' ? item.sizeBytes : 0;
+  const downloadUrl = text(item.downloadUrl);
+  return {
+    artifactId,
+    turnId,
+    fileName,
+    mimeType,
+    sizeBytes,
+    sha256,
+    status,
+    ...(downloadUrl ? { downloadUrl } : {}),
+    expiresAtMs: typeof item.expiresAtMs === 'number' ? item.expiresAtMs : null,
+  };
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : '';
 }
 
 export interface RunExecutionView {

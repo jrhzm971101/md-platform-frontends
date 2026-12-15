@@ -159,6 +159,10 @@ export interface StateMessage {
   tools: string[];
   /** 消息时间戳原样。 */
   timestamp: string;
+  /** 框架状态中的不可变消息 ID；旧数据可能为空。 */
+  messageId?: string;
+  /** 平台稳定 Turn；旧消息没有。 */
+  turnId?: string;
 }
 
 /**

@@ -10,7 +10,7 @@
  * docs/develop/2026-09-21_chat-page-and-sse.md 的缺口表）。
  */
 import { computed, reactive, watch } from 'vue';
-import { cancelChatRun, streamChat, streamConfirm } from './api';
+import { cancelChatRun, parseChatArtifact, streamChat, streamConfirm } from './api';
 import { loadConversation } from './history';
 import { CONSOLE_USER_ID } from './model';
 import { platformGovernanceApi } from '@/api/platformGovernance';
@@ -148,6 +148,8 @@ export function useChat(agentId: () => string) {
         // 会话里有多少轮就有多少个 run。挂到会话上会让历史答案都指向最后一次执行。
         const runId = text(frame.data.runId);
         if (runId && (!preserveRunId || !turn.runId)) turn.runId = runId;
+        const turnId = text(frame.data.turnId);
+        if (turnId && !turn.turnId) turn.turnId = turnId;
         break;
       }
       case 'delta':
@@ -187,6 +189,16 @@ export function useChat(agentId: () => string) {
         turn.status = 'awaiting';
         turn.activity = '等待确认工具调用';
         autoCollapseThinking(turn);
+        break;
+      }
+      case 'artifact': {
+        const artifact = parseChatArtifact(frame.data);
+        if (!artifact || artifact.status !== 'READY') break;
+        if (artifact.turnId && !turn.turnId) turn.turnId = artifact.turnId;
+        const current = turn.artifacts ?? [];
+        if (!current.some((item) => item.artifactId === artifact.artifactId)) {
+          turn.artifacts = [...current, artifact];
+        }
         break;
       }
       case 'done':

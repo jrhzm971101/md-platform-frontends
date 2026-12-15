@@ -16,6 +16,7 @@ export type ChatFrameType =
   | 'thinking'
   | 'tool'
   | 'confirm'
+  | 'artifact'
   | 'done'
   | 'error';
 
@@ -57,6 +58,19 @@ export interface ChatAttachment {
   mimeType: string;
   sizeBytes: number;
   data: string;
+}
+
+/** Assistant 已生成并保存到平台的文件。与用户上传的 ChatAttachment 是两套模型。 */
+export interface ChatArtifact {
+  artifactId: string;
+  turnId: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256: string;
+  status: 'READY' | 'EXPIRED' | 'DELETED';
+  downloadUrl?: string;
+  expiresAtMs?: number | null;
 }
 
 /** 一轮对话里的一条消息。assistant 那条是「边收边长」的，所以带状态。 */
@@ -101,6 +115,10 @@ export interface ChatTurn {
   error: string;
   /** 当前待确认批次；确认提交或恢复后清空。 */
   confirmation?: ChatConfirmation | null;
+  /** 服务端稳定 Turn；旧历史消息可能没有。 */
+  turnId?: string;
+  /** 挂在这条 Assistant 回答下的平台文件。 */
+  artifacts?: ChatArtifact[];
   /** 后台审批等不随当前 SSE 返回的轻量提示，不属于模型正文。 */
   notice?: string;
   /** 用户消息附带的图片和文档；助手消息为空。 */
@@ -108,7 +126,7 @@ export interface ChatTurn {
 }
 
 const FRAME_TYPES: readonly string[] = [
-  'run', 'delta', 'thinking', 'tool', 'confirm', 'done', 'error',
+  'run', 'delta', 'thinking', 'tool', 'confirm', 'artifact', 'done', 'error',
 ];
 
 /** 词表外的帧一律丢弃：前后端版本错位时，宁可少渲染一帧，也不要渲染出乱码。 */

@@ -19,13 +19,14 @@ import { useRoute, useRouter } from 'vue-router';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { Check, CopyDocument } from '@element-plus/icons-vue';
 import { queryKeys } from '@/lib/queryKeys';
-import { formatDateTime } from '@/lib/format';
+import { formatBytes, formatDateTime } from '@/lib/format';
 import { isToolApprover } from '@/lib/auth';
-import { fetchChatAgents } from '@/features/chat/api';
+import { downloadChatArtifact, fetchChatAgents } from '@/features/chat/api';
 import { useChat } from '@/features/chat/useChat';
 import type {
   ChatAttachment,
   ChatAttachmentType,
+  ChatArtifact,
   ChatTurn,
   ToolConfirmationDecision,
 } from '@/features/chat/model';
@@ -61,6 +62,8 @@ const draft = ref('');
 const pendingAttachments = ref<ChatAttachment[]>([]);
 const preparingAttachments = ref(false);
 const attachmentError = ref('');
+const artifactBusy = ref<Record<string, boolean>>({});
+const artifactError = ref<Record<string, string>>({});
 const scroller = ref<HTMLElement | null>(null);
 const copyFeedback = ref<{ id: string; ok: boolean } | null>(null);
 let copyFeedbackTimer = 0;
@@ -191,6 +194,31 @@ function removeAttachment(id: string): void {
 
 function attachmentHref(attachment: ChatAttachment): string {
   return `data:${attachment.mimeType};base64,${attachment.data}`;
+}
+
+async function saveArtifact(artifact: ChatArtifact): Promise<void> {
+  if (artifactBusy.value[artifact.artifactId]) return;
+  artifactBusy.value[artifact.artifactId] = true;
+  artifactError.value[artifact.artifactId] = '';
+  try {
+    await downloadChatArtifact(artifact);
+  } catch (cause) {
+    artifactError.value[artifact.artifactId] =
+      cause instanceof Error ? cause.message : '文件下载失败';
+  } finally {
+    artifactBusy.value[artifact.artifactId] = false;
+  }
+}
+
+function artifactBadge(artifact: ChatArtifact): string {
+  const dot = artifact.fileName.lastIndexOf('.');
+  return dot < 0 ? 'FILE' : artifact.fileName.slice(dot + 1).toUpperCase().slice(0, 4);
+}
+
+function artifactStatus(artifact: ChatArtifact): string {
+  if (artifact.status === 'EXPIRED') return '已过期';
+  if (artifact.status === 'DELETED') return '已删除';
+  return formatBytes(artifact.sizeBytes);
 }
 
 watch(agentId, () => {
@@ -705,6 +733,36 @@ function idleHint(turn: ChatTurn): string {
                   :streaming="turn.status === 'streaming'"
                 />
                 <p v-else-if="turn.text" class="bub__text">{{ turn.text }}</p>
+
+                <div v-if="turn.artifacts?.length" class="artifact-list" aria-label="生成的文件">
+                  <div
+                    v-for="artifact in turn.artifacts"
+                    :key="artifact.artifactId"
+                    class="artifact-card"
+                    :class="{ 'artifact-card--inactive': artifact.status !== 'READY' }"
+                  >
+                    <span class="artifact-card__badge">{{ artifactBadge(artifact) }}</span>
+                    <span class="artifact-card__body">
+                      <strong :title="artifact.fileName">{{ artifact.fileName }}</strong>
+                      <small>{{ artifactStatus(artifact) }}</small>
+                      <small v-if="artifactError[artifact.artifactId]" class="artifact-card__error">
+                        {{ artifactError[artifact.artifactId] }}
+                      </small>
+                    </span>
+                    <button
+                      type="button"
+                      class="artifact-card__action"
+                      :disabled="artifact.status !== 'READY' || artifactBusy[artifact.artifactId]"
+                      @click="saveArtifact(artifact)"
+                    >
+                      {{
+                        artifactBusy[artifact.artifactId]
+                          ? '下载中…'
+                          : artifact.status === 'READY' ? '下载' : '不可下载'
+                      }}
+                    </button>
+                  </div>
+                </div>
 
                 <p v-if="idleHint(turn)" class="bub__act">
                   <span class="bub__dot" />{{ idleHint(turn) }}
@@ -1343,6 +1401,74 @@ function idleHint(turn: ChatTurn): string {
   background: var(--panel-sunken);
   color: var(--t3);
   font: 9px/1 var(--mono);
+}
+.artifact-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.artifact-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: min(100%, 360px);
+  padding: 9px 10px;
+  border: 1px solid var(--bd-soft);
+  border-radius: var(--r-sm);
+  background: var(--panel-soft);
+}
+.artifact-card--inactive {
+  opacity: 0.68;
+}
+.artifact-card__badge {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  border-radius: 7px;
+  background: var(--panel-sunken);
+  color: var(--t2);
+  font: 10px/1 var(--mono);
+}
+.artifact-card__body {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-width: 0;
+}
+.artifact-card__body strong {
+  overflow: hidden;
+  color: var(--t1);
+  font-size: 13px;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.artifact-card__body small {
+  color: var(--t3);
+  font-size: 11px;
+}
+.artifact-card__body .artifact-card__error {
+  color: var(--red);
+}
+.artifact-card__action {
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  border: 1px solid var(--bd-soft);
+  border-radius: var(--r-xs);
+  background: var(--panel);
+  color: var(--t1);
+  font-size: 12px;
+  cursor: pointer;
+}
+.artifact-card__action:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.artifact-card__action:disabled {
+  cursor: default;
+  opacity: 0.55;
 }
 .bub__text {
   margin: 0;

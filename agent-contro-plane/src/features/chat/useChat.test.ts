@@ -64,6 +64,12 @@ vi.mock('@/api/platformGovernance', () => ({
 }));
 
 vi.mock('./api', () => ({
+  parseChatArtifact: (value: unknown) => (
+    typeof value === 'object' && value !== null
+      && typeof (value as Record<string, unknown>).artifactId === 'string'
+      ? value
+      : null
+  ),
   streamChat: (
     _agentId: string,
     _message: string,
@@ -200,6 +206,33 @@ describe('useChat 帧落地', () => {
     expect(chat.sessionId.value).toBe('console-abc');
     expect(chat.userId.value).toBe('console');
     expect(reply(chat).runId).toBe('mub0hii7-psy1xp');
+
+    harness.hold?.();
+    await pending;
+  });
+
+  it('artifact 按 id 去重并挂在当前回答，保留服务端 turnId', async () => {
+    const { chat, pending } = await startTurn(newAgent());
+    await feed(frame('run', {
+      sessionId: 'console-artifact', userId: 'console', runId: 'run-1', turnId: 'turn-1',
+    }));
+    const artifact = {
+      artifactId: 'art-1',
+      turnId: 'turn-1',
+      fileName: '清单.csv',
+      mimeType: 'text/csv; charset=utf-8',
+      sizeBytes: 12,
+      sha256: 'abc',
+      status: 'READY',
+      downloadUrl: '/api/agents/demo/chat/artifacts/art-1/download',
+    };
+    await feed(frame('artifact', artifact));
+    await feed(frame('artifact', artifact));
+
+    const turn = reply(chat);
+    expect(turn.turnId).toBe('turn-1');
+    expect(turn.artifacts).toHaveLength(1);
+    expect(turn.artifacts?.[0].artifactId).toBe('art-1');
 
     harness.hold?.();
     await pending;

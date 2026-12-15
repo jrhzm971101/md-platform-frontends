@@ -27,7 +27,8 @@
  * {@link resolveStateTable} 上。
  */
 import { fetchStateMessages, fetchStateTables, type StateMessage } from '@/api/state';
-import type { ChatTurn } from './model';
+import { fetchChatArtifacts } from './api';
+import type { ChatArtifact, ChatTurn } from './model';
 
 /** 一个 agent 的状态表名 → 表名（null 表示它没有状态表）。 */
 let tableByAgent: Map<string, string> | null = null;
@@ -74,8 +75,12 @@ export async function loadConversation(
   if (!agentId || !userId || !sessionId) return [];
   const table = await resolveStateTable(agentId);
   if (!table) return [];
-  const messages = await fetchStateMessages(table, `${userId}:${sessionId}`);
-  return toChatTurns(messages);
+  const [messages, artifacts] = await Promise.all([
+    fetchStateMessages(table, `${userId}:${sessionId}`),
+    // 文件查询失败不应让整段文字历史消失；文字仍可恢复，下一轮对话仍可继续。
+    fetchChatArtifacts(agentId, sessionId).catch(() => []),
+  ]);
+  return toChatTurns(messages, artifacts);
 }
 
 /**
@@ -94,7 +99,10 @@ export async function loadConversation(
  * 新对话的 id 由 useChat 的计数器发（u-N / a-N），两者都只是 v-for 的 key，
  * 只要**同一次列表里唯一**即可。历史轮次整批替换 turns，所以从头编号不会撞。
  */
-export function toChatTurns(messages: StateMessage[]): ChatTurn[] {
+export function toChatTurns(
+  messages: StateMessage[],
+  artifacts: ChatArtifact[] = [],
+): ChatTurn[] {
   const turns: ChatTurn[] = [];
   for (const message of messages) {
     const role = (message.role || '').toUpperCase();
@@ -110,6 +118,7 @@ export function toChatTurns(messages: StateMessage[]): ChatTurn[] {
         thinkingTouched: true,
         activity: '',
         runId: '',
+        ...(message.turnId ? { turnId: message.turnId } : {}),
         status: 'done',
         error: '',
       });
@@ -134,9 +143,25 @@ export function toChatTurns(messages: StateMessage[]): ChatTurn[] {
       // 消息未必等于一次提问（一次提问里模型可能分多条消息、还夹着工具调用）。
       // 硬塞一个坐标比留空更糟 —— 点进去会是一条不相干的链路。
       runId: '',
+      ...(message.turnId ? { turnId: message.turnId } : {}),
       status: 'done',
       error: '',
     });
+  }
+  const byTurn = new Map<string, ChatArtifact[]>();
+  for (const artifact of artifacts) {
+    const group = byTurn.get(artifact.turnId) ?? [];
+    group.push(artifact);
+    byTurn.set(artifact.turnId, group);
+  }
+  for (const [turnId, files] of byTurn) {
+    // 工具调用可能让一个 Turn 落多条 Assistant 消息；文件挂到最后一条完整回答。
+    for (let i = turns.length - 1; i >= 0; i -= 1) {
+      if (turns[i].role === 'assistant' && turns[i].turnId === turnId) {
+        turns[i].artifacts = files;
+        break;
+      }
+    }
   }
   return turns;
 }

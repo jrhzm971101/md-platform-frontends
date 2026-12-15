@@ -1835,6 +1835,20 @@ const pageOf = <T>(items: readonly T[]) => ({
   size: 10,
 });
 
+const EVALUATION_SUITE = {
+  suiteId: 'es-smoke',
+  suiteKey: 'release-regression',
+  name: '发布回归评测集',
+  description: '启动评测时应支持选择评测集',
+  version: 2,
+  enabled: true,
+  caseIds: ['ec-1', 'ec-2'],
+  createdAtMs: 1_790_000_000_000,
+  updatedAtMs: 1_790_000_000_000,
+  createdBy: 'admin',
+  updatedBy: 'admin',
+};
+
 const RAG_STATS: RagModuleStats = {
   indexName: 'doc_vector',
   documentCount: 1,
@@ -2024,7 +2038,7 @@ const RESPONSES: Record<string, unknown> = {
   '/api/sessions/detail': SESSION_DETAIL,
   '/api/evaluations/cases': pageOf([]),
   '/api/evaluations/runs': pageOf([]),
-  '/api/evaluations/suites': pageOf([]),
+  '/api/evaluations/suites': pageOf([EVALUATION_SUITE]),
   '/api/rag/stats': RAG_STATS,
   '/api/rag/wiki/status': RAG_WIKI_STATUS,
   '/api/rag/documents': RAG_DOCUMENTS,
@@ -4390,6 +4404,50 @@ describe('知识问答历史会话', () => {
       expect(saved.version).toBe(3);
       expect(saved.sessions.filter((session) => session.mode === 'MODEL')).toHaveLength(1);
       expect(saved.sessions.filter((session) => session.mode === 'AGENT')).toHaveLength(1);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+});
+
+describe('评测启动入口', () => {
+  beforeEach(() => {
+    installFetchStub();
+    warnSpy = spyOnWarnings();
+  });
+
+  afterEach(() => {
+    verifyNoUnresolvedComponents(warnSpy);
+    vi.unstubAllGlobals();
+  });
+
+  it('可以切换为按评测集启动，并展示评测集版本和案例数', async () => {
+    const wrapper = await mountRoute('/evaluations');
+    try {
+      const opener = wrapper.findAll('button')
+        .find((button) => button.text() === '开始评测');
+      expect(opener).toBeTruthy();
+      await opener!.trigger('click');
+      await flushPromises();
+
+      const drawer = wrapper.findAll('.el-drawer')
+        .find((item) => item.text().includes('运行范围'));
+      expect(drawer).toBeTruthy();
+      expect(drawer!.text()).toContain('单个 / 多个案例');
+
+      const suiteMode = drawer!.findAll('.el-radio-button')
+        .find((item) => item.text().includes('评测集'));
+      expect(suiteMode).toBeTruthy();
+      await suiteMode!.find('input').setValue(true);
+      await flushPromises();
+
+      expect(drawer!.text()).toContain('评测集运行使用每个案例自己的执行目标');
+      const suiteSelect = drawer!.findAll('.el-form-item')
+        .find((item) => item.text().includes('选择评测集'));
+      expect(suiteSelect).toBeTruthy();
+      await suiteSelect!.find('.el-select__wrapper').trigger('click');
+      await settle();
+      expect(document.body.textContent).toContain('发布回归评测集 · v2 · 2 个案例');
     } finally {
       wrapper.unmount();
     }

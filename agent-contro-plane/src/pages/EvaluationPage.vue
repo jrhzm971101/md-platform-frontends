@@ -54,6 +54,7 @@ import {
   type EvaluationTargetType,
   type ExpectedFieldDefinition,
 } from '@/features/evaluation/schema';
+import { buildEvaluationRunRequest } from '@/features/evaluation/runRequest';
 
 const router = useRouter();
 const queryClient = useQueryClient();
@@ -117,6 +118,11 @@ const suitesQuery = useQuery({
   }),
 });
 
+const allSuitesQuery = useQuery({
+  queryKey: ['evaluation-suites-all'],
+  queryFn: () => listEvaluationSuites({ page: 1, size: 100 }),
+});
+
 const agentsQuery = useQuery({
   queryKey: ['evaluation-agent-options'],
   queryFn: listAgents,
@@ -136,6 +142,7 @@ const cases = computed(() => caseQuery.data.value?.items ?? []);
 const allCases = computed(() => allCasesQuery.data.value?.items ?? []);
 const runs = computed(() => runsQuery.data.value?.items ?? []);
 const suites = computed(() => suitesQuery.data.value?.items ?? []);
+const allSuites = computed(() => allSuitesQuery.data.value?.items ?? []);
 const runOptions = computed(() => runOptionsQuery.data.value?.items ?? []);
 const completedRuns = computed(() =>
   runOptions.value.filter((item) => item.status === 'SUCCEEDED'),
@@ -686,6 +693,7 @@ const suiteForm = reactive({
 
 function invalidateSuites() {
   void queryClient.invalidateQueries({ queryKey: ['evaluation-suites'] });
+  void queryClient.invalidateQueries({ queryKey: ['evaluation-suites-all'] });
 }
 
 function openCreateSuite() {
@@ -769,6 +777,8 @@ function suiteCaseLabel(caseId: string): string {
 const runDrawer = ref(false);
 const runForm = reactive({
   name: '',
+  scope: 'cases' as 'cases' | 'suite',
+  suiteId: '',
   caseIds: [] as string[],
   agentId: '',
   modelRef: '',
@@ -776,10 +786,16 @@ const runForm = reactive({
   judgeModelRef: '',
   baselineRunId: '',
 });
-const canStartRun = computed(() => runForm.caseIds.length > 0);
+const canStartRun = computed(() =>
+  runForm.scope === 'suite'
+    ? Boolean(runForm.suiteId)
+    : runForm.caseIds.length > 0,
+);
 
 function openRunDrawer() {
   runForm.name = '';
+  runForm.scope = 'cases';
+  runForm.suiteId = '';
   runForm.caseIds = allCases.value.filter((item) => item.enabled).map((item) => item.caseId);
   runForm.agentId = '';
   runForm.modelRef = '';
@@ -790,22 +806,7 @@ function openRunDrawer() {
 }
 
 const runMutation = useMutation({
-  mutationFn: () => {
-    if (!runForm.caseIds.length) {
-      throw new Error('请选择至少一个评测案例');
-    }
-    const target: Record<string, unknown> = {};
-    if (runForm.agentId) target.agentId = runForm.agentId;
-    if (runForm.modelRef) target.modelRef = runForm.modelRef;
-    if (runForm.limit > 0) target.limit = runForm.limit;
-    return createEvaluationRun({
-      name: runForm.name.trim() || undefined,
-      caseIds: runForm.caseIds,
-      target,
-      judgeModelRef: runForm.judgeModelRef || null,
-      baselineRunId: runForm.baselineRunId || null,
-    });
-  },
+  mutationFn: () => createEvaluationRun(buildEvaluationRunRequest(runForm)),
   onSuccess: (run) => {
     runDrawer.value = false;
     void queryClient.invalidateQueries({ queryKey: ['evaluation-runs'] });
@@ -1511,33 +1512,62 @@ function durationDelta(value: number): string {
       <section class="run-section">
         <header>
           <h3>运行范围</h3>
-          <p>命名本次运行，并选择需要执行的启用案例。</p>
+          <p>选择直接评测案例，或者直接运行一个已保存的评测集。</p>
         </header>
         <el-form-item label="运行名称（可选）">
           <el-input v-model="runForm.name" placeholder="例如：9 月模型效果回归" />
         </el-form-item>
-        <el-form-item label="评测案例" required>
-          <el-select
-            v-model="runForm.caseIds"
-            multiple
-            filterable
-            placeholder="选择评测案例"
-          >
-            <el-option
-              v-for="item in allCases"
-              :key="item.caseId"
-              :label="`${item.dimensions.map(dimensionLabel).join(' / ')} · ${item.name}`"
-              :value="item.caseId"
-              :disabled="!item.enabled"
-            />
-          </el-select>
-          <div class="field-note">
-            已选择 {{ runForm.caseIds.length }} 个案例；停用案例不会参与本次评测。
-          </div>
+        <el-form-item label="评测方式" required>
+          <el-radio-group v-model="runForm.scope">
+            <el-radio-button value="cases">单个 / 多个案例</el-radio-button>
+            <el-radio-button value="suite">评测集</el-radio-button>
+          </el-radio-group>
         </el-form-item>
+        <template v-if="runForm.scope === 'cases'">
+          <el-form-item label="评测案例" required>
+            <el-select
+              v-model="runForm.caseIds"
+              multiple
+              filterable
+              placeholder="选择评测案例"
+            >
+              <el-option
+                v-for="item in allCases"
+                :key="item.caseId"
+                :label="`${item.dimensions.map(dimensionLabel).join(' / ')} · ${item.name}`"
+                :value="item.caseId"
+                :disabled="!item.enabled"
+              />
+            </el-select>
+            <div class="field-note">
+              已选择 {{ runForm.caseIds.length }} 个案例；停用案例不会参与本次评测。
+            </div>
+          </el-form-item>
+        </template>
+        <template v-else>
+          <el-form-item label="评测集" required>
+            <el-select
+              v-model="runForm.suiteId"
+              filterable
+              placeholder="选择评测集"
+              style="width: 100%"
+            >
+              <el-option
+                v-for="item in allSuites"
+                :key="item.suiteId"
+                :label="`${item.name} · v${item.version} · ${item.caseIds.length} 个案例`"
+                :value="item.suiteId"
+                :disabled="!item.enabled"
+              />
+            </el-select>
+            <div class="field-note">
+              将按评测集顺序展开启用案例；停用案例自动跳过，运行时冻结当前版本和案例快照。
+            </div>
+          </el-form-item>
+        </template>
       </section>
 
-      <section class="run-section">
+      <section v-if="runForm.scope === 'cases'" class="run-section">
         <header>
           <h3>执行对象</h3>
           <p>默认使用每个案例自己的目标；这里填写后会覆盖同名字段。</p>
@@ -1569,6 +1599,16 @@ function durationDelta(value: number): string {
           </el-form-item>
         </div>
       </section>
+
+      <el-alert
+        v-if="runForm.scope === 'suite'"
+        class="page-alert"
+        type="info"
+        :closable="false"
+        show-icon
+        title="评测集运行使用每个案例自己的执行目标"
+        description="这里不填写 Run 级目标覆盖；如需统一覆盖目标，请选择单个 / 多个案例方式。"
+      />
 
       <section class="run-section">
         <header>

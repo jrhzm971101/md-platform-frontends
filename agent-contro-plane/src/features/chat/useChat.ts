@@ -13,7 +13,8 @@ import { computed, reactive, watch } from 'vue';
 import { cancelChatRun, streamChat, streamConfirm } from './api';
 import { loadConversation } from './history';
 import { CONSOLE_USER_ID } from './model';
-import { readCurrentUsername } from '@/lib/auth';
+import { platformGovernanceApi } from '@/api/platformGovernance';
+import { isToolApprover, readCurrentUsername } from '@/lib/auth';
 import type {
   ChatConfirmation,
   ChatAttachment,
@@ -341,6 +342,59 @@ export function useChat(agentId: () => string) {
     }
   }
 
+  /**
+   * 管理员在当前聊天页直接处理 ADMIN 工单。
+   *
+   * <p>这里调用审批中心的提交接口。服务端落库后立即返回，Agent 在后台继续执行；
+   * 页面不读取恢复 SSE，也不等待整个回答结束。后续完整回答由会话状态持久化，
+   * 重新打开该历史会话即可查看。
+   */
+  async function approveAsAdministrator(
+    decisions: ToolConfirmationDecision[],
+    note = '',
+  ): Promise<string> {
+    const agent = agentId();
+    if (!agent || !decisions.length) return '';
+    if (!isToolApprover()) {
+      throw new Error('当前账号没有工具审批权限，请等待管理员在“工具审批”页面处理');
+    }
+    ensure(agent);
+    const target = store[agent];
+    let reply: ChatTurn | undefined;
+    for (let i = target.turns.length - 1; i >= 0; i -= 1) {
+      const item = target.turns[i];
+      if (item.status === 'awaiting' && item.confirmation?.approvalMode === 'ADMIN') {
+        reply = item;
+        break;
+      }
+    }
+    if (!reply?.confirmation) return '';
+    const confirmation = reply.confirmation;
+    target.error = '';
+    target.sending = true;
+    try {
+      const result = await platformGovernanceApi.decideToolApproval(
+        confirmation.confirmationId,
+        decisions.map((decision) => ({
+          toolCallId: decision.toolCallId,
+          approved: decision.approved,
+          applyToolRule: Boolean(decision.applyToolRule),
+        })),
+        note,
+      );
+      reply.confirmation = null;
+      reply.status = 'done';
+      reply.activity = '';
+      reply.notice = `${result.message || '审批已提交，Agent 将在后台继续执行'}；稍后重新打开此会话可查看完整结果。`;
+      return reply.notice;
+    } catch (cause) {
+      target.error = describe(cause);
+      throw cause;
+    } finally {
+      target.sending = false;
+    }
+  }
+
   /** 停止当前 agent 的回答：先提交服务端取消，等待 SSE 以 CANCELLED 收口。 */
   async function stop(): Promise<void> {
     const agent = agentId();
@@ -471,7 +525,7 @@ export function useChat(agentId: () => string) {
   return {
     turns, sessionId, userId, sending, loadingHistory, error, lastTurn,
     pendingConfirmation,
-    send, confirm, stop, reset, openSession,
+    send, confirm, approveAsAdministrator, stop, reset, openSession,
   };
 }
 

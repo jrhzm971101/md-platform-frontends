@@ -101,6 +101,8 @@ export interface ChatTurn {
   error: string;
   /** 当前待确认批次；确认提交或恢复后清空。 */
   confirmation?: ChatConfirmation | null;
+  /** 后台审批等不随当前 SSE 返回的轻量提示，不属于模型正文。 */
+  notice?: string;
   /** 用户消息附带的图片和文档；助手消息为空。 */
   attachments?: ChatAttachment[];
 }

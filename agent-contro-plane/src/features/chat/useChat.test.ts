@@ -40,6 +40,29 @@ const cancelHarness = vi.hoisted(() => ({
   status: 'CANCEL_REQUESTED',
 }));
 
+const adminApprovalHarness = vi.hoisted(() => ({
+  calls: [] as Array<{ confirmationId: string; decisions: unknown[]; note?: string }>,
+}));
+
+vi.mock('@/api/platformGovernance', () => ({
+  platformGovernanceApi: {
+    decideToolApproval: (
+      confirmationId: string,
+      decisions: unknown[],
+      note?: string,
+    ) => {
+      adminApprovalHarness.calls.push({ confirmationId, decisions, note });
+      return Promise.resolve({
+        confirmationId,
+        status: 'ACCEPTED',
+        decision: 'APPROVED',
+        resumeStatus: 'SCHEDULED',
+        message: '审批已提交，Agent 将在后台继续执行',
+      });
+    },
+  },
+}));
+
 vi.mock('./api', () => ({
   streamChat: (
     _agentId: string,
@@ -314,6 +337,53 @@ describe('useChat 工具确认', () => {
     expect(turn.runId).toBe('initial-run-id');
     expect(turn.text).toBe('执行完成');
     expect(turn.status).toBe('done');
+  });
+
+  it('管理员可在聊天页直接提交 ADMIN 工单，并立即结束当前操作', async () => {
+    const payload = btoa(JSON.stringify({ preferred_username: 'admin', role: 'ADMIN' }))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+    localStorage.setItem('md.token', `header.${payload}.signature`);
+    try {
+      const { chat, pending } = await startTurn(newAgent());
+      await feed(frame('run', {
+        sessionId: 'admin-session', userId: 'admin', runId: 'admin-run',
+      }));
+      await feed(frame('confirm', {
+        confirmationId: 'cfm-admin',
+        replyId: 'reply-admin',
+        approvalMode: 'ADMIN',
+        expiresAtMs: Date.now() + 60_000,
+        tools: [{
+          toolCallId: 'call-admin',
+          name: 'delete_data',
+          input: { table: 'orders' },
+          state: 'ASKING',
+        }],
+      }));
+      await feed(frame('done', { status: 'WAITING' }));
+
+      await chat.approveAsAdministrator(
+        [{ toolCallId: 'call-admin', approved: true }],
+        '管理员确认',
+      );
+
+      const turn = reply(chat);
+      expect(adminApprovalHarness.calls.at(-1)).toEqual({
+        confirmationId: 'cfm-admin',
+        decisions: [{ toolCallId: 'call-admin', approved: true, applyToolRule: false }],
+        note: '管理员确认',
+      });
+      expect(chat.pendingConfirmation.value).toBeNull();
+      expect(turn.status).toBe('done');
+      expect(turn.notice).toContain('后台继续执行');
+      expect(chat.sending.value).toBe(false);
+      harness.hold?.();
+      await pending;
+    } finally {
+      localStorage.removeItem('md.token');
+    }
   });
 });
 

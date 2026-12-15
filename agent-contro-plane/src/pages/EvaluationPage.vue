@@ -14,17 +14,23 @@ import {
   compareEvaluationRuns,
   createEvaluationCase,
   createEvaluationRun,
+  createEvaluationSuite,
   deleteEvaluationCase,
+  deleteEvaluationSuite,
   getEvaluationRun,
   importEvaluationCases,
   listEvaluationCases,
   listEvaluationRuns,
+  listEvaluationSuites,
+  runEvaluationSuite,
   updateEvaluationCase,
+  updateEvaluationSuite,
   type EvaluationCase,
   type EvaluationCaseUpsert,
   type EvaluationCheck,
   type EvaluationComparison,
   type EvaluationDimension,
+  type EvaluationSuite,
 } from '@/api/evaluation';
 import { listAgents, listModels, listWorkflows } from '@/api/controlplane';
 import PageHeader from '@/components/ui/PageHeader.vue';
@@ -64,6 +70,9 @@ const casePage = ref(1);
 const casePageSize = ref(20);
 const runPage = ref(1);
 const runPageSize = ref(20);
+const suiteKeyword = ref('');
+const suitePage = ref(1);
+const suitePageSize = ref(20);
 
 const caseQuery = useQuery({
   queryKey: computed(() => [
@@ -99,6 +108,15 @@ const runOptionsQuery = useQuery({
   refetchInterval: 10000,
 });
 
+const suitesQuery = useQuery({
+  queryKey: computed(() => ['evaluation-suites', suiteKeyword.value, suitePage.value, suitePageSize.value]),
+  queryFn: () => listEvaluationSuites({
+    keyword: suiteKeyword.value,
+    page: suitePage.value,
+    size: suitePageSize.value,
+  }),
+});
+
 const agentsQuery = useQuery({
   queryKey: ['evaluation-agent-options'],
   queryFn: listAgents,
@@ -117,6 +135,7 @@ const workflowsQuery = useQuery({
 const cases = computed(() => caseQuery.data.value?.items ?? []);
 const allCases = computed(() => allCasesQuery.data.value?.items ?? []);
 const runs = computed(() => runsQuery.data.value?.items ?? []);
+const suites = computed(() => suitesQuery.data.value?.items ?? []);
 const runOptions = computed(() => runOptionsQuery.data.value?.items ?? []);
 const completedRuns = computed(() =>
   runOptions.value.filter((item) => item.status === 'SUCCEEDED'),
@@ -653,6 +672,98 @@ const importMutation = useMutation({
   onError: (error) => ElMessage.error(errorText(error)),
 });
 
+// ==================== 评测集 ====================
+
+const suiteDrawer = ref(false);
+const editingSuiteId = ref<string | null>(null);
+const suiteForm = reactive({
+  suiteKey: '',
+  name: '',
+  description: '',
+  caseIds: [] as string[],
+  enabled: true,
+});
+
+function invalidateSuites() {
+  void queryClient.invalidateQueries({ queryKey: ['evaluation-suites'] });
+}
+
+function openCreateSuite() {
+  editingSuiteId.value = null;
+  suiteForm.suiteKey = '';
+  suiteForm.name = '';
+  suiteForm.description = '';
+  suiteForm.caseIds = [];
+  suiteForm.enabled = true;
+  suiteDrawer.value = true;
+}
+
+function openEditSuite(row: EvaluationSuite) {
+  editingSuiteId.value = row.suiteId;
+  suiteForm.suiteKey = row.suiteKey;
+  suiteForm.name = row.name;
+  suiteForm.description = row.description ?? '';
+  suiteForm.caseIds = [...row.caseIds];
+  suiteForm.enabled = row.enabled;
+  suiteDrawer.value = true;
+}
+
+const saveSuiteMutation = useMutation({
+  mutationFn: async () => {
+    const request = {
+      suiteKey: suiteForm.suiteKey.trim() || undefined,
+      name: suiteForm.name.trim(),
+      description: suiteForm.description.trim() || null,
+      caseIds: suiteForm.caseIds,
+      enabled: suiteForm.enabled,
+    };
+    if (!request.name) throw new Error('评测集名称不能为空');
+    if (!request.caseIds.length) throw new Error('至少选择一个评测案例');
+    return editingSuiteId.value
+      ? updateEvaluationSuite(editingSuiteId.value, request)
+      : createEvaluationSuite(request);
+  },
+  onSuccess: () => {
+    suiteDrawer.value = false;
+    invalidateSuites();
+    ElMessage.success('评测集已保存');
+  },
+  onError: (error) => ElMessage.error(errorText(error)),
+});
+
+const deleteSuiteMutation = useMutation({
+  mutationFn: deleteEvaluationSuite,
+  onSuccess: () => {
+    invalidateSuites();
+    ElMessage.success('评测集已删除');
+  },
+  onError: (error) => ElMessage.error(errorText(error)),
+});
+
+async function confirmDeleteSuite(row: EvaluationSuite) {
+  await ElMessageBox.confirm(`确认删除评测集「${row.name}」？历史运行记录会保留。`, '删除评测集', {
+    type: 'warning',
+  });
+  await deleteSuiteMutation.mutateAsync(row.suiteId);
+}
+
+const runSuiteMutation = useMutation({
+  mutationFn: (suiteId: string) => runEvaluationSuite(suiteId),
+  onSuccess: (run) => {
+    void queryClient.invalidateQueries({ queryKey: ['evaluation-runs'] });
+    ElMessage.success('评测集已开始运行');
+    openRunDetail(run.evalRunId);
+  },
+  onError: (error) => ElMessage.error(errorText(error)),
+});
+
+function suiteCaseLabel(caseId: string): string {
+  const item = allCases.value.find((candidate) => candidate.caseId === caseId);
+  return item
+    ? `${item.dimensions.map(dimensionLabel).join(' / ')} · ${item.name}`
+    : caseId;
+}
+
 // ==================== Run ====================
 
 const runDrawer = ref(false);
@@ -872,6 +983,68 @@ function durationDelta(value: number): string {
           v-model:page-size="casePageSize"
           :total="caseQuery.data.value?.total ?? 0"
           :disabled="caseQuery.isLoading.value"
+        />
+      </AppCard>
+    </el-tab-pane>
+
+    <el-tab-pane label="评测集" name="suites">
+      <AppCard>
+        <div class="filters">
+          <el-input
+            v-model="suiteKeyword"
+            clearable
+            placeholder="搜索评测集名称"
+            style="width: 280px"
+            @keyup.enter="suitePage = 1"
+          />
+          <el-button @click="suitePage = 1">查询</el-button>
+          <el-button type="primary" @click="openCreateSuite">新建评测集</el-button>
+        </div>
+        <el-table v-loading="suitesQuery.isLoading.value" :data="suites" row-key="suiteId">
+          <el-table-column prop="name" label="名称" min-width="220" />
+          <el-table-column prop="suiteKey" label="业务 Key" min-width="180" show-overflow-tooltip />
+          <el-table-column label="案例数" width="90">
+            <template #default="{ row }">{{ row.caseIds.length }}</template>
+          </el-table-column>
+          <el-table-column label="版本" width="80">
+            <template #default="{ row }">v{{ row.version }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="90">
+            <template #default="{ row }">
+              <AppBadge :variant="row.enabled ? 'ok' : 'off'">
+                {{ row.enabled ? '启用' : '停用' }}
+              </AppBadge>
+            </template>
+          </el-table-column>
+          <el-table-column label="更新时间" width="160">
+            <template #default="{ row }">{{ formatDateTime(row.updatedAtMs) }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="210" fixed="right">
+            <template #default="{ row }">
+              <el-button
+                link
+                type="primary"
+                :disabled="!row.enabled || runSuiteMutation.isPending.value"
+                @click="runSuiteMutation.mutate(row.suiteId)"
+              >
+                一键运行
+              </el-button>
+              <el-button link @click="openEditSuite(row)">编辑</el-button>
+              <el-button link type="danger" @click="confirmDeleteSuite(row)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <EmptyState
+          v-if="!suitesQuery.isLoading.value && suites.length === 0"
+          title="还没有评测集"
+          hint="将一组评测案例保存为评测集，即可一键批量运行。"
+        />
+        <DataPager
+          v-if="(suitesQuery.data.value?.total ?? 0) > 0"
+          v-model:page="suitePage"
+          v-model:page-size="suitePageSize"
+          :total="suitesQuery.data.value?.total ?? 0"
+          :disabled="suitesQuery.isLoading.value"
         />
       </AppCard>
     </el-tab-pane>
@@ -1257,6 +1430,73 @@ function durationDelta(value: number): string {
       <el-button @click="importDrawer = false">取消</el-button>
       <el-button type="primary" :loading="importMutation.isPending.value" @click="importMutation.mutate()">
         导入
+      </el-button>
+    </template>
+  </el-drawer>
+
+  <el-drawer
+    v-model="suiteDrawer"
+    :title="editingSuiteId ? '编辑评测集' : '新建评测集'"
+    size="min(680px, 96vw)"
+    destroy-on-close
+  >
+    <el-form label-position="top" class="run-form">
+      <el-form-item label="评测集名称" required>
+        <el-input v-model="suiteForm.name" placeholder="例如：退款 Agent 发布回归集" />
+      </el-form-item>
+      <el-form-item label="业务 Key">
+        <el-input v-model="suiteForm.suiteKey" placeholder="留空自动生成；建议保持稳定" />
+      </el-form-item>
+      <el-form-item label="说明">
+        <el-input
+          v-model="suiteForm.description"
+          type="textarea"
+          :rows="3"
+          placeholder="说明适用场景、发布门禁用途等"
+        />
+      </el-form-item>
+      <el-form-item label="评测案例" required>
+        <el-select
+          v-model="suiteForm.caseIds"
+          multiple
+          filterable
+          style="width: 100%"
+          placeholder="选择要纳入评测集的案例"
+        >
+          <el-option
+            v-for="item in allCases"
+            :key="item.caseId"
+            :label="suiteCaseLabel(item.caseId)"
+            :value="item.caseId"
+          />
+        </el-select>
+        <div class="field-note">
+          已选择 {{ suiteForm.caseIds.length }} 个案例；一键运行时按这里的选择顺序展开，停用案例会自动跳过。
+        </div>
+      </el-form-item>
+      <el-form-item>
+        <el-switch
+          v-model="suiteForm.enabled"
+          active-text="启用"
+          inactive-text="停用"
+        />
+      </el-form-item>
+      <el-alert
+        v-if="editingSuiteId"
+        type="info"
+        :closable="false"
+        show-icon
+        title="保存后会生成新版本；历史运行仍保留各自的版本和案例快照。"
+      />
+    </el-form>
+    <template #footer>
+      <el-button @click="suiteDrawer = false">取消</el-button>
+      <el-button
+        type="primary"
+        :loading="saveSuiteMutation.isPending.value"
+        @click="saveSuiteMutation.mutate()"
+      >
+        {{ editingSuiteId ? '保存新版本' : '创建评测集' }}
       </el-button>
     </template>
   </el-drawer>

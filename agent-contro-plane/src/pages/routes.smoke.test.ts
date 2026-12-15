@@ -2024,6 +2024,7 @@ const RESPONSES: Record<string, unknown> = {
   '/api/sessions/detail': SESSION_DETAIL,
   '/api/evaluations/cases': pageOf([]),
   '/api/evaluations/runs': pageOf([]),
+  '/api/evaluations/suites': pageOf([]),
   '/api/rag/stats': RAG_STATS,
   '/api/rag/wiki/status': RAG_WIKI_STATUS,
   '/api/rag/documents': RAG_DOCUMENTS,

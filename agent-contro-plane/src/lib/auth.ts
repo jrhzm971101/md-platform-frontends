@@ -119,6 +119,28 @@ export function readPlatformPermissions(): Set<string> | null {
   return Array.isArray(values) ? new Set(values.map(String)) : new Set();
 }
 
+/**
+ * 当前登录账号是否具备工具审批资格。
+ *
+ * <p>规则与后端 {@code DataRoleAccessService.isPrivileged / hasPermission} 对齐：
+ * 全局 ADMIN、SUPER_ADMIN、Agent 平台管理员（agent:manage）以及显式拥有
+ * approval:review 的账号都可以处理 ADMIN 工单。这里只控制按钮显隐，最终授权仍由后端完成。
+ */
+export function isToolApprover(): boolean {
+  if (AUTH_DISABLED) return true;
+  const payload = jwtPayload();
+  if (!payload) return false;
+  const role = typeof payload.role === 'string' ? payload.role.replace(/^ROLE_/, '') : '';
+  if (role === 'ADMIN' || role === 'SUPER_ADMIN') return true;
+  const permissions = readPlatformPermissions();
+  return Boolean(
+    permissions
+      && (permissions.has(PLATFORM_PERMISSION_WILDCARD)
+        || permissions.has('approval:review')
+        || permissions.has('agent:manage')),
+  );
+}
+
 function readRefresh(): string {
   try {
     return localStorage.getItem(REFRESH_KEY) ?? '';

@@ -20,6 +20,7 @@ import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { Check, CopyDocument } from '@element-plus/icons-vue';
 import { queryKeys } from '@/lib/queryKeys';
 import { formatDateTime } from '@/lib/format';
+import { isToolApprover } from '@/lib/auth';
 import { fetchChatAgents } from '@/features/chat/api';
 import { useChat } from '@/features/chat/useChat';
 import type {
@@ -53,7 +54,7 @@ const agentId = computed(() => {
 const {
   turns, sessionId, userId, sending, loadingHistory, error: chatError, lastTurn,
   pendingConfirmation,
-  send, confirm, stop, reset, openSession,
+  send, confirm, approveAsAdministrator, stop, reset, openSession,
 } = useChat(() => agentId.value);
 
 const draft = ref('');
@@ -209,8 +210,12 @@ const confirmationAllDecided = computed(() =>
       (tool) => typeof confirmationChoices.value[tool.toolCallId] === 'string',
     ),
 );
-const confirmationSelfServiceable = computed(
-  () => pendingConfirmation.value?.approvalMode !== 'ADMIN',
+const confirmationNeedsAdmin = computed(
+  () => pendingConfirmation.value?.approvalMode === 'ADMIN',
+);
+const confirmationCanDecide = computed(
+  () => Boolean(pendingConfirmation.value)
+    && (!confirmationNeedsAdmin.value || isToolApprover()),
 );
 const confirmationDialogVisible = computed(
   () => Boolean(pendingConfirmation.value) && !confirmationPromptHidden.value,
@@ -230,12 +235,21 @@ function decideAll(choice: ConfirmationChoice): void {
 
 async function submitConfirmation(): Promise<void> {
   const confirmation = pendingConfirmation.value;
-  if (!confirmation || !confirmationSelfServiceable.value || !confirmationAllDecided.value) return;
+  if (!confirmation || !confirmationCanDecide.value || !confirmationAllDecided.value) return;
   const decisions: ToolConfirmationDecision[] = confirmation.tools.map((tool) => ({
     toolCallId: tool.toolCallId,
     approved: confirmationChoices.value[tool.toolCallId] !== 'deny',
     applyToolRule: confirmationChoices.value[tool.toolCallId] === 'allow_tool',
   }));
+  if (confirmationNeedsAdmin.value) {
+    try {
+      await approveAsAdministrator(decisions);
+      confirmationPromptHidden.value = true;
+    } catch {
+      // 失败原因已写入当前会话的错误区，确认弹窗保留以便修改或重试。
+    }
+    return;
+  }
   await confirm(decisions);
 }
 
@@ -695,6 +709,7 @@ function idleHint(turn: ChatTurn): string {
                 <p v-if="idleHint(turn)" class="bub__act">
                   <span class="bub__dot" />{{ idleHint(turn) }}
                 </p>
+                <p v-if="turn.notice" class="bub__notice">{{ turn.notice }}</p>
                 <p v-if="turn.status === 'error'" class="bub__err">{{ turn.error || '调用失败' }}</p>
                 <p v-if="turn.status === 'cancelled'" class="bub__cancelled">已停止生成</p>
                 <!--
@@ -765,8 +780,13 @@ function idleHint(turn: ChatTurn): string {
     >
       <template v-if="pendingConfirmation">
         <p class="confirm-intro">
-          <template v-if="confirmationSelfServiceable">
-            Agent 请求执行以下工具。请逐项选择“允许”或“拒绝”，参数由服务端保存，页面修改不会生效。
+          <template v-if="confirmationCanDecide">
+            <template v-if="confirmationNeedsAdmin">
+              当前账号具备审批权限，可以直接处理以下管理员工单。提交后当前操作立即结束，Agent 在后台继续执行。
+            </template>
+            <template v-else>
+              Agent 请求执行以下工具。请逐项选择“允许”或“拒绝”，参数由服务端保存，页面修改不会生效。
+            </template>
           </template>
           <template v-else>
             以下工具调用需要管理员审批。请求已进入“工具审批”列表，管理员处理后 Agent 会从当前会话继续执行。
@@ -776,7 +796,7 @@ function idleHint(turn: ChatTurn): string {
           <span class="mono">{{ pendingConfirmation.confirmationId }}</span>
           <span>有效期至 {{ formatDateTime(pendingConfirmation.expiresAtMs) }}</span>
         </div>
-        <div v-if="!confirmationSelfServiceable" class="confirm-admin-required" role="status">
+        <div v-if="!confirmationCanDecide" class="confirm-admin-required" role="status">
           <b>需要管理员审批</b>
           <span>当前用户不能自行允许或拒绝本次工具调用。</span>
         </div>
@@ -792,7 +812,7 @@ function idleHint(turn: ChatTurn): string {
                 <span class="hint mono">{{ tool.toolCallId }}</span>
               </div>
               <div
-                v-if="confirmationSelfServiceable"
+                v-if="confirmationCanDecide"
                 class="confirm-choice"
                 role="group"
                 :aria-label="`${tool.name} 的执行决定`"
@@ -821,29 +841,29 @@ function idleHint(turn: ChatTurn): string {
             <pre class="confirm-input">{{ JSON.stringify(tool.input, null, 2) }}</pre>
           </section>
         </div>
-        <div v-if="confirmationSelfServiceable" class="confirm-bulk">
+        <div v-if="confirmationCanDecide" class="confirm-bulk">
           <el-button @click="decideAll('deny')">全部拒绝</el-button>
           <el-button @click="decideAll('allow')">全部允许本次</el-button>
         </div>
-        <p v-if="confirmationSelfServiceable && !confirmationAllDecided" class="confirm-hint" role="status">
+        <p v-if="confirmationCanDecide && !confirmationAllDecided" class="confirm-hint" role="status">
           每个工具都需要选择后才能继续。
         </p>
       </template>
       <template #footer>
-        <el-button v-if="!confirmationSelfServiceable" @click="confirmationPromptHidden = true">
+        <el-button v-if="!confirmationCanDecide" @click="confirmationPromptHidden = true">
           知道了，等待管理员
         </el-button>
         <el-button v-else :disabled="sending" @click="denyAllAndSubmit">
           拒绝并继续
         </el-button>
         <el-button
-          v-if="confirmationSelfServiceable"
+          v-if="confirmationCanDecide"
           type="primary"
           :loading="sending"
           :disabled="!confirmationAllDecided"
           @click="submitConfirmation"
         >
-          提交决定
+          {{ confirmationNeedsAdmin ? '提交审批并后台执行' : '提交决定' }}
         </el-button>
       </template>
     </el-dialog>
@@ -1553,6 +1573,16 @@ function idleHint(turn: ChatTurn): string {
   color: var(--red);
   font-size: 13px;
   overflow-wrap: anywhere;
+}
+.bub__notice {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--grn-line);
+  border-radius: var(--r-sm);
+  background: var(--grn-bg);
+  color: var(--grn);
+  font-size: 13px;
+  line-height: 1.55;
 }
 .bub__cancelled {
   margin: 6px 0 0;

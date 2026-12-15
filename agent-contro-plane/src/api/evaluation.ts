@@ -122,6 +122,28 @@ export interface EvaluationRunDetail {
   results: EvaluationResult[];
 }
 
+export interface EvaluationSuite {
+  suiteId: string;
+  suiteKey: string;
+  name: string;
+  description: string | null;
+  version: number;
+  enabled: boolean;
+  caseIds: string[];
+  createdAtMs: number;
+  updatedAtMs: number;
+  createdBy: string | null;
+  updatedBy: string | null;
+}
+
+export interface EvaluationSuiteUpsert {
+  suiteKey?: string;
+  name: string;
+  description?: string | null;
+  caseIds: string[];
+  enabled?: boolean;
+}
+
 export interface EvaluationComparison {
   baseline: EvaluationRun;
   candidate: EvaluationRun;
@@ -181,6 +203,7 @@ export const createEvaluationRun = (request: {
   target: Record<string, unknown>;
   judgeModelRef?: string | null;
   baselineRunId?: string | null;
+  suiteId?: string | null;
 }) =>
   apiJson<EvaluationRun>('/api/evaluations/runs', {
     method: 'POST',
@@ -199,3 +222,35 @@ export const compareEvaluationRuns = (evalRunId: string, baselineRunId: string) 
   apiJson<EvaluationComparison>(
     buildUrl(`/api/evaluations/runs/${enc(evalRunId)}/compare`, { baselineRunId }),
   );
+
+export const listEvaluationSuites = (query: {
+  keyword?: string;
+  page?: number;
+  size?: number;
+} = {}) => apiJson<PageResult<EvaluationSuite>>(
+  buildUrl('/api/evaluations/suites', query),
+);
+
+export const createEvaluationSuite = (request: EvaluationSuiteUpsert) =>
+  apiJson<EvaluationSuite>('/api/evaluations/suites', {
+    method: 'POST',
+    body: JSON.stringify(request),
+  });
+
+export const updateEvaluationSuite = (
+  suiteId: string,
+  request: EvaluationSuiteUpsert,
+) => apiJson<EvaluationSuite>(`/api/evaluations/suites/${enc(suiteId)}`, {
+  method: 'PUT',
+  body: JSON.stringify(request),
+});
+
+export const deleteEvaluationSuite = (suiteId: string) =>
+  apiJson<{ deleted: string }>(`/api/evaluations/suites/${enc(suiteId)}`, {
+    method: 'DELETE',
+  });
+
+export const runEvaluationSuite = (suiteId: string) =>
+  apiJson<EvaluationRun>(`/api/evaluations/suites/${enc(suiteId)}/run`, {
+    method: 'POST',
+  });

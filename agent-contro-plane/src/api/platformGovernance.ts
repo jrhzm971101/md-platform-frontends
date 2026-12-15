@@ -100,6 +100,15 @@ export interface ToolApprovalTool {
   state: string | null;
 }
 
+export type ToolApprovalDecisionLabel = 'APPROVED' | 'REJECTED' | 'PARTIAL';
+
+export interface ToolApprovalDecisionView {
+  toolCallId: string;
+  toolName: string;
+  approved: boolean;
+  applyToolRule: boolean;
+}
+
 export interface ToolApproval {
   confirmationId: string;
   agentId: string;
@@ -110,6 +119,32 @@ export interface ToolApproval {
   tools: ToolApprovalTool[];
   createdAtMs: number;
   expiresAtMs: number;
+  status: 'PENDING' | 'CONSUMED' | 'EXPIRED';
+  decision: ToolApprovalDecisionLabel | null;
+  decisions: ToolApprovalDecisionView[];
+  decisionBy: string | null;
+  decisionAtMs: number | null;
+  decisionNote: string | null;
+  consumeMode: 'USER' | 'APPROVAL' | null;
+  resumeStatus:
+    | 'NOT_STARTED'
+    | 'SCHEDULED'
+    | 'RUNNING'
+    | 'COMPLETED'
+    | 'WAITING_APPROVAL'
+    | 'FAILED'
+    | 'CANCELLED';
+  resumeError: string | null;
+  resumeStartedAtMs: number | null;
+  resumeCompletedAtMs: number | null;
+}
+
+export interface ToolApprovalDecisionResult {
+  confirmationId: string;
+  status: 'ACCEPTED';
+  decision: ToolApprovalDecisionLabel;
+  resumeStatus: 'SCHEDULED';
+  message: string;
 }
 
 interface R<T> {
@@ -231,33 +266,13 @@ export const platformGovernanceApi = {
 
   async decideToolApproval(
     confirmationId: string,
-    decisions: Array<{ toolCallId: string; approved: boolean }>,
-  ): Promise<{ output: string; status: string }> {
+    decisions: Array<{ toolCallId: string; approved: boolean; applyToolRule?: boolean }>,
+    note?: string,
+  ): Promise<ToolApprovalDecisionResult> {
     const response = await apiResponse(`/api/tool-approvals/${encodeURIComponent(confirmationId)}/decision`, {
       method: 'POST',
-      body: JSON.stringify({ decisions }),
+      body: JSON.stringify({ decisions, note }),
     });
-    const text = await response.text();
-    let output = '';
-    let status = 'unknown';
-    for (const line of text.split(/\r?\n/)) {
-      if (!line.startsWith('data:')) continue;
-      let frame: { type?: string; data?: Record<string, unknown> };
-      try {
-        frame = JSON.parse(line.slice(5).trim()) as typeof frame;
-      } catch {
-        continue;
-      }
-      if (frame.type === 'delta' && typeof frame.data?.text === 'string') {
-        output += frame.data.text;
-      }
-      if (frame.type === 'error') {
-        throw new ApiError(String(frame.data?.message ?? '审批恢复执行失败'), 500);
-      }
-      if (frame.type === 'done' && typeof frame.data?.status === 'string') {
-        status = frame.data.status;
-      }
-    }
-    return { output: output.trim(), status };
+    return response.json() as Promise<ToolApprovalDecisionResult>;
   },
 };

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
   PLATFORM_PERMISSION_WILDCARD,
+  isToolApprover,
   portalLoginUrl,
   readCurrentUserId,
   readCurrentUsername,
@@ -48,6 +49,32 @@ describe('平台菜单权限', () => {
     localStorage.setItem('md.token', jwt({ preferred_username: 'liuwei' }));
 
     expect(readCurrentUsername()).toBe('liuwei');
+  });
+
+  it('管理员、平台管理员和显式审批权限可以处理工具审批', () => {
+    localStorage.setItem('md.token', jwt({ role: 'ADMIN', platform_permissions: {} }));
+    expect(isToolApprover()).toBe(true);
+
+    localStorage.setItem('md.token', jwt({
+      role: 'VIEWER',
+      platform_permissions: { agent: ['agent:use', 'agent:manage'] },
+    }));
+    expect(isToolApprover()).toBe(true);
+
+    localStorage.setItem('md.token', jwt({
+      role: 'VIEWER',
+      platform_permissions: { agent: ['agent:use', 'approval:review'] },
+    }));
+    expect(isToolApprover()).toBe(true);
+  });
+
+  it('只有 agent:use 的普通用户不能自行处理管理员审批工单', () => {
+    localStorage.setItem('md.token', jwt({
+      role: 'VIEWER',
+      platform_permissions: { agent: ['agent:use'] },
+    }));
+
+    expect(isToolApprover()).toBe(false);
   });
 
   it('JWT 缺少 preferred_username 时回退到门户用户快照', () => {

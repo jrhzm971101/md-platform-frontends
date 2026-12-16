@@ -7,7 +7,6 @@
  */
 import { computed, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { ElMessageBox } from 'element-plus';
 import {
   createToolGroup,
   deleteToolGroup,
@@ -18,7 +17,7 @@ import {
   saveToolGroup,
 } from '@/api/controlplane';
 import type { PermissionRuleView, ToolGroupUpsert, ToolGroupView } from '@/api/controlplane/types';
-import { notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmDeleteAction, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
 import { formatRelative } from '@/lib/format';
 import { queryKeys } from '@/lib/queryKeys';
 import PageHeader from '@/components/ui/PageHeader.vue';
@@ -173,6 +172,16 @@ const problems = computed(() => {
   return result;
 });
 
+/** 哪个字段缺了就标红哪个，底部不再堆缺失项列表。 */
+const fieldInvalid = computed(() => {
+  const key = form.value.groupKey.trim();
+  return {
+    groupKey: !editingKey.value && (!key || !/^[A-Za-z0-9_-]{1,128}$/.test(key)),
+    displayName: !form.value.displayName.trim(),
+    skillName: !form.value.skillName,
+    toolBeanNames: form.value.toolBeanNames.length === 0,
+  };
+});
 function payload(): ToolGroupUpsert {
   return {
     groupKey: form.value.groupKey.trim(),
@@ -213,20 +222,12 @@ const deleteMutation = useMutation({
 });
 
 async function confirmDelete(row: ToolGroupView) {
-  try {
-    await ElMessageBox.confirm(
-      `删除工具组「${row.displayName}」？组内工具与 Agent 绑定关系会一起删除，工具本身不受影响。`,
-      '删除工具组',
-      {
-        type: 'warning',
-        confirmButtonText: '删除',
-        cancelButtonText: '取消',
-        confirmButtonClass: 'el-button--danger',
-      },
-    );
-  } catch {
-    return;
-  }
+  const ok = await confirmDeleteAction({
+    entity: '工具组',
+    name: row.displayName,
+    detail: '组内工具与 Agent 绑定关系会一起删除，工具本身不受影响。',
+  });
+  if (!ok) return;
   deleteMutation.mutate(row.groupKey);
 }
 
@@ -403,7 +404,7 @@ function skillLabel(skillName: string): string {
     <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
     <el-form label-position="top" @submit.prevent>
       <div class="form-2col" :class="{ 'form-2col--single': Boolean(editingKey) }">
-        <el-form-item v-if="!editingKey" required>
+        <el-form-item v-if="!editingKey" required :class="{ 'is-error': fieldInvalid.groupKey }">
           <template #label>
             <FieldLabel label="工具组标识" help="工具组引用的稳定系统标识，创建后不可修改。" />
           </template>
@@ -414,7 +415,7 @@ function skillLabel(skillName: string): string {
             :disabled="Boolean(editingKey)"
           />
         </el-form-item>
-        <el-form-item required>
+        <el-form-item required :class="{ 'is-error': fieldInvalid.displayName }">
           <template #label>
             <FieldLabel label="展示名" help="在工具组列表和智能体绑定选择器中展示的名称。" />
           </template>
@@ -435,7 +436,7 @@ function skillLabel(skillName: string): string {
         />
       </el-form-item>
 
-      <el-form-item required>
+      <el-form-item required :class="{ 'is-error': fieldInvalid.skillName }">
         <template #label>
           <FieldLabel label="激活技能" help="当智能体加载该技能时，本组工具会一起激活并进入可用范围。" />
         </template>
@@ -454,7 +455,7 @@ function skillLabel(skillName: string): string {
         </el-select>
       </el-form-item>
 
-      <el-form-item required>
+      <el-form-item required :class="{ 'is-error': fieldInvalid.toolBeanNames }">
         <template #label>
           <FieldLabel label="组内工具" help="从工具目录中选择需要纳入本组的工具。" />
         </template>
@@ -484,10 +485,6 @@ function skillLabel(skillName: string): string {
         </template>
         <el-switch v-model="form.enabled" active-text="启用" inactive-text="停用" />
       </el-form-item>
-
-      <ul v-if="problems.length > 0" class="problems" role="alert">
-        <li v-for="item in problems" :key="item">{{ item }}</li>
-      </ul>
     </el-form>
 
     <template #footer>
@@ -752,8 +749,7 @@ function skillLabel(skillName: string): string {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.form-error,
-.problems {
+.form-error {
   margin: 0 0 var(--s4);
   padding: 10px 12px 10px 30px;
   border: 1px solid color-mix(in srgb, var(--red) 35%, var(--bd));
@@ -762,9 +758,6 @@ function skillLabel(skillName: string): string {
   color: var(--red);
   font-size: 13px;
   line-height: 1.7;
-}
-.problems {
-  margin-top: var(--s3);
 }
 @media (max-width: 900px) {
   .form-2col {

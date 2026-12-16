@@ -31,7 +31,7 @@ import {
   skillVersions,
 } from '@/api/controlplane';
 import type { SkillMetaEntity } from '@/api/controlplane/types';
-import { notifyFailure, notifyPublish, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmDeleteAction, notifyFailure, notifyPublish, notifySuccess } from '@/features/controlplane/feedback';
 import { ApiError } from '@/lib/apiClient';
 import { queryKeys } from '@/lib/queryKeys';
 import { agentDisplayName } from '@/lib/agentDisplay';
@@ -43,7 +43,6 @@ import EmptyState from '@/components/ui/EmptyState.vue';
 import AppCard from '@/components/ui/AppCard.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import TagSummary from '@/components/ui/TagSummary.vue';
-import AppNote from '@/components/ui/AppNote.vue';
 import VersionsPanel from '@/components/controlplane/VersionsPanel.vue';
 import DataPager from '@/components/ui/DataPager.vue';
 import FieldLabel from '@/components/ui/FieldLabel.vue';
@@ -245,6 +244,13 @@ const drawerProblems = computed(() => {
 });
 const canSave = computed(() => drawerProblems.value.length === 0);
 
+/** 缺失项直接标在对应输入框 / 文本域上，不再在抽屉顶部堆一条汇总提示。 */
+const fieldInvalid = computed(() => ({
+  skillName: Boolean(creating.value && !meta.value?.skillName?.trim()),
+  displayName: !meta.value?.displayName?.trim(),
+  description: !meta.value?.description?.trim(),
+  body: !detailLoading.value && !body.value.trim(),
+}));
 /** 附属文件：空路径的行直接丢弃，不要把「新建了一行但没填」存成一条空文件。 */
 function collectResources(): Record<string, string> {
   const result: Record<string, string> = {};
@@ -327,15 +333,12 @@ async function confirmDelete() {
     );
     return;
   }
-  try {
-    await ElMessageBox.confirm(
-      `删除「${name}」会同时删掉官方内容表里的正文与附属文件，且不可恢复。`,
-      '删除 Skill',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-    );
-  } catch {
-    return;
-  }
+  const ok = await confirmDeleteAction({
+    entity: 'Skill',
+    name,
+    detail: '官方内容表中的正文与附属文件会一并删除，且不可恢复。',
+  });
+  if (!ok) return;
   deleteMutation.mutate(name);
 }
 
@@ -471,14 +474,11 @@ watch(drawerOpen, (open) => {
 
       <div class="dw__bd">
         <!-- 详情还在读的时候不提示：那时候正文一定是空的，报"正文不能为空"是假警报（按钮已经先禁用了） -->
-        <AppNote v-if="!canSave && !detailLoading" tone="warn" class="mb">
-          {{ drawerProblems.join('；') }}
-        </AppNote>
         <div v-if="detailLoading" class="loading">读取正文…</div>
         <template v-else-if="meta">
           <el-form label-position="top">
             <div class="form-2col" :class="{ 'form-2col--single': !creating }">
-              <el-form-item v-if="creating" required>
+              <el-form-item v-if="creating" required :class="{ 'is-error': fieldInvalid.skillName }">
                 <template #label>
                   <FieldLabel label="技能标识" help="技能引用的稳定系统标识，创建后不可修改。" />
                 </template>
@@ -489,7 +489,7 @@ watch(drawerOpen, (open) => {
                   placeholder="例如 batch-audit-and-notify"
                 />
               </el-form-item>
-              <el-form-item required>
+              <el-form-item required :class="{ 'is-error': fieldInvalid.displayName }">
                 <template #label>
                   <FieldLabel label="展示名" help="在技能库、智能体绑定和选择器中展示的名称。" />
                 </template>
@@ -497,7 +497,7 @@ watch(drawerOpen, (open) => {
               </el-form-item>
             </div>
 
-            <el-form-item required>
+            <el-form-item required :class="{ 'is-error': fieldInvalid.description }">
               <template #label>
                 <FieldLabel label="描述" help="说明技能解决的问题、触发场景和预期结果。" />
               </template>
@@ -542,7 +542,9 @@ watch(drawerOpen, (open) => {
               <h3>技能说明正文</h3>
               <span class="hint">{{ body.length }} 字符</span>
             </div>
-            <el-input v-model="body" type="textarea" :rows="20" resize="vertical" class="mono-input" />
+            <div :class="{ 'field-invalid': fieldInvalid.body }">
+              <el-input v-model="body" type="textarea" :rows="20" resize="vertical" class="mono-input" />
+            </div>
           </div>
 
           <div class="sec">

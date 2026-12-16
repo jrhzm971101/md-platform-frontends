@@ -36,7 +36,7 @@ import {
   testModelConnection,
 } from '@/api/controlplane';
 import type { ConnectionTest, ModelEntity, ModelRow } from '@/api/controlplane/types';
-import { notifyFailure, notifyPublish, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmDeleteAction, notifyFailure, notifyPublish, notifySuccess } from '@/features/controlplane/feedback';
 import { ApiError } from '@/lib/apiClient';
 import { agentDisplayName } from '@/lib/agentDisplay';
 import { queryKeys } from '@/lib/queryKeys';
@@ -276,6 +276,17 @@ const canSave = computed(() => {
   );
 });
 
+/** 缺失项与地址格式错误直接落到对应控件上，不再在抽屉顶部汇总。 */
+const fieldInvalid = computed(() => {
+  const row = draft.value;
+  return {
+    modelKey: Boolean(creating.value && !row?.modelKey?.trim()),
+    displayName: !row?.displayName?.trim(),
+    baseUrl: !row?.baseUrl?.trim() || !row.baseUrl.trim().startsWith('http'),
+    apiKey: !row?.apiKey?.trim(),
+    modelName: !row?.modelName?.trim(),
+  };
+});
 // ==================== 写操作 ====================
 
 /** 空串与 null 是两件事：这里的可空文本列统一按 null 提交，避免库里出现一堆 ''。 */
@@ -410,15 +421,12 @@ async function confirmDelete() {
     );
     return;
   }
-  try {
-    await ElMessageBox.confirm(
-      `删除「${key}」后不可恢复，版本快照也会一并消失。引用它的 agent 下次装配会失败。`,
-      '删除模型',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-    );
-  } catch {
-    return;
-  }
+  const ok = await confirmDeleteAction({
+    entity: '模型',
+    name: key,
+    detail: '删除后不可恢复，版本快照也会一并消失；引用它的 Agent 下次装配会失败。',
+  });
+  if (!ok) return;
   deleteMutation.mutate(key);
 }
 
@@ -582,13 +590,10 @@ const defaultItems = computed(() =>
       </header>
 
       <div class="dw__bd">
-        <AppNote v-if="!canSave" tone="warn" class="mb">
-          请填写展示名、端点、密钥和模型名。
-        </AppNote>
 
         <el-form label-position="top">
           <div class="form-2col" :class="{ 'form-2col--single': !creating }">
-            <el-form-item v-if="creating" required>
+            <el-form-item v-if="creating" required :class="{ 'is-error': fieldInvalid.modelKey }">
               <template #label>
                 <FieldLabel
                   label="模型标识"
@@ -602,7 +607,7 @@ const defaultItems = computed(() =>
                 placeholder="例如 ds-flash"
               />
             </el-form-item>
-            <el-form-item required>
+            <el-form-item required :class="{ 'is-error': fieldInvalid.displayName }">
               <template #label>
                 <FieldLabel label="展示名" help="在模型列表和选择器中展示的名称。" />
               </template>
@@ -657,14 +662,14 @@ const defaultItems = computed(() =>
         <div class="sec">
           <div class="sec__hd"><h3>连接</h3></div>
           <el-form label-position="top">
-            <el-form-item required>
+            <el-form-item required :class="{ 'is-error': fieldInvalid.baseUrl }">
               <template #label>
                 <FieldLabel label="服务端点" help="模型接口的协议、主机和基础路径，例如 https://api.example.com。" />
               </template>
               <el-input v-model="draft.baseUrl" class="mono" placeholder="https://api.deepseek.com" />
             </el-form-item>
             <div class="form-2col">
-              <el-form-item required>
+              <el-form-item required :class="{ 'is-error': fieldInvalid.apiKey }">
                 <template #label>
                   <FieldLabel label="访问密钥" help="调用模型服务时用于身份认证的密钥。" />
                 </template>
@@ -676,7 +681,7 @@ const defaultItems = computed(() =>
                   placeholder="sk-…"
                 />
               </el-form-item>
-              <el-form-item required>
+              <el-form-item required :class="{ 'is-error': fieldInvalid.modelName }">
                 <template #label>
                   <FieldLabel label="模型名" help="模型服务方定义的模型标识，例如 deepseek-v4-flash。" />
                 </template>

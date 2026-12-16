@@ -1,6 +1,5 @@
 import { computed, ref } from 'vue';
 import { useMutation } from '@tanstack/vue-query';
-import { ElMessageBox } from 'element-plus';
 import {
   createEnvironment,
   deleteEnvironment,
@@ -13,7 +12,7 @@ import type {
   EnvRow,
   EnvSaveRequest,
 } from '@/api/controlplane/types';
-import { notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmDeleteAction, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
 import { queryKeys } from '@/lib/queryKeys';
 import type { EnvironmentCatalog } from './useEnvironmentCatalog';
 
@@ -349,15 +348,12 @@ export function useEnvironmentEditor(catalog: EnvironmentCatalog) {
   }
 
   async function confirmDelete(row: EnvRow): Promise<void> {
-    try {
-      await ElMessageBox.confirm(
-        `删除环境「${row.displayName}」会连同它下面所有分组的值一起删除，且不可恢复。`,
-        '确认删除环境',
-        { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-      );
-    } catch {
-      return;
-    }
+    const ok = await confirmDeleteAction({
+      entity: '环境',
+      name: row.displayName,
+      detail: '它下面所有分组的值会一起删除，且不可恢复。',
+    });
+    if (!ok) return;
     deleteEnvMutation.mutate(row.envCode);
   }
 

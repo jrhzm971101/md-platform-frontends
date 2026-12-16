@@ -109,6 +109,19 @@ vi.mock('./api', () => ({
       reject(aborted);
     });
   }),
+  fetchRunExecution: (agentId: string, runId: string) => Promise.resolve({
+    runId,
+    agentId,
+    userId: 'console',
+    sessionId: 's',
+    status: 'DONE',
+    statusReason: null,
+    ownerInstance: 'owner',
+    cancelRequestedAtMs: null,
+    leaseExpiresAtMs: null,
+    terminal: true,
+    cancellable: false,
+  }),
   cancelChatRun: (agentId: string, runId: string, userId: string) => {
     cancelHarness.calls.push([agentId, runId, userId]);
     return Promise.resolve({
@@ -143,6 +156,18 @@ vi.mock('./history', () => ({
     historyHarness.calls.push([agentId, userId, sessionId]);
     return historyHarness.load!(agentId, userId, sessionId);
   },
+}));
+const sessionHarness = vi.hoisted(() => ({
+  runs: [] as Array<Record<string, unknown>>,
+}));
+
+vi.mock('@/api/sessions', () => ({
+  fetchSessionDetail: (userId: string, sessionId: string) => Promise.resolve({
+    userId,
+    sessionId,
+    runs: sessionHarness.runs.map((run) => ({ ...run })),
+    states: [],
+  }),
 }));
 
 import { ApiError } from '@/lib/apiClient';
@@ -368,16 +393,18 @@ describe('useChat 工具确认', () => {
     await confirmed;
 
     expect(turn.runId).toBe('initial-run-id');
+    expect(turn.continuationRunId).toBe('continuation-run-id');
     expect(turn.text).toBe('执行完成');
     expect(turn.status).toBe('done');
   });
 
-  it('管理员可在聊天页直接提交 ADMIN 工单，并立即结束当前操作', async () => {
+  it('管理员在聊天页批准后立即回到正常对话，不再提示稍后刷新', async () => {
     const payload = btoa(JSON.stringify({ preferred_username: 'admin', role: 'ADMIN' }))
       .replace(/\+/g, '-')
       .replace(/\//g, '_')
       .replace(/=+$/, '');
     localStorage.setItem('md.token', `header.${payload}.signature`);
+    sessionHarness.runs = [];
     try {
       const { chat, pending } = await startTurn(newAgent());
       await feed(frame('run', {
@@ -409,14 +436,70 @@ describe('useChat 工具确认', () => {
         note: '管理员确认',
       });
       expect(chat.pendingConfirmation.value).toBeNull();
-      expect(turn.status).toBe('done');
-      expect(turn.notice).toContain('后台继续执行');
-      expect(chat.sending.value).toBe(false);
+      expect(turn.status).toBe('streaming');
+      expect(turn.externalApproval).toBe(true);
+      expect(turn.activity).toContain('恢复执行');
+      expect(turn.notice ?? '').toBe('');
+      expect(chat.sending.value).toBe(true);
       harness.hold?.();
       await pending;
     } finally {
       localStorage.removeItem('md.token');
     }
+  });
+
+  it('审批中心批准后，原对话通过事件立即恢复对话态并在新 run 完成后接回完整会话', async () => {
+    const agent = newAgent();
+    sessionHarness.runs = [{ runId: 'initial-external-run', status: 'success' }];
+    const { chat, pending } = await startTurn(agent);
+    await feed(frame('run', {
+      sessionId: 'external-session', userId: 'console', runId: 'initial-external-run',
+    }));
+    await feed(frame('confirm', {
+      confirmationId: 'cfm-external',
+      replyId: 'reply-external',
+      approvalMode: 'ADMIN',
+      expiresAtMs: Date.now() + 60_000,
+      tools: [{
+        toolCallId: 'call-external',
+        name: 'dangerous_action',
+        input: {},
+        state: 'ASKING',
+      }],
+    }));
+    await feed(frame('done', { status: 'WAITING' }));
+    harness.hold?.();
+    await pending;
+
+    const applied = chat.applyExternalApproval({
+      confirmationId: 'cfm-external',
+      agentId: agent,
+      userId: 'console',
+      sessionId: 'external-session',
+      runId: '',
+      status: 'SCHEDULED',
+      output: '',
+    });
+    expect(applied).toBe(true);
+    expect(chat.pendingConfirmation.value).toBeNull();
+    expect(reply(chat).status).toBe('streaming');
+    expect(reply(chat).activity).toContain('恢复执行');
+
+    await chat.refreshPendingConfirmation();
+    sessionHarness.runs = [
+      { runId: 'continuation-external-run', status: 'success' },
+      { runId: 'initial-external-run', status: 'success' },
+    ];
+    historyHarness.load = async () => [
+      histTurn('h-0', 'user', '你好'),
+      histTurn('h-1', 'assistant', '后台恢复完成'),
+    ];
+    expect(await chat.refreshPendingConfirmation()).toBe('resolved');
+    const finalTurn = reply(chat);
+    expect(finalTurn.text).toBe('后台恢复完成');
+    expect(finalTurn.continuationRunId).toBe('continuation-external-run');
+    expect(finalTurn.status).toBe('done');
+    expect(chat.sending.value).toBe(false);
   });
 });
 

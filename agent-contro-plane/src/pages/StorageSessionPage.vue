@@ -43,7 +43,6 @@
 import { computed, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { useRouter } from 'vue-router';
-import { ElMessageBox } from 'element-plus';
 import { queryKeys } from '@/lib/queryKeys';
 import { sessionsLink, storageTableLink } from '@/lib/links';
 import { formatBytes, formatDateTime } from '@/lib/format';
@@ -52,7 +51,7 @@ import {
   fetchStateRaw,
   fetchStateSessionDetail,
 } from '@/api/state';
-import { notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmDeleteAction, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
 import type { BadgeVariant, KVItem } from '@/components/ui/types';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import PaneCard from '@/components/ui/PaneCard.vue';
@@ -228,15 +227,12 @@ const deleteMutation = useMutation({
 async function confirmDelete(): Promise<void> {
   const label = detail.value?.sessionId || props.slotId;
   const size = detail.value ? formatBytes(detail.value.totalBytes) : '';
-  try {
-    await ElMessageBox.confirm(
-      `删除「${label}」的全部状态${size ? `（${size}）` : ''}？该会话的记忆会被清空，下一次对话从头开始；执行链路记录不受影响。`,
-      '删除会话状态',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-    );
-  } catch {
-    return;
-  }
+  const ok = await confirmDeleteAction({
+    entity: '会话状态',
+    name: label,
+    detail: `该会话的记忆会被清空${size ? `（${size}）` : ''}，下一次对话从头开始；执行链路记录不受影响。`,
+  });
+  if (!ok) return;
   deleteMutation.mutate();
 }
 </script>

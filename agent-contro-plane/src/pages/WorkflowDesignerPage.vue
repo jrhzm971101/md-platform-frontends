@@ -29,7 +29,7 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage } from 'element-plus';
 import { ArrowDown } from '@element-plus/icons-vue';
 import {
   deleteWorkflow,
@@ -53,7 +53,7 @@ import type {
   WorkflowRunRow,
   WorkflowSpec,
 } from '@/api/controlplane/types';
-import { notifyFailure, notifyPublish, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmDeleteAction, notifyFailure, notifyPublish, notifySuccess } from '@/features/controlplane/feedback';
 import {
   WORKFLOW_STAGE_TEXT,
   WORKFLOW_STAGE_TONE,
@@ -694,15 +694,12 @@ const deleteMutation = useMutation({
 });
 
 async function confirmDelete() {
-  try {
-    await ElMessageBox.confirm(
-      `确定删除「${draft.displayName || workflowKey.value}」吗？历史运行记录会保留，但定义与版本快照会一起消失。`,
-      '删除工作流',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-    );
-  } catch {
-    return; // 用户取消
-  }
+  const ok = await confirmDeleteAction({
+    entity: '工作流',
+    name: draft.displayName || workflowKey.value,
+    detail: '历史运行记录会保留，但定义与版本快照会一起消失。',
+  });
+  if (!ok) return;
   deleteMutation.mutate();
 }
 

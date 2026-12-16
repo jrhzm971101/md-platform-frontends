@@ -10,7 +10,9 @@
  * docs/develop/2026-09-21_chat-page-and-sse.md 的缺口表）。
  */
 import { computed, reactive, watch } from 'vue';
-import { cancelChatRun, parseChatArtifact, streamChat, streamConfirm } from './api';
+import { cancelChatRun, fetchRunExecution, parseChatArtifact, streamChat, streamConfirm } from './api';
+import { fetchSessionDetail } from '@/api/sessions';
+import type { ToolApprovalResolvedEvent } from './approvalSync';
 import { loadConversation } from './history';
 import { CONSOLE_USER_ID } from './model';
 import { platformGovernanceApi } from '@/api/platformGovernance';
@@ -89,6 +91,8 @@ const openSeq = new Map<string, number>();
 /** 自增序号只用于生成消息 key，与后端无关，所以模块级一个计数器就够。 */
 let counter = 0;
 
+/** 每个待确认工单出现时，会话里已经存在的 runId 快照；用于识别审批后新增的恢复 run。 */
+const approvalBaselines = new Map<string, Set<string>>();
 /**
  * @param agentId 当前 agent 的取值函数（传 ref 或 computed 都行）。
  *                收成函数而不是 Ref<string>：computed 的 value 是只读的，
@@ -120,6 +124,10 @@ export function useChat(agentId: () => string) {
     }
     return null;
   });
+  /** 已经由后台审批接管、正在轮询恢复 run 的轮次。 */
+  const externalApprovalPending = computed(() =>
+    turns.value.some((turn) => Boolean(turn.externalApproval)),
+  );
 
   /**
    * 把一帧落到指定会话的指定消息上。
@@ -147,7 +155,12 @@ export function useChat(agentId: () => string) {
         // runId 记在「这一条回答」上而不是会话上：一次提问 = 一条 run，
         // 会话里有多少轮就有多少个 run。挂到会话上会让历史答案都指向最后一次执行。
         const runId = text(frame.data.runId);
-        if (runId && (!preserveRunId || !turn.runId)) turn.runId = runId;
+        if (runId && (!preserveRunId || !turn.runId)) {
+          turn.runId = runId;
+        } else if (runId && runId !== turn.runId) {
+          // 确认恢复是新的 run：首次 runId 保留用于追溯请求，链路入口改挂继续执行的那条。
+          turn.continuationRunId = runId;
+        }
         const turnId = text(frame.data.turnId);
         if (turnId && !turn.turnId) turn.turnId = turnId;
         break;
@@ -188,6 +201,7 @@ export function useChat(agentId: () => string) {
         turn.confirmation = confirmation;
         turn.status = 'awaiting';
         turn.activity = '等待确认工具调用';
+        void captureApprovalBaseline(target, turn, confirmation);
         autoCollapseThinking(turn);
         break;
       }
@@ -219,6 +233,7 @@ export function useChat(agentId: () => string) {
           turn.status = frame.data.status === 'ERROR' ? 'error' : 'done';
           turn.activity = '';
           turn.confirmation = null;
+          turn.externalApproval = false;
         }
         autoCollapseThinking(turn);
         break;
@@ -228,6 +243,7 @@ export function useChat(agentId: () => string) {
         turn.error = text(frame.data.message);
         turn.activity = '';
         turn.confirmation = null;
+        turn.externalApproval = false;
         autoCollapseThinking(turn);
         break;
     }
@@ -302,8 +318,8 @@ export function useChat(agentId: () => string) {
   /**
    * 提交当前工具确认决定并恢复执行。
    *
-   * <p>确认期间继续复用同一条 assistant turn；恢复流的新 run 帧不覆盖首次 runId，
-   * 页面的“执行链路”入口仍指向最初的用户请求。
+   * <p>确认期间继续复用同一条 assistant turn；恢复流的新 run 帧记到
+   * continuationRunId，执行链路入口会指向批准之后真正继续运行的链路。
    */
   async function confirm(decisions: ToolConfirmationDecision[]): Promise<void> {
     const agent = agentId();
@@ -326,9 +342,11 @@ export function useChat(agentId: () => string) {
     reply.status = 'streaming';
     reply.activity = '正在恢复已确认的工具调用…';
     reply.confirmation = null;
+    reply.externalApproval = false;
 
     const controller = new AbortController();
     controllers.set(agent, controller);
+    let handedOff = false;
     try {
       await streamConfirm(
         agent,
@@ -340,26 +358,42 @@ export function useChat(agentId: () => string) {
         controller.signal,
       );
       if (reply.status === 'streaming') reply.status = 'done';
+      approvalBaselines.delete(confirmation.confirmationId);
     } catch (cause) {
       if (cause instanceof Error && cause.name === 'AbortError') {
         settleAbort(reply);
+      } else if (confirmationAlreadyHandled(cause)) {
+        /*
+         * 管理员审批与本人确认并发时只有一个能消费工单。落败的一方不要显示
+         * “请稍后刷新”：把等待确认状态放回去，交给外部审批轮询立即接上恢复 run。
+         */
+        reply.confirmation = confirmation;
+        reply.status = 'awaiting';
+        reply.activity = '等待确认工具调用';
+        target.sending = false;
+        handedOff = true;
+        void refreshPendingConfirmation();
       } else {
         reply.status = 'error';
         reply.error = describe(cause);
+        approvalBaselines.delete(confirmation.confirmationId);
       }
     } finally {
-      target.sending = false;
+      if (!handedOff) {
+        target.sending = false;
+        approvalBaselines.delete(confirmation.confirmationId);
+      }
       if (controllers.get(agent) === controller) controllers.delete(agent);
-      reply.activity = '';
+      if (!handedOff) reply.activity = '';
     }
   }
 
   /**
    * 管理员在当前聊天页直接处理 ADMIN 工单。
    *
-   * <p>这里调用审批中心的提交接口。服务端落库后立即返回，Agent 在后台继续执行；
-   * 页面不读取恢复 SSE，也不等待整个回答结束。后续完整回答由会话状态持久化，
-   * 重新打开该历史会话即可查看。
+   * <p>审批接口落库后立即返回，后台任务负责恢复执行。这里不把提示停在
+   * “稍后重新打开会话”，而是马上把当前轮切到恢复执行态；随后由原对话页轮询
+   * 新增 run，执行完成后自动回放完整对话并挂出执行链路。
    */
   async function approveAsAdministrator(
     decisions: ToolConfirmationDecision[],
@@ -384,6 +418,7 @@ export function useChat(agentId: () => string) {
     const confirmation = reply.confirmation;
     target.error = '';
     target.sending = true;
+    await captureApprovalBaseline(target, reply, confirmation);
     try {
       const result = await platformGovernanceApi.decideToolApproval(
         confirmation.confirmationId,
@@ -394,16 +429,18 @@ export function useChat(agentId: () => string) {
         })),
         note,
       );
-      reply.confirmation = null;
-      reply.status = 'done';
-      reply.activity = '';
-      reply.notice = `${result.message || '审批已提交，Agent 将在后台继续执行'}；稍后重新打开此会话可查看完整结果。`;
-      return reply.notice;
+      // 保留 confirmation 供轮询按 confirmationId 找基线；status 已离开 awaiting，
+      // 所以待确认弹窗会立刻关闭，页面恢复为正常对话并显示正在恢复执行。
+      reply.externalApproval = true;
+      reply.status = 'streaming';
+      reply.activity = '审批已提交，正在恢复执行…';
+      reply.notice = '';
+      return result.message || '审批已提交，正在恢复执行';
     } catch (cause) {
       target.error = describe(cause);
       throw cause;
     } finally {
-      target.sending = false;
+      if (!reply.externalApproval) target.sending = false;
     }
   }
 
@@ -435,7 +472,8 @@ export function useChat(agentId: () => string) {
     if (reply.status === 'stopping') return;
 
     // 极早期停止：run 帧尚未回来，服务端还没有可定位的 run，只能断开本轮请求。
-    if (!reply.runId) {
+    const cancelRunId = reply.continuationRunId || reply.runId;
+    if (!cancelRunId) {
       reply.status = 'cancelled';
       controller?.abort();
       reply.activity = '';
@@ -448,7 +486,7 @@ export function useChat(agentId: () => string) {
     try {
       const view = await cancelChatRun(
         agent,
-        reply.runId,
+        cancelRunId,
         target.userId || readCurrentUsername() || CONSOLE_USER_ID,
       );
       if (view.status === 'CANCELLED') {
@@ -478,6 +516,7 @@ export function useChat(agentId: () => string) {
     if (!target) return;
     // 作废在途的那次回放：新对话开始了，它不该再往空列表里铺上一个会话的内容
     openSeq.set(agentId(), (openSeq.get(agentId()) ?? 0) + 1);
+    clearApprovalTracking(target);
     target.turns = [];
     target.sessionId = '';
     target.userId = '';
@@ -515,6 +554,7 @@ export function useChat(agentId: () => string) {
     openSeq.set(agent, seq);
 
     abortTransport(agent);
+    clearApprovalTracking(target);
     target.sessionId = targetSessionId;
     target.userId = targetUserId;
     target.turns = [];
@@ -534,11 +574,261 @@ export function useChat(agentId: () => string) {
     }
   }
 
+  /** 换会话 / 新对话时清掉旧确认的基线，避免把上一轮的 run 误认成本次恢复。 */
+  function clearApprovalTracking(target: Conversation): void {
+    for (const turn of target.turns) {
+      if (turn.confirmation) approvalBaselines.delete(turn.confirmation.confirmationId);
+    }
+  }
+
+  /**
+   * 在审批前记下会话已有的 runId。之后出现的第一条新 run 就是审批恢复执行。
+   * 这一步失败不阻止审批，轮询会在下一次获取会话时补齐基线。
+   */
+  async function captureApprovalBaseline(
+    target: Conversation,
+    reply: ChatTurn,
+    confirmation: ChatConfirmation,
+    prefetched?: { runs: Array<{ runId: string }> },
+  ): Promise<void> {
+    if (approvalBaselines.has(confirmation.confirmationId)) return;
+    const currentUser = target.userId || readCurrentUsername();
+    if (!currentUser || !target.sessionId) return;
+    try {
+      const detail = prefetched ?? await fetchSessionDetail(currentUser, target.sessionId);
+      if (approvalBaselines.has(confirmation.confirmationId)) return;
+      const baseline = new Set(detail.runs.map((run) => run.runId));
+      if (reply.runId) baseline.add(reply.runId);
+      approvalBaselines.set(confirmation.confirmationId, baseline);
+    } catch {
+      // 基线获取失败时保留待确认状态，由下一次轮询继续。
+    }
+  }
+
+  /**
+   * 外部审批后的恢复 run 收口：尽量从状态存储回放完整对话，并把继续执行链路
+   * 挂到最后一轮回答上。没有状态存储时仍保留当前对话，不把页面卡在确认弹窗里。
+   */
+  async function completeExternalRun(
+    agent: string,
+    target: Conversation,
+    reply: ChatTurn,
+    runId: string,
+    status: string,
+    reason: string | null = null,
+  ): Promise<void> {
+    reply.confirmation = null;
+    reply.externalApproval = false;
+    reply.continuationRunId = runId;
+    reply.activity = '';
+    reply.notice = '';
+    target.sending = false;
+    const normalized = status.toUpperCase();
+    if (normalized === 'FAILED' || normalized === 'ORPHANED' || normalized === 'ERROR') {
+      reply.status = 'error';
+      reply.error = reason || '审批已处理，但执行失败';
+      return;
+    }
+    if (normalized === 'CANCELLED') {
+      reply.status = 'cancelled';
+      reply.error = '';
+      return;
+    }
+    try {
+      const currentUser = target.userId || readCurrentUsername();
+      const loaded = currentUser && target.sessionId
+        ? await loadConversation(agent, currentUser, target.sessionId)
+        : [];
+      if (loaded.length > 0) {
+        const lastAssistant = [...loaded].reverse().find((item) => item.role === 'assistant');
+        if (lastAssistant) {
+          lastAssistant.continuationRunId = runId;
+          lastAssistant.status = 'done';
+          lastAssistant.activity = '';
+          lastAssistant.error = '';
+          lastAssistant.notice = '';
+        }
+        target.turns = loaded;
+        return;
+      }
+    } catch {
+      // 读取回放失败不能把已经完成的执行重新变成错误：保留当前轮与链路入口即可。
+    }
+    reply.status = 'done';
+    reply.error = '';
+    if (!reply.text) reply.activity = '审批已处理，执行完成';
+  }
+
+  /**
+   * 管理员（可能来自审批中心或另一台设备）批准后，原对话页通过会话新增 run
+   * 发现恢复执行，立即关闭确认弹窗并转入正常对话 / 执行链路状态。
+   */
+  async function refreshPendingConfirmation(): Promise<'idle' | 'pending' | 'resolved'> {
+    const agent = agentId();
+    const target = store[agent];
+    if (!agent || !target) return 'idle';
+
+    let reply: ChatTurn | undefined;
+    for (let i = target.turns.length - 1; i >= 0; i -= 1) {
+      const candidate = target.turns[i];
+      if ((candidate.status === 'awaiting' && candidate.confirmation) || candidate.externalApproval) {
+        reply = candidate;
+        break;
+      }
+    }
+    if (!reply) return 'idle';
+
+    // 已定位恢复 run：直接查执行状态，终态后回放完整会话。
+    if (reply.externalApproval && reply.continuationRunId) {
+      try {
+        const view = await fetchRunExecution(agent, reply.continuationRunId);
+        if (store[agent] !== target || !target.turns.includes(reply)) return 'idle';
+        if (view.terminal) {
+          await completeExternalRun(
+            agent,
+            target,
+            reply,
+            reply.continuationRunId,
+            view.status,
+            view.statusReason,
+          );
+          return 'resolved';
+        }
+        reply.status = 'streaming';
+        reply.activity = '审批已通过，正在继续执行…';
+        return 'pending';
+      } catch {
+        return 'pending';
+      }
+    }
+
+    const confirmation = reply.confirmation;
+    if (!confirmation) return 'idle';
+    if (!reply.externalApproval && confirmation.expiresAtMs > 0 && Date.now() > confirmation.expiresAtMs) {
+      reply.status = 'error';
+      reply.error = '工具调用确认已过期，请重新发起本次调用';
+      reply.confirmation = null;
+      reply.activity = '';
+      approvalBaselines.delete(confirmation.confirmationId);
+      return 'resolved';
+    }
+
+    const currentUser = target.userId || readCurrentUsername();
+    if (!currentUser || !target.sessionId) return 'pending';
+    try {
+      const detail = await fetchSessionDetail(currentUser, target.sessionId);
+      if (store[agent] !== target || !target.turns.includes(reply)) return 'idle';
+      if (!reply.externalApproval && reply.status !== 'awaiting') return 'idle';
+      if (!approvalBaselines.has(confirmation.confirmationId)) {
+        await captureApprovalBaseline(target, reply, confirmation, detail);
+        return 'pending';
+      }
+      const known = approvalBaselines.get(confirmation.confirmationId)!;
+      const continuation = detail.runs.find((run) => !known.has(run.runId));
+      if (!continuation) return 'pending';
+
+      approvalBaselines.delete(confirmation.confirmationId);
+      reply.confirmation = null;
+      reply.externalApproval = true;
+      reply.continuationRunId = continuation.runId;
+      reply.status = 'streaming';
+      reply.activity = '工具调用已批准，正在继续执行…';
+      reply.notice = '';
+      target.sending = true;
+
+      if (continuation.status === 'success') {
+        await completeExternalRun(agent, target, reply, continuation.runId, 'DONE');
+        return 'resolved';
+      }
+      if (continuation.status === 'failed') {
+        await completeExternalRun(agent, target, reply, continuation.runId, 'FAILED', continuation.error);
+        return 'resolved';
+      }
+      return 'pending';
+    } catch {
+      return 'pending';
+    }
+  }
+
+  /**
+   * 审批中心的即时通知：后台恢复已经排队，立刻把原对话从“等确认”切回正常对话。
+   * 跨浏览器仍由 refreshPendingConfirmation 轮询兜底。
+   */
+  function applyExternalApproval(event: ToolApprovalResolvedEvent): boolean {
+    const agent = agentId();
+    if (!agent || event.agentId !== agent) return false;
+    const target = store[agent];
+    if (!target) return false;
+    if (event.userId && target.userId && event.userId !== target.userId) return false;
+    if (event.sessionId && target.sessionId && event.sessionId !== target.sessionId) return false;
+
+    let reply: ChatTurn | undefined;
+    for (let i = target.turns.length - 1; i >= 0; i -= 1) {
+      const turn = target.turns[i];
+      if (turn.confirmation?.confirmationId === event.confirmationId) {
+        reply = turn;
+        break;
+      }
+    }
+    if (!reply) return false;
+
+    if (event.runId) reply.continuationRunId = event.runId;
+    const status = event.status.toUpperCase();
+    if (status === 'CANCELLED') {
+      approvalBaselines.delete(event.confirmationId);
+      reply.confirmation = null;
+      reply.status = 'cancelled';
+      reply.externalApproval = false;
+      reply.activity = '';
+      target.sending = false;
+      return true;
+    }
+    if (status === 'ERROR' || status === 'FAILED') {
+      approvalBaselines.delete(event.confirmationId);
+      reply.confirmation = null;
+      reply.status = 'error';
+      reply.error = '审批已处理，但执行失败';
+      reply.externalApproval = false;
+      reply.activity = '';
+      target.sending = false;
+      return true;
+    }
+    if (status === 'DONE') {
+      approvalBaselines.delete(event.confirmationId);
+      if (event.output) reply.text += event.output;
+      reply.confirmation = null;
+      reply.status = 'done';
+      reply.externalApproval = false;
+      reply.activity = reply.text ? '' : '审批已处理，执行完成';
+      reply.notice = '';
+      reply.error = '';
+      target.sending = false;
+      return true;
+    }
+
+    // 服务端已受理并排队后台恢复：保留 confirmation 供轮询确认工单，但 status
+    // 离开 awaiting 后待确认弹窗会立即消失，画面回到正常对话。
+    reply.externalApproval = true;
+    reply.status = 'streaming';
+    reply.activity = '审批已提交，正在恢复执行…';
+    reply.notice = '';
+    target.sending = true;
+    return true;
+  }
+
   return {
     turns, sessionId, userId, sending, loadingHistory, error, lastTurn,
-    pendingConfirmation,
+    pendingConfirmation, externalApprovalPending,
     send, confirm, approveAsAdministrator, stop, reset, openSession,
+    refreshPendingConfirmation, applyExternalApproval,
   };
+}
+
+function confirmationAlreadyHandled(cause: unknown): boolean {
+  const message = describe(cause);
+  return message.includes('已被其他请求处理')
+    || message.includes('已处理或已过期')
+    || message.includes('确认请求不存在');
 }
 
 function abortTransport(agent: string): void {

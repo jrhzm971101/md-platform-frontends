@@ -2323,6 +2323,39 @@ describe('Agent 运行期权限预览', () => {
   });
 });
 
+describe('权限规则创建表单', () => {
+  beforeEach(() => {
+    installFetchStub();
+    warnSpy = spyOnWarnings();
+  });
+
+  afterEach(() => {
+    verifyNoUnresolvedComponents(warnSpy);
+    vi.unstubAllGlobals();
+  });
+
+  it('先选工具或工具组，只保留一个目标下拉框，并把缺失项标在控件上', async () => {
+    const wrapper = await mountRoute('/permission-rules');
+    try {
+      await clickButton(wrapper, '+ 新建规则');
+      const dialog = wrapper.find('.el-dialog');
+      expect(dialog.exists()).toBe(true);
+      expect(dialog.text()).toContain('绑定类型');
+      expect(dialog.findAll('.el-radio-button').length).toBe(2);
+      // 绑定区域只有一个目标下拉框；行为 / 确认人下拉属于其它表单项
+      const targetItems = dialog
+        .findAll('.el-form-item')
+        .filter((item) => /绑定工具/.test(item.text()));
+      expect(targetItems).toHaveLength(1);
+      expect(targetItems[0].findAll('.el-select')).toHaveLength(1);
+      expect(dialog.find('.problems').exists()).toBe(false);
+      expect(dialog.findAll('.el-form-item.is-error').length).toBeGreaterThan(0);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+});
+
 describe('工作流设计器把 spec 画成图', () => {
   beforeEach(() => {
     installFetchStub();
@@ -4134,6 +4167,21 @@ describe('顶栏的平台切换与返回门户', () => {
        * 就宣告此路不通，而通不通取决于部署形态，用户看不到那个条件）。
        */
       expect(portal.attributes('disabled')).toBeUndefined();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('顶栏为所有页面提供刷新当前页面的入口', async () => {
+    const wrapper = await mountRoute('/');
+    try {
+      const refresh = wrapper.find('.refreshbtn');
+      expect(refresh.exists()).toBe(true);
+      expect(refresh.text()).toContain('刷新');
+      expect(refresh.attributes('disabled')).toBeUndefined();
+      await refresh.trigger('click');
+      await settle(60);
+      expect(wrapper.find('.refreshbtn').exists()).toBe(true);
     } finally {
       wrapper.unmount();
     }

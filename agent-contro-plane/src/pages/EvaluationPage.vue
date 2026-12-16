@@ -9,6 +9,7 @@ import { computed, reactive, ref } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
+import { confirmDeleteAction } from '@/features/controlplane/feedback';
 import {
   cancelEvaluationRun,
   compareEvaluationRuns,
@@ -655,9 +656,12 @@ const deleteCaseMutation = useMutation({
 });
 
 async function confirmDeleteCase(row: EvaluationCase) {
-  await ElMessageBox.confirm(`确认删除评测案例「${row.name}」？`, '删除评测案例', {
-    type: 'warning',
+  const ok = await confirmDeleteAction({
+    entity: '评测案例',
+    name: row.name,
+    detail: '删除后不可恢复。',
   });
+  if (!ok) return;
   await deleteCaseMutation.mutateAsync(row.caseId);
 }
 
@@ -749,9 +753,12 @@ const deleteSuiteMutation = useMutation({
 });
 
 async function confirmDeleteSuite(row: EvaluationSuite) {
-  await ElMessageBox.confirm(`确认删除评测集「${row.name}」？历史运行记录会保留。`, '删除评测集', {
-    type: 'warning',
+  const ok = await confirmDeleteAction({
+    entity: '评测集',
+    name: row.name,
+    detail: '历史运行记录会保留。',
   });
+  if (!ok) return;
   await deleteSuiteMutation.mutateAsync(row.suiteId);
 }
 

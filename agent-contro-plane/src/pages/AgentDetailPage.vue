@@ -54,7 +54,7 @@ import type {
   AgentWorkspaceEntity,
   TriState,
 } from '@/api/controlplane/types';
-import { notifyFailure, notifyPublish, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmDeleteAction, notifyFailure, notifyPublish, notifySuccess } from '@/features/controlplane/feedback';
 import { editableCopy } from '@/lib/clone';
 import { createDefaultHarnessMemory } from '@/lib/harnessMemory';
 import { STATE_STORE_OPTIONS, normalizeStateStore } from '@/lib/stateStore';
@@ -892,15 +892,12 @@ function statusTone(): 'ok' | 'off' | 'rw' {
 }
 
 async function confirmDelete() {
-  try {
-    await ElMessageBox.confirm(
-      `删除「${props.agentId}」会同时删掉它的引用、运行时、记忆、工作区与子 agent 行，不可恢复。`,
-      '删除 Agent',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-    );
-  } catch {
-    return;
-  }
+  const ok = await confirmDeleteAction({
+    entity: 'Agent',
+    name: props.agentId,
+    detail: '它的引用、运行时、记忆、工作区与子 Agent 行会一起删除，且不可恢复。',
+  });
+  if (!ok) return;
   deleteMutation.mutate();
 }
 

@@ -7,7 +7,7 @@ import type {
   EnvGroupSaveRequest,
   EnvGroupTemplate,
 } from '@/api/controlplane/types';
-import { notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmDeleteAction, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
 import type { EnvironmentCatalog } from './useEnvironmentCatalog';
 
 interface DraftKey {
@@ -264,16 +264,12 @@ export function useGroupManager(
   }
 
   async function confirmDeleteGroup(group: EnvGroupTemplate): Promise<void> {
-    try {
-      await ElMessageBox.confirm(
-        `删除分组「${group.displayName}」会连同它的 ${group.keys.length} 个键声明，`
-          + '以及所有环境下这些键的值一起删除，且不可恢复。',
-        '确认删除变量分组',
-        { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-      );
-    } catch {
-      return;
-    }
+    const ok = await confirmDeleteAction({
+      entity: '变量分组',
+      name: group.displayName,
+      detail: `它的 ${group.keys.length} 个键声明以及所有环境下这些键的值会一起删除，且不可恢复。`,
+    });
+    if (!ok) return;
     deleteGroupMutation.mutate(group.groupCode);
   }
 

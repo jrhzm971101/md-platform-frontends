@@ -29,7 +29,7 @@ import {
   saveMcpServer,
 } from '@/api/controlplane';
 import type { McpServerEntity } from '@/api/controlplane/types';
-import { notifyFailure, notifyPublish, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmDeleteAction, notifyFailure, notifyPublish, notifySuccess } from '@/features/controlplane/feedback';
 import { ApiError } from '@/lib/apiClient';
 import { fromRecord, toRecord, type KVRow } from '@/lib/kvRows';
 import { queryKeys } from '@/lib/queryKeys';
@@ -42,7 +42,6 @@ import EmptyState from '@/components/ui/EmptyState.vue';
 import AppCard from '@/components/ui/AppCard.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import TagSummary from '@/components/ui/TagSummary.vue';
-import AppNote from '@/components/ui/AppNote.vue';
 import KeyValueEditor from '@/components/ui/KeyValueEditor.vue';
 import VersionsPanel from '@/components/controlplane/VersionsPanel.vue';
 import DataPager from '@/components/ui/DataPager.vue';
@@ -202,7 +201,13 @@ const canSave = computed(() => {
   // （没有 url 就没有可连的端点，没有显示名卡片标题就是空白）。
   return Boolean(row?.serverName?.trim()) && Boolean(row?.displayName?.trim()) && Boolean(row?.url?.trim());
 });
-// ==================== 写操作 ====================
+
+/** 必填项缺失时直接标红控件，底部不再显示汇总说明。 */
+const fieldInvalid = computed(() => ({
+  serverName: Boolean(creating.value && !draft.value?.serverName?.trim()),
+  displayName: !draft.value?.displayName?.trim(),
+  url: !draft.value?.url?.trim(),
+}));// ==================== 写操作 ====================
 
 function payload(): McpServerEntity {
   return {
@@ -282,15 +287,12 @@ async function confirmDelete() {
     );
     return;
   }
-  try {
-    await ElMessageBox.confirm(`删除「${name}」后不可恢复，版本快照也会一并消失。`, '删除 MCP 服务', {
-      type: 'warning',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-    });
-  } catch {
-    return;
-  }
+  const ok = await confirmDeleteAction({
+    entity: 'MCP 服务',
+    name,
+    detail: '删除后不可恢复，版本快照也会一并消失。',
+  });
+  if (!ok) return;
   deleteMutation.mutate(name);
 }
 
@@ -426,12 +428,9 @@ watch(drawerOpen, (open) => {
       </header>
 
       <div class="dw__bd">
-        <AppNote v-if="!canSave" tone="warn" class="mb">
-          请填写服务名称、显示名和端点地址。
-        </AppNote>
         <el-form label-position="top">
           <div class="form-2col" :class="{ 'form-2col--single': !creating }">
-            <el-form-item v-if="creating">
+            <el-form-item v-if="creating" required :class="{ 'is-error': fieldInvalid.serverName }">
               <template #label>
                 <FieldLabel
                   label="服务标识"
@@ -459,14 +458,14 @@ watch(drawerOpen, (open) => {
             </el-form-item>
           </div>
 
-          <el-form-item>
+          <el-form-item required :class="{ 'is-error': fieldInvalid.displayName }">
             <template #label>
               <FieldLabel label="显示名" help="在服务列表和智能体绑定选择器中展示的名称。" />
             </template>
             <el-input v-model="draft.displayName" placeholder="例如 企微文档服务" />
           </el-form-item>
 
-          <el-form-item>
+          <el-form-item required :class="{ 'is-error': fieldInvalid.url }">
             <template #label>
               <FieldLabel label="服务端点地址" help="外部工具服务的完整访问地址。" />
             </template>

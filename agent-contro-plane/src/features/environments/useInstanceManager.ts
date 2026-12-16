@@ -1,6 +1,5 @@
 import { computed, ref } from 'vue';
 import { useMutation } from '@tanstack/vue-query';
-import { ElMessageBox } from 'element-plus';
 import {
   createEnvInstance,
   deleteEnvInstance,
@@ -12,7 +11,7 @@ import type {
   EnvInstanceRow,
   EnvInstanceSaveRequest,
 } from '@/api/controlplane/types';
-import { notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmDeleteAction, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
 import type { EnvironmentCatalog } from './useEnvironmentCatalog';
 
 interface InstanceForm {
@@ -263,15 +262,12 @@ export function useInstanceManager(
   }
 
   async function confirmDeleteInstance(row: EnvInstanceRow): Promise<void> {
-    try {
-      await ElMessageBox.confirm(
-        `删除实例「${row.displayName || row.instanceCode}」会连同它的配置值和所有环境绑定一起删除，且不可恢复。`,
-        '确认删除实例',
-        { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-      );
-    } catch {
-      return;
-    }
+    const ok = await confirmDeleteAction({
+      entity: '变量实例',
+      name: row.displayName || row.instanceCode,
+      detail: '它的配置值和所有环境绑定会一起删除，且不可恢复。',
+    });
+    if (!ok) return;
     deleteInstanceMutation.mutate(row);
   }
 

@@ -30,7 +30,7 @@ import {
 } from '@/api/controlplane';
 import { ApiError } from '@/lib/apiClient';
 import type { PromptEntity } from '@/api/controlplane/types';
-import { notifyFailure, notifyPublish, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmDeleteAction, notifyFailure, notifyPublish, notifySuccess } from '@/features/controlplane/feedback';
 import { queryKeys } from '@/lib/queryKeys';
 import { agentDisplayName } from '@/lib/agentDisplay';
 import PageHeader from '@/components/ui/PageHeader.vue';
@@ -41,7 +41,6 @@ import EmptyState from '@/components/ui/EmptyState.vue';
 import AppCard from '@/components/ui/AppCard.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import TagSummary from '@/components/ui/TagSummary.vue';
-import AppNote from '@/components/ui/AppNote.vue';
 import VersionsPanel from '@/components/controlplane/VersionsPanel.vue';
 import DataPager from '@/components/ui/DataPager.vue';
 import FieldLabel from '@/components/ui/FieldLabel.vue';
@@ -202,6 +201,12 @@ const drawerProblems = computed(() => {
 });
 const canSave = computed(() => drawerProblems.value.length === 0);
 
+/** 只给缺失控件标红；表单下方不再汇总一份缺失清单。 */
+const fieldInvalid = computed(() => ({
+  promptKey: Boolean(creating.value && !draft.value?.promptKey?.trim()),
+  displayName: !draft.value?.displayName?.trim(),
+  body: draft.value?.body === null,
+}));
 // ==================== 写操作 ====================
 
 const saveMutation = useMutation({
@@ -278,15 +283,12 @@ async function confirmDelete() {
     );
     return;
   }
-  try {
-    await ElMessageBox.confirm(
-      `删除「${key}」后不可恢复，版本快照也会一并消失。`,
-      '删除 Prompt',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-    );
-  } catch {
-    return; // 用户取消
-  }
+  const ok = await confirmDeleteAction({
+    entity: 'Prompt',
+    name: key,
+    detail: '删除后不可恢复，版本快照也会一并消失。',
+  });
+  if (!ok) return;
   deleteMutation.mutate(key);
 }
 
@@ -414,9 +416,8 @@ const bodyChars = computed(() => draft.value?.body?.length ?? 0);
       </header>
 
       <div class="dw__bd">
-        <AppNote v-if="!canSave" tone="warn" class="mb">{{ drawerProblems.join('；') }}</AppNote>
         <el-form label-position="top">
-          <el-form-item v-if="creating" required>
+          <el-form-item v-if="creating" required :class="{ 'is-error': fieldInvalid.promptKey }">
             <template #label>
               <FieldLabel label="提示词标识" help="智能体引用提示词时使用的稳定标识，创建后不可修改。" />
             </template>
@@ -428,7 +429,7 @@ const bodyChars = computed(() => draft.value?.body?.length ?? 0);
             />
           </el-form-item>
 
-          <el-form-item required>
+          <el-form-item required :class="{ 'is-error': fieldInvalid.displayName }">
             <template #label>
               <FieldLabel label="显示名" help="在提示词列表和绑定选择器中展示的名称。" />
             </template>
@@ -469,14 +470,16 @@ const bodyChars = computed(() => draft.value?.body?.length ?? 0);
             <h3>正文</h3>
             <span class="hint">{{ bodyChars }} 字符</span>
           </div>
-          <el-input
-            v-model="draft.body"
-            type="textarea"
-            :rows="18"
-            resize="vertical"
-            class="body-input"
-            placeholder="纯文本 / Markdown。装配时原样进 sysPrompt，后端不做任何加工。"
-          />
+          <div :class="{ 'field-invalid': fieldInvalid.body }">
+            <el-input
+              v-model="draft.body"
+              type="textarea"
+              :rows="18"
+              resize="vertical"
+              class="body-input"
+              placeholder="纯文本 / Markdown。装配时原样进 sysPrompt，后端不做任何加工。"
+            />
+          </div>
         </div>
 
         <div v-if="ownersOf(draft.promptKey).length > 0" class="sec">

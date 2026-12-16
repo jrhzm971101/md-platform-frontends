@@ -246,6 +246,16 @@ const wizardProblems = computed(() => {
   if (!form.value.displayName.trim()) problems.push('显示名不能为空');
   return problems;
 });
+/** 每个字段自己的缺失/格式状态：直接标红对应输入框，不再在表单底部列清单。 */
+const wizardFieldInvalid = computed(() => {
+  const name = form.value.agentName.trim();
+  return {
+    agentName: !name
+      || !/^[A-Za-z0-9_-]+$/.test(name)
+      || list.value.some((row) => row.agentName === name),
+    displayName: !form.value.displayName.trim(),
+  };
+});
 
 /**
  * 组装行束。
@@ -509,7 +519,7 @@ const reloadAllMutation = useMutation({
         <div class="form-section__hd">
           <h3>基本信息</h3>
         </div>
-      <el-form-item required>
+      <el-form-item required :class="{ 'is-error': wizardFieldInvalid.agentName }">
         <template #label>
           <FieldLabel
             label="智能体标识"
@@ -519,7 +529,7 @@ const reloadAllMutation = useMutation({
         <el-input v-model="form.agentName" class="mono" placeholder="例如 my_new_agent" />
       </el-form-item>
 
-      <el-form-item required>
+      <el-form-item required :class="{ 'is-error': wizardFieldInvalid.displayName }">
         <template #label>
           <FieldLabel label="显示名" help="在列表、对话页和选择器中展示的名称。" />
         </template>
@@ -788,10 +798,6 @@ const reloadAllMutation = useMutation({
       </section>
     </el-form>
 
-    <ul v-if="wizardProblems.length > 0" class="wiz__problems" role="alert">
-      <li v-for="item in wizardProblems" :key="item">{{ item }}</li>
-    </ul>
-
     <template #footer>
       <div class="row wiz__ft">
         <el-checkbox v-model="publishOnCreate">创建后立即发布</el-checkbox>
@@ -815,13 +821,6 @@ const reloadAllMutation = useMutation({
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 var(--s4);
-}
-.wiz__problems {
-  margin: var(--s3) 0 0;
-  padding-left: 18px;
-  color: var(--red);
-  font-size: 13px;
-  line-height: 1.8;
 }
 .wiz__ft {
   width: 100%;

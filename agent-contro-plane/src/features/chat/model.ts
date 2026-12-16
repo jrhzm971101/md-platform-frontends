@@ -106,6 +106,17 @@ export interface ChatTurn {
    * 只挂在 assistant 那条上：run 是 agent 的一次执行，用户消息本身没有。
    */
   runId: string;
+
+  /**
+   * 确认 / 管理员审批恢复后，后端为后续执行生成的 runId。
+   *
+   * <p>首次请求的 runId 留在 {@link runId} 里，恢复执行是另一条 run；页面的
+   * 「执行链路」入口优先指向这条继续执行链路，才能看到批准之后真正执行了什么。
+   */
+  continuationRunId?: string;
+  /** 当前轮是否正在由外部（管理员审批）恢复执行，用于页面接管轮询与状态展示。 */
+  externalApproval?: boolean;
+
   /**
    * streaming = 正在执行；stopping = 已提交取消、等待执行方退出；
    * awaiting = 等待工具确认；cancelled = 执行方已确认停止。

@@ -29,7 +29,7 @@ import FilterField from '@/components/ui/FilterField.vue';
 import MetricCard from '@/components/ui/MetricCard.vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import TableCard from '@/components/ui/TableCard.vue';
-import { notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmDeleteAction, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
 import {
   AUTH_DISABLED,
   PLATFORM_PERMISSION_WILDCARD,
@@ -213,20 +213,12 @@ function closeDetail() {
 
 async function confirmDelete(row: RagDocument) {
   const title = documentTitle(row);
-  try {
-    await ElMessageBox.confirm(
-      `删除「${title}」会同时移除它在知识库中的全部内容片段，操作不可撤销。`,
-      '删除知识库文档',
-      {
-        type: 'warning',
-        confirmButtonText: '删除',
-        cancelButtonText: '取消',
-        confirmButtonClass: 'el-button--danger',
-      },
-    );
-  } catch {
-    return;
-  }
+  const ok = await confirmDeleteAction({
+    entity: '知识库文档',
+    name: title,
+    detail: '它在知识库中的全部内容片段会一并移除，操作不可恢复。',
+  });
+  if (!ok) return;
   deleting.mutate(row.documentId);
 }
 

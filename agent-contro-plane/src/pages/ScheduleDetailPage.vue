@@ -2,7 +2,6 @@
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { ElMessageBox } from 'element-plus';
 import { listAgents, listPrompts } from '@/api/controlplane';
 import {
   cancelScheduleRun,
@@ -24,7 +23,7 @@ import TableCard from '@/components/ui/TableCard.vue';
 import DataPager from '@/components/ui/DataPager.vue';
 import MetadataTable from '@/components/ui/MetadataTable.vue';
 import type { KVItem } from '@/components/ui/types';
-import { notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmDeleteAction, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
 import {
   formatInterval,
   runStatusText,
@@ -179,15 +178,12 @@ const stateOf = (status: ScheduleRunStatus) => ({
 
 async function confirmDelete() {
   if (!schedule.value) return;
-  try {
-    await ElMessageBox.confirm(
-      `确定删除「${schedule.value.displayName}」吗？运行历史会保留。`,
-      '删除定时任务',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-    );
-  } catch {
-    return;
-  }
+  const ok = await confirmDeleteAction({
+    entity: '定时任务',
+    name: schedule.value.displayName,
+    detail: '运行历史会保留。',
+  });
+  if (!ok) return;
   deleting.mutate();
 }
 

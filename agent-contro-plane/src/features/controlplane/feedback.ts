@@ -13,7 +13,7 @@
  * 而且这两类失败都需要用户停下来处理，不该三秒后自己消失（duration: 0）。
  */
 import { h } from 'vue';
-import { ElNotification } from 'element-plus';
+import { ElMessageBox, ElNotification } from 'element-plus';
 import { referencingAgentsOf, violationsOf } from '@/api/controlplane';
 
 const LIST_STYLE = 'margin: 0; padding-left: 18px; line-height: 1.8;';
@@ -59,6 +59,42 @@ export function notifySuccess(title: string, message?: string): void {
   ElNotification({ title, type: 'success', message: message ?? '' });
 }
 
+/**
+ * 删除类操作统一确认框。
+ *
+ * <p>页面规范：标题只说「删除什么」，正文以「确认删除某某吗？」开头，
+ * 确认按钮必须是危险态。以前各页自己拼 ElMessageBox，标题有的写「确认删除」、
+ * 有的忘加红色按钮，用户看到的是同一类操作却得到几种不同提示。
+ */
+export async function confirmDeleteAction(options: {
+  /** 资源类型，例如「渠道」「权限规则」。 */
+  entity: string;
+  /** 被删除对象的展示名；缺省时正文不拼引号。 */
+  name?: string | null;
+  /** 删除后果说明，直接接在问句后面。 */
+  detail?: string | null;
+}): Promise<boolean> {
+  const name = options.name?.trim();
+  const subject = name ? `「${name}」` : '';
+  const detail = options.detail?.trim() ?? '';
+  const object = /^[A-Za-z]/.test(options.entity) ? ` ${options.entity}` : options.entity;
+  try {
+    await ElMessageBox.confirm(
+      `确认删除${object}${subject}吗？${detail}`,
+      `删除${object}`,
+      {
+        type: 'warning',
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+        confirmButtonClass: 'el-button--danger',
+        distinguishCancelAndClose: true,
+      },
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
 /**
  * 发布结果里带的热装配告警。
  *

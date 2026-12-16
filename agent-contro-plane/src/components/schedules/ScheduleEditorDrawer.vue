@@ -80,6 +80,15 @@ watch(
 
 const payload = computed(() => toSchedulePayload(form));
 
+/** 缺失项直接在控件上标红，不再用一条汇总错误告诉用户缺了哪些内容。 */
+const fieldInvalid = computed(() => ({
+  displayName: !form.displayName.trim(),
+  agentName: !form.agentName,
+  promptKey: form.inputMode === 'PROMPT' && !form.promptKey,
+  taskText: form.inputMode === 'TEXT' && !form.taskText.trim(),
+  cronExpression: form.scheduleMode === 'CRON' && !form.cronExpression.trim(),
+  fixedIntervalSeconds: form.scheduleMode !== 'CRON' && form.fixedIntervalSeconds < 60,
+}));
 async function validate() {
   validating.value = true;
   error.value = '';
@@ -96,18 +105,7 @@ async function validate() {
 }
 
 async function save(enableAfterCreate: boolean) {
-  if (!form.displayName.trim() || !form.agentName) {
-    error.value = '请填写任务名称并选择 Agent';
-    return;
-  }
-  if (form.inputMode === 'PROMPT' && !form.promptKey) {
-    error.value = '请选择 Prompt';
-    return;
-  }
-  if (form.inputMode === 'TEXT' && !form.taskText.trim()) {
-    error.value = '请填写任务指令';
-    return;
-  }
+  if (Object.values(fieldInvalid.value).some(Boolean)) return;
   saving.value = true;
   error.value = '';
   try {
@@ -141,13 +139,13 @@ async function save(enableAfterCreate: boolean) {
 
     <el-form label-position="top" class="schedule-form">
       <div class="form-grid">
-        <el-form-item required>
+        <el-form-item required :class="{ 'is-error': fieldInvalid.displayName }">
           <template #label>
             <FieldLabel label="任务名称" help="在定时任务列表中展示的简短业务名称。" />
           </template>
           <el-input v-model="form.displayName" maxlength="128" show-word-limit />
         </el-form-item>
-        <el-form-item required>
+        <el-form-item required :class="{ 'is-error': fieldInvalid.agentName }">
           <template #label>
             <FieldLabel label="执行智能体" help="到期后由哪个智能体执行任务输入。" />
           </template>
@@ -181,7 +179,7 @@ async function save(enableAfterCreate: boolean) {
           <el-radio-button value="PROMPT">引用提示词</el-radio-button>
         </el-radio-group>
       </el-form-item>
-      <el-form-item v-if="form.inputMode === 'TEXT'" required>
+      <el-form-item v-if="form.inputMode === 'TEXT'" required :class="{ 'is-error': fieldInvalid.taskText }">
         <template #label>
           <FieldLabel label="任务指令" help="每次触发时原样交给智能体执行的指令。" />
         </template>
@@ -192,7 +190,7 @@ async function save(enableAfterCreate: boolean) {
           placeholder="例如：整理昨天的风险预警数据并生成日报"
         />
       </el-form-item>
-      <el-form-item v-else required>
+      <el-form-item v-else required :class="{ 'is-error': fieldInvalid.promptKey }">
         <template #label>
           <FieldLabel label="提示词" help="选择每次触发时要引用的提示词版本。" />
         </template>
@@ -227,7 +225,7 @@ async function save(enableAfterCreate: boolean) {
           </el-select>
         </el-form-item>
       </div>
-      <el-form-item v-if="form.scheduleMode === 'CRON'" required>
+      <el-form-item v-if="form.scheduleMode === 'CRON'" required :class="{ 'is-error': fieldInvalid.cronExpression }">
         <template #label>
           <FieldLabel
             label="日历表达式"
@@ -236,7 +234,7 @@ async function save(enableAfterCreate: boolean) {
         </template>
         <el-input v-model="form.cronExpression" class="mono" placeholder="0 0 9 * * ?" />
       </el-form-item>
-      <el-form-item v-else required>
+      <el-form-item v-else required :class="{ 'is-error': fieldInvalid.fixedIntervalSeconds }">
         <template #label>
           <FieldLabel label="执行间隔（秒）" help="固定频率或固定延迟模式下两次触发之间的秒数。" />
         </template>

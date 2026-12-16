@@ -8,7 +8,6 @@
 import { computed, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { useRouter } from 'vue-router';
-import { ElMessageBox } from 'element-plus';
 import {
   deleteWorkspaceConfigFile,
   diffWorkspaceConfigVersions,
@@ -29,7 +28,8 @@ import type {
   WorkspaceConfigScope,
   WorkspaceConfigVersionRow,
 } from '@/api/controlplane/types';
-import { messageOf, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { ElMessageBox } from 'element-plus';
+import { confirmDeleteAction, messageOf, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
 import { queryKeys } from '@/lib/queryKeys';
 import { chatLink, harnessLink } from '@/lib/links';
 import { formatBytes, formatRelative } from '@/lib/format';
@@ -309,17 +309,14 @@ const migrateMutation = useMutation({
 });
 
 async function confirmDelete(entry: WorkspaceConfigEntry): Promise<void> {
-  try {
-    await ElMessageBox.confirm(
-      entry.directory
-        ? `删除目录「${entry.path}」下的全部配置？版本对象仍会保留，可在历史中恢复。`
-        : `删除文件「${entry.path}」？删除会生成 tombstone，下一次 Agent 调用生效。`,
-      '确认删除',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-    );
-  } catch {
-    return;
-  }
+  const ok = await confirmDeleteAction({
+    entity: entry.directory ? '目录配置' : '配置文件',
+    name: entry.path,
+    detail: entry.directory
+      ? '版本对象仍会保留，可在历史中恢复。'
+      : '删除会生成 tombstone，下一次 Agent 调用生效。',
+  });
+  if (!ok) return;
   deleteMutation.mutate(entry.path);
 }
 

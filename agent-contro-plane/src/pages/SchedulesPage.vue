@@ -2,7 +2,6 @@
 import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { ElMessageBox } from 'element-plus';
 import { listAgents, listPrompts } from '@/api/controlplane';
 import {
   deleteSchedule,
@@ -23,7 +22,7 @@ import FilterField from '@/components/ui/FilterField.vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import TableCard from '@/components/ui/TableCard.vue';
 import DataPager from '@/components/ui/DataPager.vue';
-import { notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmDeleteAction, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
 import {
   runStatusText,
   runStatusTone,
@@ -135,15 +134,12 @@ function openDetail(row: AgentSchedule) {
 }
 
 async function confirmDelete(row: AgentSchedule) {
-  try {
-    await ElMessageBox.confirm(
-      `确定删除「${row.displayName}」吗？运行历史会保留，但后续不再触发。`,
-      '删除定时任务',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-    );
-  } catch {
-    return;
-  }
+  const ok = await confirmDeleteAction({
+    entity: '定时任务',
+    name: row.displayName,
+    detail: '运行历史会保留，但后续不再触发。',
+  });
+  if (!ok) return;
   deleting.mutate(row);
 }
 

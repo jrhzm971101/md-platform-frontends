@@ -7,7 +7,6 @@
  */
 import { computed, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { ElMessageBox } from 'element-plus';
 import {
   deleteWorkspaceFile,
   listWorkspaceFiles,
@@ -16,7 +15,8 @@ import {
   saveWorkspaceFile,
 } from '@/api/controlplane';
 import type { WorkspaceEntry } from '@/api/controlplane/types';
-import { messageOf, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { ElMessageBox } from 'element-plus';
+import { confirmDeleteAction, messageOf, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
 import { queryKeys } from '@/lib/queryKeys';
 import { formatBytes, formatRelative } from '@/lib/format';
 import PaneCard from '@/components/ui/PaneCard.vue';
@@ -191,17 +191,14 @@ const deleteMutation = useMutation({
 });
 
 async function confirmDelete(entry: WorkspaceEntry): Promise<void> {
-  try {
-    await ElMessageBox.confirm(
-      entry.directory
-        ? `删除空目录「${entry.path}」？非空目录会被后端拒绝。`
-        : `删除文件「${entry.path}」？该操作直接修改本机工作区，无法从页面恢复。`,
-      '确认删除',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-    );
-  } catch {
-    return;
-  }
+  const ok = await confirmDeleteAction({
+    entity: entry.directory ? '空目录' : '文件',
+    name: entry.path,
+    detail: entry.directory
+      ? '非空目录会被后端拒绝。'
+      : '该操作直接修改本机工作区，无法从页面恢复。',
+  });
+  if (!ok) return;
   deleteMutation.mutate(entry.path);
 }
 </script>

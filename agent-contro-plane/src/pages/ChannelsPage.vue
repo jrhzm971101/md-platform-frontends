@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { ElMessageBox } from 'element-plus';
 import { ArrowDown } from '@element-plus/icons-vue';
 import {
   channelVersions,
@@ -26,7 +25,7 @@ import type {
   DmScope,
   ReplyStyleName,
 } from '@/api/controlplane/types';
-import { notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmDeleteAction, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
 import { queryKeys } from '@/lib/queryKeys';
 import { agentDetailLink } from '@/lib/links';
 import { agentDisplayName } from '@/lib/agentDisplay';
@@ -301,6 +300,24 @@ const draftProblems = computed(() => {
 });
 const canSave = computed(() => draftProblems.value.length === 0);
 
+/** 校验失败时直接标红对应输入框 / 下拉框；底部不再展示缺失项清单。 */
+const invalidChannelFields = computed(() => {
+  const current = draft.value;
+  const propertyKeys = new Set<string>();
+  if (current) {
+    for (const spec of draftDescriptor.value?.properties ?? []) {
+      if (spec.required && !(current.properties[spec.key] ?? '').trim()) {
+        propertyKeys.add(spec.key);
+      }
+    }
+  }
+  return {
+    channelId: Boolean(current && !current.channelId.trim()),
+    channelType: Boolean(current && !current.channelType.trim()),
+    displayName: Boolean(current && !current.displayName.trim()),
+    propertyKeys,
+  };
+});
 /**
  * 「不适用」占位 —— 类型清单还没加载回来时按它算。
  * 宁可少显示一个控件，也不要显示一个填了不生效的控件：后者用户没法自查。
@@ -701,15 +718,12 @@ const rollbackMutation = useMutation({
 });
 
 async function confirmDelete(row: ChannelView) {
-  try {
-    await ElMessageBox.confirm(
-      `删除渠道「${row.displayName || '未命名渠道'}」会同时删掉它的绑定规则与全部版本快照，且运行实例会被停止。`,
-      '确认删除',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-    );
-  } catch {
-    return; // 用户点了取消
-  }
+  const ok = await confirmDeleteAction({
+    entity: '渠道',
+    name: row.displayName || '未命名渠道',
+    detail: '绑定规则与全部版本快照会一并移除，运行实例也会停止。',
+  });
+  if (!ok) return;
   deleteMutation.mutate(row.channelId);
 }
 
@@ -952,7 +966,6 @@ function confirmRollback(version: number) {
       </header>
 
       <div class="dw__bd">
-        <AppNote v-if="!canSave" tone="warn" class="mb">{{ draftProblems.join('；') }}</AppNote>
         <AppNote v-if="!creating && selectedView?.runtime.error" tone="warn" class="diagnostic">
           <div class="diagnostic__hd">
             <strong>运行诊断</strong>
@@ -965,7 +978,7 @@ function confirmRollback(version: number) {
           <div class="form-section__hd"><h3>基础信息</h3></div>
           <el-form label-position="top">
             <div class="form-2col">
-              <el-form-item v-if="creating" required>
+              <el-form-item v-if="creating" required :class="{ 'is-error': invalidChannelFields.channelId }">
                 <template #label>
                   <FieldLabel
                     label="渠道标识"
@@ -978,7 +991,7 @@ function confirmRollback(version: number) {
                   placeholder="例如 deployment_agent-bot"
                 />
               </el-form-item>
-              <el-form-item required>
+              <el-form-item required :class="{ 'is-error': invalidChannelFields.channelType }">
                 <template #label>
                   <FieldLabel
                     label="接入类型"
@@ -999,7 +1012,7 @@ function confirmRollback(version: number) {
                   />
                 </el-select>
               </el-form-item>
-              <el-form-item required>
+              <el-form-item required :class="{ 'is-error': invalidChannelFields.displayName }">
                 <template #label>
                   <FieldLabel label="展示名" help="在渠道列表中展示的业务名称。" />
                 </template>
@@ -1106,7 +1119,7 @@ function confirmRollback(version: number) {
                 v-for="(spec, index) in draftDescriptor?.properties ?? []"
                 :key="spec.key"
                 :required="spec.required"
-                :class="{ 'form-grid__wide': isWideProperty(index) }"
+                :class="{ 'form-grid__wide': isWideProperty(index), 'is-error': invalidChannelFields.propertyKeys.has(spec.key) }"
               >
                 <template #label>
                   <FieldLabel

@@ -13,6 +13,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { useQueryClient } from '@tanstack/vue-query';
 import {
   Avatar,
   ArrowRight,
@@ -36,6 +37,7 @@ import {
   Odometer,
   Operation,
   Reading,
+  Refresh,
   Search,
   Share,
   Star,
@@ -54,8 +56,10 @@ import PlugIcon from '@/components/ui/PlugIcon.vue';
 
 const route = useRoute();
 const router = useRouter();
+const queryClient = useQueryClient();
 const paletteOpen = ref(false);
 const navOpen = ref(false);
+const refreshing = ref(false);
 const navButtonRef = ref<HTMLButtonElement | null>(null);
 const navPanelRef = ref<HTMLElement | null>(null);
 const openGroups = ref<string[]>([]);
@@ -100,6 +104,22 @@ function goPortal(): void {
   navigateTo(PORTAL_URL);
 }
 
+/*
+ * 页面标签是 KeepAlive 的，切回来时组件不会重新挂载，页面数据会停在
+ * 离开那一刻。顶栏给所有页面一个统一的刷新入口：先把 Vue Query 缓存整体
+ * 标记为失效并重取当前页的活跃查询，页面挂着的数据、筛选结果和分页总数就
+ * 会回到与后端一致的状态，同时不关闭标签、不丢掉其它页面。
+ */
+async function refreshCurrentPage(): Promise<void> {
+  if (refreshing.value) return;
+  refreshing.value = true;
+  try {
+    await queryClient.invalidateQueries();
+    window.dispatchEvent(new CustomEvent('md-console:refresh'));
+  } finally {
+    refreshing.value = false;
+  }
+}
 const iconMap = {
   overview: Odometer,
   chat: ChatLineSquare,
@@ -396,7 +416,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="top" :inert="navOpen">
-      <!-- 顶栏只保留全局动作：搜索与门户。页面标签在下方独立成带。 -->
+      <!-- 顶栏只保留全局动作：搜索、刷新当前页与门户。页面标签在下方独立成带。 -->
       <button
         class="srch"
         type="button"
@@ -417,6 +437,17 @@ onBeforeUnmount(() => {
         灰是在渲染前就宣告此路不通，而通不通取决于部署形态，用户看不到那个条件。
         现在照跳，把实际目标地址写进 title，由用户自己判断。
       -->
+      <button
+        class="refreshbtn"
+        type="button"
+        title="刷新当前页面"
+        aria-label="刷新当前页面"
+        :disabled="refreshing"
+        @click="refreshCurrentPage"
+      >
+        <el-icon :class="{ 'is-spinning': refreshing }" :size="14"><Refresh /></el-icon>
+        <span>{{ refreshing ? '刷新中' : '刷新' }}</span>
+      </button>
       <button
         class="portbtn"
         type="button"
@@ -1093,12 +1124,14 @@ onBeforeUnmount(() => {
     padding: 0;
     cursor: pointer;
   }
-  .portbtn {
+  .portbtn,
+  .refreshbtn {
     width: var(--ctl-h);
     justify-content: center;
     padding: 0;
   }
-  .portbtn span {
+  .portbtn span,
+  .refreshbtn span {
     display: none;
   }
   .tabs {
@@ -1179,7 +1212,8 @@ onBeforeUnmount(() => {
 }
 
 /* 顶栏那颗：与搜索框同一档高度（--ctl-h）与圆角（6px），并排时不会一高一低。 */
-.portbtn {
+.portbtn,
+.refreshbtn {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -1195,12 +1229,26 @@ onBeforeUnmount(() => {
   cursor: pointer;
   transition: border-color var(--dur) var(--ease), background-color var(--dur) var(--ease);
 }
-.portbtn:hover {
+.portbtn:hover,
+.refreshbtn:hover {
   border-color: var(--bd-strong);
   background: var(--panel-soft);
   color: var(--t1);
 }
 
+.portbtn:disabled,
+.refreshbtn:disabled {
+  cursor: wait;
+  opacity: 0.72;
+}
+.refreshbtn .is-spinning {
+  animation: refresh-spin 0.8s linear infinite;
+}
+@keyframes refresh-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 /* 抽屉里的平台条目。竖列而不是栅格：每条都要放下一句说明，横排会把说明压成省略号。 */
 .plats {
   display: flex;

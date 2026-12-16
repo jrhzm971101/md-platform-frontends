@@ -189,6 +189,28 @@
 .el-textarea__inner:focus {
   box-shadow: 0 0 0 1px var(--pri) inset, 0 0 0 3px var(--pri-soft);
 }
+
+/*
+ * 表单校验失败只把控件自身标红：不再在表单底部堆一串缺失项。
+ * 既支持 el-form-item 的 is-error，也给正文编辑器这类不在 form-item 里的裸控件用。
+ */
+.el-form-item.is-error .el-input__wrapper,
+.el-form-item.is-error .el-select__wrapper,
+.el-form-item.is-error .el-textarea__inner,
+.field-invalid .el-input__wrapper,
+.field-invalid .el-select__wrapper,
+.field-invalid .el-textarea__inner {
+  box-shadow: 0 0 0 1px var(--red) inset;
+  background-color: var(--red-bg);
+}
+.el-form-item.is-error .el-input__wrapper:hover,
+.el-form-item.is-error .el-select__wrapper:hover,
+.el-form-item.is-error .el-textarea__inner:hover,
+.field-invalid .el-input__wrapper:hover,
+.field-invalid .el-select__wrapper:hover,
+.field-invalid .el-textarea__inner:hover {
+  box-shadow: 0 0 0 1px var(--red) inset;
+}
 .el-input.is-disabled .el-input__wrapper,
 .el-select.is-disabled .el-select__wrapper {
   box-shadow: 0 0 0 1px var(--bd) inset;

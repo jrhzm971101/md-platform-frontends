@@ -15,7 +15,6 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { ElMessageBox } from 'element-plus';
 import {
   createWorkflow,
   deleteWorkflow,
@@ -23,7 +22,7 @@ import {
   workflowVersions,
 } from '@/api/controlplane';
 import type { WorkflowRow } from '@/api/controlplane/types';
-import { notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmDeleteAction, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
 import {
   WORKFLOW_STAGE_TEXT,
   WORKFLOW_STAGE_TONE,
@@ -172,15 +171,12 @@ async function confirmDelete(row: WorkflowRow) {
     publishedNote = '';
   }
 
-  try {
-    await ElMessageBox.confirm(
-      `确定删除「${row.displayName}」吗？${publishedNote}`,
-      '删除工作流',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-    );
-  } catch {
-    return; // 用户取消
-  }
+  const ok = await confirmDeleteAction({
+    entity: '工作流',
+    name: row.displayName,
+    detail: `${publishedNote}定义与版本快照会一起删除。`,
+  });
+  if (!ok) return;
   deleteMutation.mutate(row.workflowKey);
 }
 

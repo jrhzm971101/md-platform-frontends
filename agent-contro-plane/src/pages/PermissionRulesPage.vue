@@ -7,7 +7,6 @@
  */
 import { computed, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { ElMessageBox } from 'element-plus';
 import {
   createPermissionRule,
   deletePermissionRule,
@@ -22,8 +21,9 @@ import type {
   PermissionRuleTargetRef,
   PermissionRuleUpsert,
   PermissionRuleView,
+  PermissionTargetType,
 } from '@/api/controlplane/types';
-import { notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmDeleteAction, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
 import { formatRelative } from '@/lib/format';
 import { queryKeys } from '@/lib/queryKeys';
 import PageHeader from '@/components/ui/PageHeader.vue';
@@ -142,8 +142,8 @@ interface FormState {
   approvalMode: ApprovalMode;
   ruleContent: string;
   enabled: boolean;
-  toolTargets: string[];
-  groupTargets: string[];
+  targetType: PermissionTargetType | '';
+  targetKeys: string[];
 }
 
 function blankForm(): FormState {
@@ -155,8 +155,8 @@ function blankForm(): FormState {
     approvalMode: 'SELF',
     ruleContent: '',
     enabled: true,
-    toolTargets: [],
-    groupTargets: [],
+    targetType: '',
+    targetKeys: [],
   };
 }
 
@@ -175,20 +175,32 @@ function openCreate() {
 function openEdit(rule: PermissionRuleView) {
   detailOpen.value = false;
   editingKey.value = rule.ruleKey;
+  const toolTargets = rule.targets
+    .filter((target) => target.targetType === 'TOOL')
+    .map((target) => target.targetKey);
+  const groupTargets = rule.targets
+    .filter((target) => target.targetType === 'TOOL_GROUP')
+    .map((target) => target.targetKey);
+  // 一条规则只允许一种目标类型。历史数据若同时含两类，要求用户在这次编辑时重新选一种。
+  const targetType: FormState['targetType'] = toolTargets.length > 0 && groupTargets.length === 0
+    ? 'TOOL'
+    : groupTargets.length > 0 && toolTargets.length === 0
+      ? 'TOOL_GROUP'
+      : '';
   form.value = {
     ruleKey: rule.ruleKey,
     displayName: rule.displayName,
     description: rule.description ?? '',
     behavior: rule.behavior,
     approvalMode: rule.approvalMode ?? 'SELF',
-    ruleContent: rule.ruleContent ?? '',
+    ruleContent: targetType === 'TOOL_GROUP' ? '' : rule.ruleContent ?? '',
     enabled: rule.enabled,
-    toolTargets: rule.targets
-      .filter((target) => target.targetType === 'TOOL')
-      .map((target) => target.targetKey),
-    groupTargets: rule.targets
-      .filter((target) => target.targetType === 'TOOL_GROUP')
-      .map((target) => target.targetKey),
+    targetType,
+    targetKeys: targetType === 'TOOL'
+      ? toolTargets
+      : targetType === 'TOOL_GROUP'
+        ? groupTargets
+        : [],
   };
   formError.value = '';
   dialogOpen.value = true;
@@ -199,6 +211,7 @@ const toolOptions = computed(() =>
     value: tool.name,
     label: tool.name,
     note: tool.beanName,
+    disabled: false,
   })),
 );
 
@@ -211,31 +224,36 @@ const groupOptions = computed(() =>
   })),
 );
 
-const problems = computed(() => {
-  const result: string[] = [];
-  const key = form.value.ruleKey.trim();
-  if (!key) result.push('规则标识不能为空');
-  else if (!/^[A-Za-z0-9_-]{1,128}$/.test(key)) {
-    result.push('rule-key 只允许字母、数字、下划线、连字符，最长 128 位');
-  }
-  if (!form.value.displayName.trim()) result.push('展示名不能为空');
-  if (form.value.toolTargets.length === 0 && form.value.groupTargets.length === 0) {
-    result.push('至少绑定一个工具或工具组');
-  }
-  if (form.value.groupTargets.length > 0 && form.value.ruleContent.trim()) {
-    result.push('包含工具组目标时不能配置参数匹配内容');
-  }
-  return result;
+const targetOptions = computed(() => {
+  if (form.value.targetType === 'TOOL') return toolOptions.value;
+  if (form.value.targetType === 'TOOL_GROUP') return groupOptions.value;
+  return [];
 });
 
+const targetLabel = computed(() => form.value.targetType === 'TOOL_GROUP' ? '工具组' : '工具');
+
+function changeTargetType(): void {
+  form.value.targetKeys = [];
+  form.value.ruleContent = '';
+}
+
+const fieldInvalid = computed(() => {
+  const key = form.value.ruleKey.trim();
+  return {
+    ruleKey: !key || !/^[A-Za-z0-9_-]{1,128}$/.test(key),
+    displayName: !form.value.displayName.trim(),
+    targetType: !form.value.targetType,
+    targetKeys: Boolean(form.value.targetType) && form.value.targetKeys.length === 0,
+    ruleContent: form.value.targetType === 'TOOL_GROUP' && form.value.ruleContent.trim().length > 0,
+  };
+});
+
+const hasProblems = computed(() => Object.values(fieldInvalid.value).some(Boolean));
+
 function targets(): PermissionRuleTargetRef[] {
-  return [
-    ...form.value.toolTargets.map((targetKey) => ({ targetType: 'TOOL' as const, targetKey })),
-    ...form.value.groupTargets.map((targetKey) => ({
-      targetType: 'TOOL_GROUP' as const,
-      targetKey,
-    })),
-  ];
+  if (!form.value.targetType) return [];
+  const targetType = form.value.targetType as PermissionTargetType;
+  return form.value.targetKeys.map((targetKey) => ({ targetType, targetKey }));
 }
 
 function payload(): PermissionRuleUpsert {
@@ -245,12 +263,13 @@ function payload(): PermissionRuleUpsert {
     description: form.value.description.trim() || null,
     behavior: form.value.behavior,
     approvalMode: form.value.behavior === 'ASK' ? form.value.approvalMode : null,
-    ruleContent: form.value.ruleContent.trim() || null,
+    ruleContent: form.value.targetType === 'TOOL'
+      ? form.value.ruleContent.trim() || null
+      : null,
     enabled: form.value.enabled,
     targets: targets(),
   };
 }
-
 const saveMutation = useMutation({
   mutationFn: () => {
     const body = payload();
@@ -283,20 +302,12 @@ const deleteMutation = useMutation({
 });
 
 async function confirmDelete(rule: PermissionRuleView) {
-  try {
-    await ElMessageBox.confirm(
-      `删除权限规则「${rule.displayName}」？目标关系会一并删除。`,
-      '删除权限规则',
-      {
-        type: 'warning',
-        confirmButtonText: '删除',
-        cancelButtonText: '取消',
-        confirmButtonClass: 'el-button--danger',
-      },
-    );
-  } catch {
-    return;
-  }
+  const ok = await confirmDeleteAction({
+    entity: '权限规则',
+    name: rule.displayName,
+    detail: '绑定目标关系会一并删除。',
+  });
+  if (!ok) return;
   deleteMutation.mutate(rule.ruleKey);
 }
 </script>
@@ -478,7 +489,7 @@ async function confirmDelete(rule: PermissionRuleView) {
     <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
     <el-form label-position="top" @submit.prevent>
       <div class="form-2col" :class="{ 'form-2col--single': Boolean(editingKey) }">
-        <el-form-item v-if="!editingKey" required>
+        <el-form-item v-if="!editingKey" required :class="{ 'is-error': fieldInvalid.ruleKey }">
           <template #label>
             <FieldLabel label="规则标识" help="规则引用的稳定系统标识，创建后不可修改。" />
           </template>
@@ -489,7 +500,7 @@ async function confirmDelete(rule: PermissionRuleView) {
             :disabled="Boolean(editingKey)"
           />
         </el-form-item>
-        <el-form-item required>
+        <el-form-item required :class="{ 'is-error': fieldInvalid.displayName }">
           <template #label>
             <FieldLabel label="展示名" help="在权限规则列表和智能体权限预览中展示的名称。" />
           </template>
@@ -544,47 +555,42 @@ async function confirmDelete(rule: PermissionRuleView) {
         </el-form-item>
       </div>
 
-      <el-form-item>
+      <el-form-item required :class="{ 'is-error': fieldInvalid.targetType }">
         <template #label>
-          <FieldLabel label="绑定工具" help="选择需要应用这条规则的具体工具。" />
-        </template>
-        <el-select
-          v-model="form.toolTargets"
-          multiple
-          collapse-tags
-          :max-collapse-tags="0"
-          collapse-tags-tooltip
-          filterable
-          clearable
-          placeholder="选择需要应用规则的工具"
-          style="width: 100%"
-        >
-          <el-option
-            v-for="item in toolOptions"
-            :key="item.value"
-            :label="item.label"
-            :value="item.value"
+          <FieldLabel
+            label="绑定类型"
+            help="先选择规则作用于具体工具，还是作用于一个工具组；同一条规则不能混选两类目标。"
           />
-        </el-select>
+        </template>
+        <el-radio-group v-model="form.targetType" @change="changeTargetType">
+          <el-radio-button value="TOOL">工具</el-radio-button>
+          <el-radio-button value="TOOL_GROUP">工具组</el-radio-button>
+        </el-radio-group>
       </el-form-item>
 
-      <el-form-item>
+      <el-form-item required :class="{ 'is-error': fieldInvalid.targetKeys }">
         <template #label>
-          <FieldLabel label="绑定工具组" help="选择需要应用这条规则的一组工具；规则会作用于组内全部成员。" />
+          <FieldLabel
+            :label="`绑定${targetLabel}`"
+            :help="form.targetType === 'TOOL_GROUP'
+              ? '选择需要应用这条规则的工具组；规则会作用于组内全部成员。'
+              : '选择需要应用这条规则的具体工具。'"
+          />
         </template>
         <el-select
-          v-model="form.groupTargets"
+          v-model="form.targetKeys"
           multiple
           collapse-tags
           :max-collapse-tags="0"
           collapse-tags-tooltip
           filterable
           clearable
-          placeholder="选择一个或多个工具组"
+          :disabled="!form.targetType"
+          :placeholder="form.targetType ? `选择一个或多个${targetLabel}` : '请先选择绑定类型'"
           style="width: 100%"
         >
           <el-option
-            v-for="item in groupOptions"
+            v-for="item in targetOptions"
             :key="item.value"
             :label="item.label"
             :value="item.value"
@@ -593,7 +599,7 @@ async function confirmDelete(rule: PermissionRuleView) {
         </el-select>
       </el-form-item>
 
-      <el-form-item>
+      <el-form-item :class="{ 'is-error': fieldInvalid.ruleContent }">
         <template #label>
           <FieldLabel
             label="参数匹配条件"
@@ -605,14 +611,10 @@ async function confirmDelete(rule: PermissionRuleView) {
           type="textarea"
           :rows="4"
           resize="vertical"
-          :disabled="form.groupTargets.length > 0"
+          :disabled="form.targetType !== 'TOOL'"
           placeholder="留空表示匹配该目标的全部调用"
         />
       </el-form-item>
-
-      <ul v-if="problems.length > 0" class="problems" role="alert">
-        <li v-for="item in problems" :key="item">{{ item }}</li>
-      </ul>
     </el-form>
 
     <template #footer>
@@ -620,7 +622,7 @@ async function confirmDelete(rule: PermissionRuleView) {
       <el-button
         type="primary"
         :loading="saveMutation.isPending.value"
-        :disabled="problems.length > 0"
+        :disabled="hasProblems"
         @click="saveMutation.mutate()"
       >
         {{ editingKey ? '保存' : '创建' }}
@@ -735,8 +737,7 @@ async function confirmDelete(rule: PermissionRuleView) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.form-error,
-.problems {
+.form-error {
   margin: 0 0 var(--s4);
   padding: 10px 12px 10px 30px;
   border: 1px solid color-mix(in srgb, var(--red) 35%, var(--bd));
@@ -745,9 +746,6 @@ async function confirmDelete(rule: PermissionRuleView) {
   color: var(--red);
   font-size: 13px;
   line-height: 1.7;
-}
-.problems {
-  margin-top: var(--s3);
 }
 @media (max-width: 900px) {
   .form-2col {

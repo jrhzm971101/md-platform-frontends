@@ -113,7 +113,7 @@ const {
   editingGroupCode,
   groupForm,
   groupKeyIssues,
-  groupProblems,
+  groupCodeIssue,
   canSaveGroup,
   saveGroupMutation,
   openCreateGroup,
@@ -152,6 +152,22 @@ const {
   onInstanceGroupChange,
 } = instanceManager;
 
+/** 实例 / 变量分组的字段级校验：只高亮对应控件，不再在底部汇总缺失项。 */
+const instanceFieldInvalid = computed(() => {
+  const form = instanceForm.value;
+  const code = form.instanceCode.trim();
+  return {
+    groupCode: !form.groupCode,
+    instanceCode: !code
+      || !/^[A-Za-z0-9_-]{1,64}$/.test(code)
+      || instanceFormIssue.value.includes('已存在'),
+    displayName: form.displayName.trim().length > 128,
+  };
+});
+const groupFieldInvalid = computed(() => ({
+  groupCode: Boolean(groupCodeIssue.value),
+  displayName: !groupForm.value.displayName.trim(),
+}));
 const groupPage = ref(1);
 const groupPageSize = ref(10);
 const groupRows = computed(() =>
@@ -590,7 +606,7 @@ closeGroupInInstanceManager = (groupCode) => {
     :close-on-click-modal="false"
   >
     <el-form label-position="top" class="add-form">
-      <el-form-item>
+      <el-form-item required :class="{ 'is-error': instanceFieldInvalid.groupCode }">
         <template #label>
           <FieldLabel label="所属分组" help="实例必须归属于一个变量分组，并继承该分组的键定义。" />
         </template>
@@ -609,7 +625,7 @@ closeGroupInInstanceManager = (groupCode) => {
         </el-select>
       </el-form-item>
 
-      <el-form-item v-if="!editingInstance">
+      <el-form-item v-if="!editingInstance" required :class="{ 'is-error': instanceFieldInvalid.instanceCode }">
         <template #label>
           <FieldLabel label="实例标识" help="实例的稳定系统标识，创建后不可修改。" />
         </template>
@@ -620,7 +636,7 @@ closeGroupInInstanceManager = (groupCode) => {
         />
       </el-form-item>
 
-      <el-form-item>
+      <el-form-item :class="{ 'is-error': instanceFieldInvalid.displayName }">
         <template #label>
           <FieldLabel label="展示名" help="在环境详情和实例选择器中展示的名称。" />
         </template>
@@ -634,7 +650,6 @@ closeGroupInInstanceManager = (groupCode) => {
         <el-switch v-model="instanceForm.enabled" />
       </el-form-item>
 
-      <div v-if="instanceFormIssue" class="hint hint--bad">{{ instanceFormIssue }}</div>
     </el-form>
 
     <section class="ic">
@@ -708,7 +723,7 @@ closeGroupInInstanceManager = (groupCode) => {
     <div class="gd">
       <el-form label-position="top">
         <div class="gd__grid">
-          <el-form-item v-if="editingGroupCode === null">
+          <el-form-item v-if="editingGroupCode === null" required :class="{ 'is-error': groupFieldInvalid.groupCode }">
             <template #label>
               <FieldLabel label="分组标识" help="变量分组的稳定系统标识，创建后不可修改。" />
             </template>
@@ -718,7 +733,7 @@ closeGroupInInstanceManager = (groupCode) => {
               placeholder="如 k8s / biz"
             />
           </el-form-item>
-          <el-form-item>
+          <el-form-item required :class="{ 'is-error': groupFieldInvalid.displayName }">
             <template #label>
               <FieldLabel label="分组展示名" help="在环境编辑器和实例管理器中展示的名称。" />
             </template>
@@ -779,6 +794,7 @@ closeGroupInInstanceManager = (groupCode) => {
             v-for="(key, index) in groupForm.keys"
             :key="key.uid"
             class="kg__row"
+            :class="{ 'kg__row--bad': groupKeyIssues.has(index) }"
           >
             <el-input
               v-model="key.keyCode"
@@ -814,9 +830,7 @@ closeGroupInInstanceManager = (groupCode) => {
           </div>
         </div>
 
-        <AppNote v-if="groupProblems.length > 0" tone="warn" class="mt">
-          {{ groupProblems.slice(0, 3).join('；') }}{{ groupProblems.length > 3 ? ` 等 ${groupProblems.length} 项` : '' }}
-        </AppNote>
+
       </section>
     </div>
 
@@ -1126,6 +1140,11 @@ closeGroupInInstanceManager = (groupCode) => {
   box-shadow: 0 0 0 1px var(--red-line) inset;
 }
 
+.kg__row--bad :deep(.el-input__wrapper),
+.kg__row--bad :deep(.el-select__wrapper) {
+  box-shadow: 0 0 0 1px var(--red) inset;
+  background-color: var(--red-bg);
+}
 .tag {
   padding: 0 5px;
   border-radius: var(--r-xs);

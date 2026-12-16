@@ -183,6 +183,17 @@ const problems = computed(() => {
   return list;
 });
 
+/** 缺失项直接落到对应输入框上，底部不再汇总一份文字清单。 */
+const fieldInvalid = computed(() => {
+  const name = form.value.agentName.trim();
+  return {
+    agentName: !name
+      || !/^[A-Za-z0-9_-]+$/.test(name)
+      || (agents.value ?? []).some((row) => row.agentName === name),
+    displayName: !form.value.displayName.trim(),
+    workspacePath: !form.value.workspacePath.trim(),
+  };
+});
 /**
  * 组装行束 —— 与 Agents 页的 buildBundle 是同一套规则，差异只在"哪张表有行"：
  *   HARNESS -> workspace 必须有；memory 允许为 null（进详情页再配）；
@@ -462,7 +473,7 @@ function handleCardCommand(command: unknown) {
         <div class="form-section__hd">
           <h3>基本信息</h3>
         </div>
-      <el-form-item>
+      <el-form-item required :class="{ 'is-error': fieldInvalid.agentName }">
         <template #label>
           <FieldLabel
             label="智能体标识"
@@ -472,7 +483,7 @@ function handleCardCommand(command: unknown) {
         <el-input v-model="form.agentName" class="mono" placeholder="例如 workwx_batch_agent" />
       </el-form-item>
 
-      <el-form-item>
+      <el-form-item required :class="{ 'is-error': fieldInvalid.displayName }">
         <template #label>
           <FieldLabel label="显示名" help="在工作台、对话页和选择器中展示的名称。" />
         </template>
@@ -516,7 +527,7 @@ function handleCardCommand(command: unknown) {
           <h3>运行配置</h3>
         </div>
       <div class="form-2col">
-        <el-form-item>
+        <el-form-item required :class="{ 'is-error': fieldInvalid.workspacePath }">
           <template #label>
             <FieldLabel
               label="工作区路径"
@@ -636,10 +647,6 @@ function handleCardCommand(command: unknown) {
       </section>
     </el-form>
 
-    <ul v-if="problems.length > 0" class="wiz__problems">
-      <li v-for="item in problems" :key="item">{{ item }}</li>
-    </ul>
-
     <template #footer>
       <div class="row wiz__ft">
         <el-checkbox v-model="publishOnCreate">创建后立即发布</el-checkbox>
@@ -663,13 +670,6 @@ function handleCardCommand(command: unknown) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 var(--s4);
-}
-.wiz__problems {
-  margin: var(--s3) 0 0;
-  padding-left: 18px;
-  color: var(--red);
-  font-size: 13px;
-  line-height: 1.8;
 }
 .wiz__ft {
   width: 100%;

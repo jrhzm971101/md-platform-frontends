@@ -14,15 +14,17 @@
  * agent 从路由参数拿（/chat/:agentId），所以每个 agent 都有一个独立的地址 ——
  * 能刷新、能收藏、能贴给别人，而会话内容按 agent 分开存（见 features/chat/useChat.ts）。
  */
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { Check, CopyDocument } from '@element-plus/icons-vue';
 import { queryKeys } from '@/lib/queryKeys';
 import { formatBytes, formatDateTime } from '@/lib/format';
+import { queryString } from '@/lib/links';
 import { isToolApprover } from '@/lib/auth';
 import { downloadChatArtifact, fetchChatAgents } from '@/features/chat/api';
 import { useChat } from '@/features/chat/useChat';
+import { subscribeToolApprovalResolved } from '@/features/chat/approvalSync';
 import type {
   ChatAttachment,
   ChatAttachmentType,
@@ -54,8 +56,9 @@ const agentId = computed(() => {
 
 const {
   turns, sessionId, userId, sending, loadingHistory, error: chatError, lastTurn,
-  pendingConfirmation,
+  pendingConfirmation, externalApprovalPending,
   send, confirm, approveAsAdministrator, stop, reset, openSession,
+  refreshPendingConfirmation, applyExternalApproval,
 } = useChat(() => agentId.value);
 
 const draft = ref('');
@@ -68,6 +71,16 @@ const scroller = ref<HTMLElement | null>(null);
 const copyFeedback = ref<{ id: string; ok: boolean } | null>(null);
 let copyFeedbackTimer = 0;
 
+/*
+ * 管理员审批后服务端会在后台恢复执行。原对话页的确认 SSE 已经在 WAITING 收口，
+ * 这里在等待确认 / 后台恢复期间持续检查新增的 run：一旦管理员批准，弹窗立刻收起，
+ * 页面回到正常对话；同浏览器还会收到审批中心发出的即时事件，不要求用户手动刷新。
+ */
+const APPROVAL_POLL_MS = 1_500;
+const chatActive = ref(true);
+let approvalPollTimer = 0;
+let approvalPollInFlight = false;
+let stopApprovalSubscription: (() => void) | null = null;
 const agentList = computed(() => agents.value ?? []);
 
 /*
@@ -433,7 +446,70 @@ watch(agentId, () => {
   void nextTick(scheduleFollowBottom);
 });
 
+async function pollApprovalState(): Promise<void> {
+  if (approvalPollInFlight) return;
+  approvalPollInFlight = true;
+  try {
+    const state = await refreshPendingConfirmation();
+    if (state !== 'pending') syncApprovalPolling();
+  } finally {
+    approvalPollInFlight = false;
+  }
+}
+
+function syncApprovalPolling(): void {
+  const needed = chatActive.value && Boolean(pendingConfirmation.value || externalApprovalPending.value);
+  if (!needed) {
+    if (approvalPollTimer) {
+      window.clearInterval(approvalPollTimer);
+      approvalPollTimer = 0;
+    }
+    return;
+  }
+  if (approvalPollTimer) return;
+  void pollApprovalState();
+  approvalPollTimer = window.setInterval(() => {
+    void pollApprovalState();
+  }, APPROVAL_POLL_MS);
+}
+
+watch(
+  [pendingConfirmation, externalApprovalPending, chatActive],
+  () => syncApprovalPolling(),
+  { immediate: true },
+);
+
+function refreshConversationFromServer(): void {
+  if (sending.value || pendingConfirmation.value || externalApprovalPending.value) return;
+  if (!userId.value || !sessionId.value) return;
+  void openSession(userId.value, sessionId.value);
+}
+
+onMounted(() => {
+  stopApprovalSubscription = subscribeToolApprovalResolved((event) => {
+    if (applyExternalApproval(event)) syncApprovalPolling();
+  });
+  window.addEventListener('md-console:refresh', refreshConversationFromServer);
+});
+
+onActivated(() => {
+  chatActive.value = true;
+  syncApprovalPolling();
+});
+
+onDeactivated(() => {
+  chatActive.value = false;
+  syncApprovalPolling();
+});
+
 onBeforeUnmount(() => {
+  if (approvalPollTimer) {
+    window.clearInterval(approvalPollTimer);
+    approvalPollTimer = 0;
+  }
+  stopApprovalSubscription?.();
+  stopApprovalSubscription = null;
+  window.removeEventListener('md-console:refresh', refreshConversationFromServer);
   if (scrollFrame) {
     if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(scrollFrame);
     else clearTimeout(scrollFrame);
@@ -538,6 +614,24 @@ async function openHistoricalSession(targetUserId: string, targetSessionId: stri
   stickToBottom.value = true;
   await openSession(targetUserId, targetSessionId);
 }
+/*
+ * 从审批中心点「返回原对话」时会带上 userId / sessionId。打开对应会话后立即
+ * 清掉查询参数，避免之后切换 agent 时旧会话参数再次触发打开。
+ */
+const targetConversationUser = computed(() => queryString(route.query, 'userId'));
+const targetConversationSession = computed(() => queryString(route.query, 'sessionId'));
+watch(
+  [agentId, targetConversationUser, targetConversationSession],
+  async ([agent, targetUser, targetSession]) => {
+    if (!agent || !targetUser || !targetSession) return;
+    const nextQuery = { ...route.query };
+    delete nextQuery.userId;
+    delete nextQuery.sessionId;
+    void router.replace({ query: nextQuery });
+    await openHistoricalSession(targetUser, targetSession);
+  },
+  { immediate: true },
+);
 
 /**
  * 展开 / 收起一条消息的思考过程。
@@ -563,6 +657,11 @@ function idleHint(turn: ChatTurn): string {
   if (turn.status === 'stopping') return '正在停止…';
   if (turn.status === 'streaming' && !turn.text && !turn.thinking) return '思考中…';
   return '';
+}
+
+/** 执行链路入口优先指向审批后的继续执行 run，能直接看到批准之后发生了什么。 */
+function executionRunId(turn: ChatTurn): string {
+  return turn.continuationRunId || turn.runId;
 }
 </script>
 
@@ -767,7 +866,6 @@ function idleHint(turn: ChatTurn): string {
                 <p v-if="idleHint(turn)" class="bub__act">
                   <span class="bub__dot" />{{ idleHint(turn) }}
                 </p>
-                <p v-if="turn.notice" class="bub__notice">{{ turn.notice }}</p>
                 <p v-if="turn.status === 'error'" class="bub__err">{{ turn.error || '调用失败' }}</p>
                 <p v-if="turn.status === 'cancelled'" class="bub__cancelled">已停止生成</p>
                 <!--
@@ -775,8 +873,12 @@ function idleHint(turn: ChatTurn): string {
                   只挂 agent 的回答上 —— run 是 agent 的一次执行，用户消息没有自己的 run。
                   刻意做成一行小字而不是按钮：它是排查用的坐标，不该和正文抢注意力。
                 -->
-                  <router-link v-if="turn.runId" class="bub__trace" :to="`/traces/${turn.runId}`">
-                    执行链路 {{ turn.runId }}
+                  <router-link
+                    v-if="executionRunId(turn)"
+                    class="bub__trace"
+                    :to="`/traces/${executionRunId(turn)}`"
+                  >
+                    执行链路 {{ executionRunId(turn) }}
                   </router-link>
                 </div>
 
@@ -840,14 +942,14 @@ function idleHint(turn: ChatTurn): string {
         <p class="confirm-intro">
           <template v-if="confirmationCanDecide">
             <template v-if="confirmationNeedsAdmin">
-              当前账号具备审批权限，可以直接处理以下管理员工单。提交后当前操作立即结束，Agent 在后台继续执行。
+              当前账号具备审批权限，可以直接处理以下管理员工单。提交后保持在当前对话，系统会在后台执行并自动接回结果。
             </template>
             <template v-else>
               Agent 请求执行以下工具。请逐项选择“允许”或“拒绝”，参数由服务端保存，页面修改不会生效。
             </template>
           </template>
           <template v-else>
-            以下工具调用需要管理员审批。请求已进入“工具审批”列表，管理员处理后 Agent 会从当前会话继续执行。
+            以下工具调用需要管理员审批。请求已进入“工具审批”列表，管理员处理后会自动回到当前对话并展示执行链路。
           </template>
         </p>
         <div class="confirm-meta">
@@ -921,7 +1023,7 @@ function idleHint(turn: ChatTurn): string {
           :disabled="!confirmationAllDecided"
           @click="submitConfirmation"
         >
-          {{ confirmationNeedsAdmin ? '提交审批并后台执行' : '提交决定' }}
+          {{ confirmationNeedsAdmin ? '提交审批' : '提交决定' }}
         </el-button>
       </template>
     </el-dialog>

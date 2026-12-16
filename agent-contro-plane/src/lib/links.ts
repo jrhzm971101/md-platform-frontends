@@ -57,6 +57,10 @@ export function queryString(query: Record<string, unknown>, key: string): string
 export function chatLink(agentId?: string): string {
   return agentId ? `/chat/${encodeURIComponent(agentId)}` : '/chat';
 }
+/** 直达某个原会话的对话页；审批人从审批中心返回申请人对话时使用。 */
+export function chatSessionLink(agentId: string, userId: string, sessionId: string): string {
+  return withQuery(chatLink(agentId), { userId, sessionId });
+}
 
 /** 能力型（REACT）agent 详情。 */
 export function agentLink(agentName: string): string {

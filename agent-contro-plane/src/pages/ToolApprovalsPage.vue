@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import {
   platformGovernanceApi,
@@ -8,8 +9,10 @@ import {
 } from '@/api/platformGovernance';
 import { listAgents } from '@/api/controlplane';
 import { notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { publishToolApprovalResolved } from '@/features/chat/approvalSync';
 import { queryKeys } from '@/lib/queryKeys';
 import { agentDisplayName } from '@/lib/agentDisplay';
+import { chatSessionLink } from '@/lib/links';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import FilterBar from '@/components/ui/FilterBar.vue';
 import FilterField from '@/components/ui/FilterField.vue';
@@ -25,6 +28,7 @@ import { usePageActive } from '@/lib/usePageActive';
 type ApprovalFilter = 'ALL' | 'PENDING' | 'DONE';
 
 const queryClient = useQueryClient();
+const router = useRouter();
 const pageActive = usePageActive();
 const { data, isLoading, isFetching, error, refetch } = useQuery({
   queryKey: queryKeys.toolApprovals,
@@ -167,18 +171,29 @@ function decideAll(approved: boolean) {
 }
 
 async function submit() {
-  if (!selected.value || !selectedIsPending.value || submitting.value) return;
+  const current = selected.value;
+  if (!current || !selectedIsPending.value || submitting.value) return;
   submitting.value = true;
   try {
     // 接口只提交决定并立即返回；Agent 的后续执行由服务端后台任务完成。
     const result = await platformGovernanceApi.decideToolApproval(
-      selected.value.confirmationId,
-      selected.value.tools.map((tool) => ({
+      current.confirmationId,
+      current.tools.map((tool) => ({
         toolCallId: tool.toolCallId,
         approved: decisions.value[tool.toolCallId] !== false,
       })),
       decisionNote.value.trim(),
     );
+    // 通知已经打开的原对话页：确认弹窗立即收起并转入恢复执行态，不要求用户手动刷新。
+    publishToolApprovalResolved({
+      confirmationId: current.confirmationId,
+      agentId: current.agentId,
+      userId: current.userId,
+      sessionId: current.sessionId,
+      runId: '',
+      status: result.resumeStatus || 'SCHEDULED',
+      output: '',
+    });
     notifySuccess('审批已提交', result.message);
     drawerOpen.value = false;
     await queryClient.invalidateQueries({ queryKey: queryKeys.toolApprovals });
@@ -187,6 +202,13 @@ async function submit() {
   } finally {
     submitting.value = false;
   }
+}
+
+function openOriginalConversation(): void {
+  const current = selected.value;
+  if (!current) return;
+  drawerOpen.value = false;
+  void router.push(chatSessionLink(current.agentId, current.userId, current.sessionId));
 }
 
 function savedDecision(tool: ToolApprovalTool): string {
@@ -373,6 +395,7 @@ function formatTime(value: number): string {
 
       <footer class="approval-actions">
         <el-button @click="drawerOpen = false">关闭</el-button>
+        <el-button @click="openOriginalConversation">返回原对话</el-button>
         <el-button
           v-if="selectedIsPending"
           type="primary"

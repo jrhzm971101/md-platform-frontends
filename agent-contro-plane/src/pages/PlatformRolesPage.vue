@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { ElMessageBox } from 'element-plus';
 import {
   platformGovernanceApi,
   type AgentRole,
@@ -12,7 +11,7 @@ import {
   type DataRoleUpsert,
 } from '@/api/platformGovernance';
 import type { AgentMember } from '@/api/platformGovernance';
-import { notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmDeleteAction, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
 import { queryKeys } from '@/lib/queryKeys';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import FilterBar from '@/components/ui/FilterBar.vue';
@@ -272,6 +271,12 @@ const formProblems = computed(() => {
   return result;
 });
 
+/** 字段级校验结果：直接高亮对应控件，不在弹窗底部汇总缺失项。 */
+const fieldInvalid = computed(() => ({
+  roleKey: !editing.value && !/^[A-Za-z0-9_-]{1,128}$/.test(form.value.roleKey.trim()),
+  displayName: !form.value.displayName.trim(),
+  resources: RESOURCE_SECTIONS.every((item) => form.value.resources[item.type].length === 0),
+}));
 function resources(): DataRoleResourceRef[] {
   return RESOURCE_SECTIONS.flatMap((item) =>
     form.value.resources[item.type].map((resourceKey) => ({
@@ -307,6 +312,12 @@ const saveDataRole = useMutation({
   onError: (error) => notifyFailure(error, '保存数据角色失败'),
 });
 
+/** 缺项时只让输入框/选择框报红，不拿通知弹窗重复念一遍字段名。 */
+function submitDataRole(): void {
+  if (formProblems.value.length > 0) return;
+  saveDataRole.mutate();
+}
+
 const removeDataRole = useMutation({
   mutationFn: platformGovernanceApi.deleteDataRole,
   onSuccess: async () => {
@@ -317,16 +328,13 @@ const removeDataRole = useMutation({
 });
 
 async function confirmDelete(role: DataRole) {
-  try {
-    await ElMessageBox.confirm(
-      `确认删除数据角色 ${role.displayName}？`,
-      '删除数据角色',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-    );
-    await removeDataRole.mutateAsync(role.roleKey);
-  } catch (error) {
-    if (error !== 'cancel' && error !== 'close') notifyFailure(error, '删除数据角色失败');
-  }
+  const ok = await confirmDeleteAction({
+    entity: '数据角色',
+    name: role.displayName,
+    detail: '绑定到该角色的用户会失去对应资源访问权限。',
+  });
+  if (!ok) return;
+  removeDataRole.mutate(role.roleKey);
 }
 
 function resourceTypeLabel(type: DataRoleResourceType): string {
@@ -624,7 +632,7 @@ function resourceLabel(type: DataRoleResourceType, resourceKey: string): string 
   >
     <el-form label-position="top">
       <div class="form-grid" :class="{ 'form-grid--single': Boolean(editing) }">
-        <el-form-item v-if="!editing" required>
+        <el-form-item v-if="!editing" required :class="{ 'is-error': fieldInvalid.roleKey }">
           <template #label>
             <FieldLabel label="角色标识" help="数据角色的稳定系统标识，创建后不可修改。" />
           </template>
@@ -634,7 +642,7 @@ function resourceLabel(type: DataRoleResourceType, resourceKey: string): string 
             placeholder="例如 CODEFIX_OPERATOR"
           />
         </el-form-item>
-        <el-form-item required>
+        <el-form-item required :class="{ 'is-error': fieldInvalid.displayName }">
           <template #label>
             <FieldLabel label="角色名称" help="在角色列表和用户授权界面展示的名称。" />
           </template>
@@ -647,7 +655,7 @@ function resourceLabel(type: DataRoleResourceType, resourceKey: string): string 
         </template>
         <el-input v-model="form.description" type="textarea" :rows="2" placeholder="该角色负责什么" />
       </el-form-item>
-      <el-form-item>
+      <el-form-item required :class="{ 'is-error': fieldInvalid.resources }">
         <template #label>
           <FieldLabel
             label="资源访问范围"
@@ -720,11 +728,10 @@ function resourceLabel(type: DataRoleResourceType, resourceKey: string): string 
         </template>
         <el-switch v-model="form.enabled" active-text="启用" inactive-text="停用" />
       </el-form-item>
-      <p v-if="formProblems.length" class="form-error">{{ formProblems.join('；') }}</p>
     </el-form>
     <template #footer>
       <el-button @click="dialogOpen = false">取消</el-button>
-      <el-button type="primary" :loading="saveDataRole.isPending.value" @click="saveDataRole.mutate()">
+      <el-button type="primary" :loading="saveDataRole.isPending.value" @click="submitDataRole">
         保存
       </el-button>
     </template>

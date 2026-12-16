@@ -174,6 +174,18 @@ export async function downloadChatArtifact(artifact: ChatArtifact): Promise<void
   if (!artifact.downloadUrl || artifact.status !== 'READY') {
     throw new Error(artifact.status === 'EXPIRED' ? '文件已过期' : '文件不可下载');
   }
+  // 新产物返回 TOS 预签名直链：直接交给浏览器下载，不再经后端 Pod 代理大文件流。
+  // 预签名 URL 自带短期授权，且对象上传时已设置 Content-Disposition: attachment。
+  if (/^https?:\/\//i.test(artifact.downloadUrl)) {
+    const link = document.createElement('a');
+    link.href = artifact.downloadUrl;
+    link.rel = 'noopener noreferrer';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    return;
+  }
   const response = await apiResponse(buildUrl(artifact.downloadUrl));
   const blob = await response.blob();
   const fileName = fileNameFromDisposition(

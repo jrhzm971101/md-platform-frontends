@@ -1,41 +1,4 @@
 <script setup lang="ts">
-/*
- * 渠道治理页：表格 + 编辑抽屉。
- *
- * <h2>一、为什么这一页是表格而不是卡片墙</h2>
- * 渠道是个位数量、但字段多且需要横向比较（哪个在跑、绑了几个 agent、发布到第几版、
- * 最近一次装配成不成功）。卡片适合"点开看正文"（PromptsPage），表格适合"一眼比状态"。
- *
- * <h2>二、三层职责在页面上必须分清（按钮就是按它给的）</h2>
- *   保存 = 只落库（草稿）—— 线上行为完全不变，可以放心改；
- *   发布 = 落一份版本快照 + 置 PUBLISHED + <b>立刻重新装配通道</b>（渠道是唯一"发布即生效"的资源）；
- *   回滚 = 把某一版快照写回库并置回草稿，<b>不</b>动线上；要切换得再点一次发布。
- * 把"发布"和"保存"合成一个按钮会让人不敢改（每次保存都会动线上），
- * 而把"回滚"做成直接生效则会有"手滑切回三个月前"的风险。
- *
- * <h2>三、凭据表单为什么是动态的</h2>
- * 每个渠道类型需要的凭据不同（企微机器人两个字段、飞书五个、官方回调式又是另一套），
- * 字段清单由后端 GET /api/channels/types 返回，这里只按它渲染。
- * 于是"加一个平台"在本页是零改动 —— 写死字段名的话，每加一个平台都要回来改一遍，
- * 而漏改的表现是"新平台的凭据填不进去"。
- *
- * <h2>四、行为参数为什么也按类型显示（dmScope / 回复风格）</h2>
- * 这两列并非每个类型都会读：回调式的回复由官方 outbound 渲染（不看回复风格），
- * 长连接机器人的会话由本项目渲染器自己算（不看 dmScope，配了只进一行日志）。
- * 所以"这个类型支持哪些取值"也由 /api/channels/types 一并返回，
- * 不支持的控件不渲染、只留一句原因 —— 摆一个填了不生效的下拉，比不摆更糟。
- *
- * <h2>五、绑定规则用"条件类型 + 值"两栏，而不是七个输入框</h2>
- * 官方的匹配层级是"取这条规则里最具体的那个非空字段"（peer > parentPeer > guild+roles >
- * guild > team > account > channel）。如果页面上把七个字段都摊开，用户很容易同时填 peer 和
- * guild —— 那条规则实际只按 peer 匹配，而 guild 那栏看起来也是生效的。所以这里让人先选
- * 「条件类型」，只出现对应的值输入框；序列化时也只写那一个字段（guild+roles 例外，两个）。
- *
- * <h2>六、草稿对象为什么是手工映射出来的，而不是 structuredClone(接口返回值)</h2>
- * vue-query 的 data 是 reactive 代理，structuredClone 遇到 Proxy 会抛 DataCloneError，
- * 页面直接掉进错误边界（这个坑在本项目发生过）。手工映射同时还能顺手做两件事：
- * 把 null 归一成界面好编辑的空值、把 roles 数组摊成逗号串。
- */
 import { computed, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { ElMessageBox } from 'element-plus';
@@ -70,16 +33,15 @@ import { agentDisplayName } from '@/lib/agentDisplay';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import FilterBar from '@/components/ui/FilterBar.vue';
 import FilterField from '@/components/ui/FilterField.vue';
-import FilterChips from '@/components/ui/FilterChips.vue';
 import TableCard from '@/components/ui/TableCard.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import AppBadge from '@/components/ui/AppBadge.vue';
 import AppNote from '@/components/ui/AppNote.vue';
 import VersionsPanel from '@/components/controlplane/VersionsPanel.vue';
 import DataPager from '@/components/ui/DataPager.vue';
-import FieldHelp from '@/components/ui/FieldHelp.vue';
 import FieldLabel from '@/components/ui/FieldLabel.vue';
 import { useDebounce } from '@/lib/useDebounce';
+import { formatDateTime, formatRelative } from '@/lib/format';
 
 const queryClient = useQueryClient();
 
@@ -87,18 +49,18 @@ const page = ref(1);
 const pageSize = ref(10);
 const keywordInput = ref('');
 const keyword = useDebounce(keywordInput, 250);
-const kindChip = ref('all');
+const kindFilter = ref('');
 const typeFilter = ref('');
 const runFilter = ref('');
 const pageQuery = computed(() => ({
   keyword: keyword.value ?? '',
   channelType: typeFilter.value,
-  kind: kindChip.value === 'BOT' || kindChip.value === 'OFFICIAL' ? kindChip.value : '',
-  runState: kindChip.value === 'trouble' ? 'trouble' : runFilter.value,
+  kind: kindFilter.value,
+  runState: runFilter.value,
   page: page.value,
   size: pageSize.value,
 }));
-const { data: channelPage, isLoading, error } = useQuery({
+const { data: channelPage, isLoading, error, refetch } = useQuery({
   queryKey: ['channels', 'page', pageQuery],
   queryFn: () => listChannelsPage(pageQuery.value),
   placeholderData: (previous) => previous,
@@ -116,7 +78,7 @@ const { data: agents } = useQuery({ queryKey: queryKeys.agents, queryFn: listAge
 
 const list = computed(() => channelPage.value?.items ?? []);
 const total = computed(() => channelPage.value?.total ?? 0);
-watch([keyword, kindChip, typeFilter, runFilter], () => {
+watch([keyword, kindFilter, typeFilter, runFilter], () => {
   page.value = 1;
 });
 const agentNames = computed(() => (agents.value ?? []).map((row) => row.agentName).sort());
@@ -160,27 +122,27 @@ function agentLinkOf(name: string): string {
 
 // ==================== 筛选 ====================
 
-const typeOptions = computed(() =>
-  [...new Set((types.value ?? []).map((row) => row.typeId))].sort(),
-);
-
-const chips = [
-  { key: 'all', label: '全部' },
-  { key: 'BOT', label: '长连接机器人' },
-  { key: 'OFFICIAL', label: '回调式接入' },
-  { key: 'trouble', label: '有异常' },
-];
+const typeOptions = computed(() => {
+  const seen = new Set<string>();
+  return (types.value ?? [])
+    .filter((row) => {
+      if (seen.has(row.typeId)) return false;
+      seen.add(row.typeId);
+      return true;
+    })
+    .map((row) => ({ label: row.label, value: row.typeId }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'));
+});
 
 const visible = list;
 
 const isFiltered = computed(
   () =>
-    Boolean(keywordInput.value || typeFilter.value || runFilter.value) ||
-    kindChip.value !== 'all',
+    Boolean(keywordInput.value || typeFilter.value || runFilter.value || kindFilter.value),
 );
 
 function reset() {
-  kindChip.value = 'all';
+  kindFilter.value = '';
   typeFilter.value = '';
   runFilter.value = '';
   keywordInput.value = '';
@@ -209,7 +171,7 @@ function runTone(row: ChannelView): 'ok' | 'err' | 'wait' | 'off' {
 function publishText(row: ChannelView | null | undefined): string {
   if (!row) return '未发布';
   if (row.status === 'PUBLISHED') return `已发布 v${row.publishedVersion ?? row.version ?? 1}`;
-  return row.publishedVersion === null ? '未发布过' : `有改动待发布（线上 v${row.publishedVersion}）`;
+  return row.publishedVersion === null ? '未发布' : '有改动待发布';
 }
 
 function publishTone(row: ChannelView | null | undefined): 'ok' | 'rw' | 'off' {
@@ -218,7 +180,28 @@ function publishTone(row: ChannelView | null | undefined): 'ok' | 'rw' | 'off' {
   return row.publishedVersion === null ? 'off' : 'rw';
 }
 
-const kindLabel = (row: ChannelView) => (row.kind === 'OFFICIAL' ? '回调式' : '长连接');
+const kindLabel = (row: ChannelView) => (row.kind === 'OFFICIAL' ? '回调式接入' : '长连接机器人');
+
+function bindingCount(row: ChannelView): number {
+  return row.runtime.bindingCount ?? row.bindings?.length ?? 0;
+}
+
+function bindingSummary(row: ChannelView): string {
+  const count = bindingCount(row);
+  return count > 0 ? `${count} 条绑定规则` : '未设置绑定规则';
+}
+
+function updateText(row: ChannelView): string {
+  return row.updatedAtMs ? formatRelative(row.updatedAtMs) : '—';
+}
+
+function updateTitle(row: ChannelView): string {
+  return row.updatedAtMs ? formatDateTime(row.updatedAtMs) : '';
+}
+
+function tierLabel(tier: string): string {
+  return TIERS.find((item) => item.key === tier)?.label ?? '路由规则';
+}
 
 // ==================== 编辑抽屉 ====================
 
@@ -317,9 +300,9 @@ const draftProblems = computed(() => {
   const problems: string[] = [];
   const current = draft.value;
   if (!current) return problems;
-  if (!current.channelId.trim()) problems.push('渠道名（channelId）不能为空');
-  if (!current.channelType.trim()) problems.push('类型不能为空');
-  if (!current.displayName.trim()) problems.push('显示名不能为空');
+  if (!current.channelId.trim()) problems.push('渠道标识不能为空');
+  if (!current.channelType.trim()) problems.push('接入类型不能为空');
+  if (!current.displayName.trim()) problems.push('展示名不能为空');
   for (const spec of draftDescriptor.value?.properties ?? []) {
     if (spec.required && !(current.properties[spec.key] ?? '').trim()) {
       problems.push(`${spec.label} 不能为空`);
@@ -350,6 +333,12 @@ function capabilitiesOf(typeId: string) {
 }
 
 const draftCaps = computed(() => capabilitiesOf(draft.value?.channelType ?? ''));
+
+const propertyCount = computed(() => draftDescriptor.value?.properties.length ?? 0);
+
+function isWideProperty(index: number): boolean {
+  return propertyCount.value % 2 === 1 && index === propertyCount.value - 1;
+}
 
 /**
  * 只有一个可选值的行为参数直接填上。
@@ -389,6 +378,12 @@ const versionsQuery = useQuery({
   queryKey: computed(() => queryKeys.resourceVersions('channel', editingId.value)),
   queryFn: () => channelVersions(editingId.value),
   enabled: computed(() => editingId.value !== ''),
+});
+
+const selectedView = computed<ChannelView | null>(() => {
+  const detailed = detailQuery.data.value;
+  if (detailed && detailed.channelId === editingId.value) return detailed;
+  return list.value.find((row) => row.channelId === editingId.value) ?? null;
 });
 
 function emptyDraft(): ChannelDraft {
@@ -729,8 +724,21 @@ async function confirmDelete(row: ChannelView) {
   deleteMutation.mutate(row.channelId);
 }
 
+type ChannelRowCommand = {
+  action: 'reload' | 'delete';
+  row: ChannelView;
+};
+
+function handleRowCommand(command: ChannelRowCommand) {
+  if (command.action === 'reload') {
+    reloadMutation.mutate(command.row.channelId);
+    return;
+  }
+  void confirmDelete(command.row);
+}
+
 function deleteCurrentChannel() {
-  const row = detailQuery.data.value;
+  const row = selectedView.value;
   if (row) void confirmDelete(row);
 }
 
@@ -740,35 +748,40 @@ function confirmRollback(version: number) {
 </script>
 
 <template>
-  <PageHeader>
+  <PageHeader title="渠道接入" subtitle="管理消息渠道、消息路由与发布状态。">
     <template #actions>
       <el-button :loading="reloadAllMutation.isPending.value" @click="reloadAllMutation.mutate()">
-        全量重载
+        重载全部渠道
       </el-button>
       <el-button type="primary" @click="openCreate">+ 接入渠道</el-button>
     </template>
   </PageHeader>
 
-  <AppNote v-if="error" tone="warn" class="mb">
-    渠道列表读取失败：{{ error.message }}
-  </AppNote>
-
-  <FilterBar :result="{ count: visible.length, total, noun: '个渠道' }">
-    <template #chips>
-      <FilterChips v-model="kindChip" :items="chips" label="渠道类型" />
-    </template>
-    <FilterField label="关键字">
-      <el-input v-model="keywordInput" placeholder="渠道名 / 展示名 / 兜底 Agent" clearable />
+  <FilterBar :result="{ count: total, noun: '个渠道' }">
+    <FilterField label="关键字" width="260px">
+      <el-input v-model="keywordInput" placeholder="渠道名称 / 用途说明 / 兜底智能体" clearable />
     </FilterField>
-    <FilterField label="类型" width="200px">
-      <el-select v-model="typeFilter" placeholder="全部类型" clearable>
-        <el-option v-for="item in typeOptions" :key="item" :label="item" :value="item" />
+    <FilterField label="渠道形态" width="180px">
+      <el-select v-model="kindFilter" placeholder="全部形态" clearable>
+        <el-option label="长连接机器人" value="BOT" />
+        <el-option label="回调式接入" value="OFFICIAL" />
       </el-select>
     </FilterField>
-    <FilterField label="运行状态" width="170px">
+    <FilterField label="接入类型" width="200px">
+      <el-select v-model="typeFilter" placeholder="全部类型" clearable>
+        <el-option
+          v-for="item in typeOptions"
+          :key="item.value"
+          :label="item.label"
+          :value="item.value"
+        />
+      </el-select>
+    </FilterField>
+    <FilterField label="运行状态" width="160px">
       <el-select v-model="runFilter" placeholder="全部状态" clearable>
         <el-option label="运行中" value="up" />
         <el-option label="未运行" value="down" />
+        <el-option label="装配失败" value="trouble" />
       </el-select>
     </FilterField>
     <template #actions>
@@ -778,66 +791,118 @@ function confirmRollback(version: number) {
 
   <TableCard :loading="isLoading">
     <EmptyState
-      v-if="visible.length === 0"
-      title="没有符合条件的渠道"
-    />
-    <el-table v-else :data="visible">
-      <el-table-column label="渠道" min-width="200">
+      v-if="error"
+      title="渠道列表暂时无法加载"
+      hint="请稍后重试；问题持续时可联系管理员。"
+    >
+      <template #action>
+        <el-button @click="refetch()">重新加载</el-button>
+      </template>
+    </EmptyState>
+    <EmptyState
+      v-else-if="visible.length === 0"
+      :title="total === 0 && !isFiltered ? '还没有接入渠道' : '没有符合条件的渠道'"
+      :hint="
+        total === 0 && !isFiltered
+          ? '接入企业微信、飞书等消息平台后，可在这里统一管理路由与发布状态。'
+          : '调整筛选条件后重试。'
+      "
+    >
+      <template #action>
+        <el-button
+          v-if="total === 0 && !isFiltered"
+          type="primary"
+          @click="openCreate"
+        >
+          + 接入渠道
+        </el-button>
+        <el-button v-else @click="reset">重置筛选</el-button>
+      </template>
+    </EmptyState>
+    <el-table v-else :data="visible" row-key="channelId">
+      <el-table-column label="渠道" min-width="190">
         <template #default="{ row }">
           <div class="cell">
-            <!-- 展示名是首列主信息，channelId 降为次要索引：后者是运行时注册键，
-                 也是回调式接入时要填进平台后台的回调 URL 末段 —— 仍然要看得见，
-                 但"这个渠道叫什么"才是看这张表时先要回答的问题。 -->
-            <span class="strong">{{ row.displayName }}</span>
-          </div>
-        </template>
-      </el-table-column>
-      <el-table-column label="类型" width="150">
-        <template #default="{ row }">
-          <div class="cell">
-            <span>{{ row.typeLabel ?? '未知类型' }}</span>
-            <AppBadge :variant="row.kind === 'OFFICIAL' ? 'external' : 'harness'">
-              {{ kindLabel(row) }}
-            </AppBadge>
-          </div>
-        </template>
-      </el-table-column>
-      <el-table-column label="兜底 Agent" width="170">
-        <template #default="{ row }">
-          <!-- 兜底 agent 存的是标识，这里翻成展示名；标识用 title 保留。
-               做成链接：渠道与 agent 是"入口 ↔ 落点"的关系，排查走查时两边都要能互相点过去。 -->
-          <span v-if="!row.defaultAgentId" class="muted">（网关主 Agent）</span>
-          <router-link
-            v-else
-            class="lk"
-            :title="row.defaultAgentId"
-            :to="agentLinkOf(row.defaultAgentId)"
-          >
-            {{ displayNameOf(row.defaultAgentId) }}
-          </router-link>
-        </template>
-      </el-table-column>
-      <el-table-column label="运行状态" width="180">
-        <template #default="{ row }">
-          <div class="cell">
-            <AppBadge :variant="runTone(row)">{{ runText(row) }}</AppBadge>
-            <span v-if="row.runtime.error" class="err mono" :title="row.runtime.error">
-              {{ row.runtime.error }}
+            <span class="strong channel-name" :title="row.displayName || '未命名渠道'">
+              {{ row.displayName || '未命名渠道' }}
+            </span>
+            <span v-if="row.description" class="cell-sub" :title="row.description">
+              {{ row.description }}
             </span>
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="190" fixed="right">
+      <el-table-column label="接入方式" min-width="150">
         <template #default="{ row }">
-          <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-          <el-button
-            link
-            :loading="reloadMutation.isPending.value"
-            @click="reloadMutation.mutate(row.channelId)"
-          >
-            重载
-          </el-button>
-          <el-button link type="danger" @click="confirmDelete(row)">删除</el-button>
+          <div class="cell">
+            <span>{{ row.typeLabel ?? '未知类型' }}</span>
+            <span class="cell-sub">{{ kindLabel(row) }}</span>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column label="消息路由" min-width="190">
+        <template #default="{ row }">
+          <div class="cell">
+            <span v-if="!row.defaultAgentId" class="muted">网关主智能体</span>
+            <router-link v-else class="lk route-agent" :to="agentLinkOf(row.defaultAgentId)">
+              {{ displayNameOf(row.defaultAgentId) }}
+            </router-link>
+            <span class="cell-sub">{{ bindingSummary(row) }}</span>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column label="发布状态" min-width="145">
+        <template #default="{ row }">
+          <div class="cell">
+            <div>
+              <AppBadge :variant="publishTone(row)">{{ publishText(row) }}</AppBadge>
+            </div>
+            <span
+              v-if="row.status === 'DRAFT' && row.publishedVersion !== null"
+              class="cell-sub"
+            >
+              线上 v{{ row.publishedVersion }}
+            </span>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column label="运行状态" width="112">
+        <template #default="{ row }">
+          <AppBadge :variant="runTone(row)">{{ runText(row) }}</AppBadge>
+        </template>
+      </el-table-column>
+      <el-table-column label="更新时间" width="128">
+        <template #default="{ row }">
+          <span class="updated-at" :title="updateTitle(row)">{{ updateText(row) }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="152" fixed="right" align="right">
+        <template #default="{ row }">
+          <div class="table-actions">
+            <el-button link type="primary" @click="openEdit(row)">查看 / 编辑</el-button>
+            <el-dropdown
+              trigger="click"
+              popper-class="agent-more-menu"
+              @command="handleRowCommand"
+            >
+              <el-button link>
+                更多
+                <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+              </el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item :command="{ action: 'reload', row }">重载</el-dropdown-item>
+                  <el-dropdown-item
+                    divided
+                    class="is-danger"
+                    :command="{ action: 'delete', row }"
+                  >
+                    删除
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </div>
         </template>
       </el-table-column>
     </el-table>
@@ -854,15 +919,34 @@ function confirmRollback(version: number) {
     <div v-if="draft" class="dw">
       <header class="dw__hd">
         <div class="dw__ttl">
-          <span class="strong">{{ creating ? '接入新渠道' : draft.displayName }}</span>
-          <AppBadge v-if="!creating && detailQuery.data.value" :variant="publishTone(detailQuery.data.value)">
-            {{ publishText(detailQuery.data.value) }}
+          <span class="strong dw__name" :title="creating ? '接入新渠道' : draft.displayName">
+            {{ creating ? '接入新渠道' : draft.displayName || '未命名渠道' }}
+          </span>
+          <AppBadge
+            v-if="!creating && selectedView"
+            :variant="publishTone(selectedView)"
+          >
+            {{ publishText(selectedView) }}
+          </AppBadge>
+          <AppBadge v-if="!creating && selectedView" :variant="runTone(selectedView)">
+            {{ runText(selectedView) }}
           </AppBadge>
           <span v-if="detailQuery.isLoading.value" class="hint">加载详情…</span>
         </div>
-        <div class="row">
-          <el-button :loading="busy" :disabled="!canSave" @click="saveMutation.mutate()">保存草稿</el-button>
-          <el-button type="primary" :loading="busy" :disabled="!canSave" @click="publishMutation.mutate()">
+        <div class="row dw__actions">
+          <el-button
+            :loading="saveMutation.isPending.value"
+            :disabled="!canSave || (busy && !saveMutation.isPending.value)"
+            @click="saveMutation.mutate()"
+          >
+            保存草稿
+          </el-button>
+          <el-button
+            type="primary"
+            :loading="publishMutation.isPending.value"
+            :disabled="!canSave || (busy && !publishMutation.isPending.value)"
+            @click="publishMutation.mutate()"
+          >
             发布并生效
           </el-button>
           <el-dropdown
@@ -886,29 +970,36 @@ function confirmRollback(version: number) {
 
       <div class="dw__bd">
         <AppNote v-if="!canSave" tone="warn" class="mb">{{ draftProblems.join('；') }}</AppNote>
-        <div class="sec">
-          <div class="sec__hd"><h3>基础信息</h3></div>
+        <AppNote v-if="!creating && selectedView?.runtime.error" tone="warn" class="diagnostic">
+          <div class="diagnostic__hd">
+            <strong>运行诊断</strong>
+            <span>渠道当前未能正常运行，错误信息如下：</span>
+          </div>
+          <p class="diagnostic__msg">{{ selectedView.runtime.error }}</p>
+        </AppNote>
+
+        <section class="form-section form-section--first">
+          <div class="form-section__hd"><h3>基础信息</h3></div>
           <el-form label-position="top">
-            <div class="grid2" :class="{ 'grid2--single': !creating }">
-              <el-form-item v-if="creating">
+            <div class="form-2col">
+              <el-form-item v-if="creating" required>
                 <template #label>
                   <FieldLabel
                     label="渠道标识"
-                    help="渠道的稳定系统标识，创建后不可修改，也是运行记录使用的名称。"
+                    help="渠道的稳定标识，创建后不可修改。"
                   />
                 </template>
                 <el-input
                   v-model="draft.channelId"
-                  :disabled="!creating"
                   class="mono"
                   placeholder="例如 deployment_agent-bot"
                 />
               </el-form-item>
-              <el-form-item>
+              <el-form-item required>
                 <template #label>
                   <FieldLabel
                     label="接入类型"
-                    :help="draftDescriptor?.description ?? '选择消息平台和接入方式；不同方式需要填写不同连接凭据。'"
+                    :help="draftDescriptor?.description ?? '选择消息平台和接入方式。'"
                   />
                 </template>
                 <el-select
@@ -916,7 +1007,6 @@ function confirmRollback(version: number) {
                   :disabled="!creating"
                   @change="onTypeChange"
                   placeholder="选择接入方式"
-                  style="width: 100%"
                 >
                   <el-option
                     v-for="item in types ?? []"
@@ -926,21 +1016,18 @@ function confirmRollback(version: number) {
                   />
                 </el-select>
               </el-form-item>
-            </div>
-
-            <div class="grid2">
-              <el-form-item>
+              <el-form-item required>
                 <template #label>
                   <FieldLabel label="展示名" help="在渠道列表中展示的业务名称。" />
                 </template>
                 <el-input v-model="draft.displayName" placeholder="例如 企微主机器人" />
               </el-form-item>
-              <el-form-item>
+              <el-form-item :class="{ 'form-grid__wide': !creating }">
                 <template #label>
                   <span class="row">
                     <FieldLabel
                       label="兜底智能体"
-                      help="消息没有命中路由规则时交给哪个智能体；留空时使用网关主智能体。"
+                      help="未命中路由规则时使用的智能体；留空时使用网关主智能体。"
                     />
                     <router-link
                       v-if="draft.defaultAgentId"
@@ -956,7 +1043,6 @@ function confirmRollback(version: number) {
                   filterable
                   clearable
                   placeholder="不填时使用网关主智能体"
-                  style="width: 100%"
                 >
                   <el-option
                     v-for="item in agentOptions"
@@ -970,25 +1056,30 @@ function confirmRollback(version: number) {
 
             <el-form-item>
               <template #label>
-                <FieldLabel label="用途说明" help="说明该渠道服务的业务场景、消息来源和负责人。" />
+                <FieldLabel label="用途说明" help="说明渠道的业务场景、消息来源或负责人。" />
               </template>
               <el-input v-model="draft.description" placeholder="请输入说明" />
             </el-form-item>
 
-            <div class="grid3">
+            <div class="setting-grid">
+              <el-form-item>
+                <template #label>
+                  <FieldLabel label="启用渠道" help="停用后不再接收或处理该渠道的新消息。" />
+                </template>
+                <el-switch v-model="draft.enabled" />
+              </el-form-item>
               <el-form-item>
                 <template #label>
                   <FieldLabel
                     label="单聊会话范围"
-                    help="决定不同私聊消息是否共享上下文；可选值和平台限制由接入类型决定。"
+                    help="决定不同私聊消息是否共享上下文。"
                   />
                 </template>
                 <el-select
                   v-if="draftCaps.dmScope.options.length > 0"
                   v-model="draft.dmScope"
                   clearable
-                  placeholder="官方默认 MAIN"
-                  style="width: 100%"
+                  placeholder="使用平台默认"
                 >
                   <el-option
                     v-for="item in draftCaps.dmScope.options"
@@ -997,21 +1088,17 @@ function confirmRollback(version: number) {
                     :value="item"
                   />
                 </el-select>
-                <div v-else class="na">该类型不适用</div>
+                <div v-else class="unavailable">该类型不适用</div>
               </el-form-item>
               <el-form-item>
                 <template #label>
-                  <FieldLabel
-                    label="回复风格"
-                    help="决定消息回复的呈现方式；可选值和平台限制由接入类型决定。"
-                  />
+                  <FieldLabel label="回复风格" help="决定消息回复的呈现方式。" />
                 </template>
                 <el-select
                   v-if="draftCaps.replyStyle.options.length > 0"
                   v-model="draft.replyStyle"
                   clearable
-                  placeholder="按平台推断"
-                  style="width: 100%"
+                  placeholder="按平台默认"
                 >
                   <el-option
                     v-for="item in draftCaps.replyStyle.options"
@@ -1020,136 +1107,181 @@ function confirmRollback(version: number) {
                     :value="item"
                   />
                 </el-select>
-                <div v-else class="na">该类型不适用</div>
-              </el-form-item>
-              <el-form-item>
-                <template #label>
-                  <FieldLabel label="启用渠道" help="停用后不再接收或处理该渠道的新消息。" />
-                </template>
-                <el-switch v-model="draft.enabled" />
+                <div v-else class="unavailable">该类型不适用</div>
               </el-form-item>
             </div>
           </el-form>
-        </div>
+        </section>
 
-        <div class="sec">
-          <div class="sec__hd">
+        <section class="form-section">
+          <div class="form-section__hd">
             <h3>连接凭据</h3>
           </div>
-          <el-form label-position="top">
-            <el-form-item v-for="spec in draftDescriptor?.properties ?? []" :key="spec.key">
-              <template #label>
-                <FieldLabel
-                  :label="spec.label"
-                  :help="spec.hint ?? (spec.secret ? '平台接入所需的敏感凭据，保存后不会明文回显。' : '平台接入所需的连接参数。')"
+          <el-form v-if="propertyCount > 0" label-position="top">
+            <div class="form-2col">
+              <el-form-item
+                v-for="(spec, index) in draftDescriptor?.properties ?? []"
+                :key="spec.key"
+                :required="spec.required"
+                :class="{ 'form-grid__wide': isWideProperty(index) }"
+              >
+                <template #label>
+                  <FieldLabel
+                    :label="spec.label"
+                    :help="
+                      spec.hint ??
+                      (spec.secret
+                        ? '平台提供的接入密钥，请妥善保管。'
+                        : '平台接入所需的连接参数。')
+                    "
+                  />
+                </template>
+                <el-input
+                  v-model="draft.properties[spec.key]"
+                  :type="spec.secret ? 'password' : 'text'"
+                  :show-password="spec.secret"
+                  :placeholder="spec.placeholder ?? ''"
+                  class="mono"
                 />
+              </el-form-item>
+            </div>
+          </el-form>
+          <p v-else class="hint">该接入类型无需连接凭据。</p>
+        </section>
+
+        <section class="form-section">
+          <div class="form-section__hd">
+            <h3>消息路由</h3>
+          </div>
+          <div v-if="draft.rules.length > 0" class="rule-list">
+            <article
+              v-for="(rule, index) in draft.rules"
+              :key="index"
+              class="rule-card"
+            >
+              <header class="rule-card__hd">
+                <div class="rule-card__title">
+                  <span class="ordnum">{{ index + 1 }}</span>
+                  <div>
+                    <strong>路由规则 {{ index + 1 }}</strong>
+                    <span>{{ tierLabel(rule.tier) }}</span>
+                  </div>
+                </div>
+                <el-button link type="danger" @click="removeRule(index)">移除</el-button>
+              </header>
+
+              <el-form label-position="top">
+                <div class="form-2col">
+                  <el-form-item>
+                    <template #label>
+                      <FieldLabel label="条件类型" help="根据消息来源选择匹配方式。" />
+                    </template>
+                    <el-select v-model="rule.tier">
+                      <el-option
+                        v-for="item in TIERS"
+                        :key="item.key"
+                        :label="item.label"
+                        :value="item.key"
+                      />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item>
+                    <template #label>
+                      <FieldLabel
+                        label="匹配值"
+                        help="填写平台中的用户、群、服务器、团队或渠道标识。"
+                      />
+                    </template>
+                    <el-input
+                      v-model="rule.value"
+                      class="mono"
+                      placeholder="请输入对应标识"
+                    />
+                  </el-form-item>
+                  <el-form-item v-if="rule.tier === 'guildRoles'">
+                    <template #label>
+                      <FieldLabel label="角色" help="多个角色用逗号分隔。" />
+                    </template>
+                    <el-input
+                      v-model="rule.roles"
+                      class="mono"
+                      placeholder="例如 ops, reviewer"
+                    />
+                  </el-form-item>
+                  <el-form-item
+                    :class="{
+                      'form-grid__wide':
+                        rule.tier !== 'guildRoles' &&
+                        draftCaps.dmScope.options.length === 0,
+                    }"
+                  >
+                    <template #label>
+                      <FieldLabel label="交给智能体" help="命中该条件后处理消息的智能体。" />
+                    </template>
+                    <el-select v-model="rule.agentId" filterable>
+                      <el-option
+                        v-for="item in agentOptions"
+                        :key="item.name"
+                        :label="item.displayName"
+                        :value="item.name"
+                      />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item
+                    v-if="draftCaps.dmScope.options.length > 0"
+                    :class="{ 'form-grid__wide': rule.tier === 'guildRoles' }"
+                  >
+                    <template #label>
+                      <FieldLabel label="会话范围" help="覆盖该条规则继承的渠道级设置。" />
+                    </template>
+                    <el-select
+                      v-model="rule.sessionScope"
+                      clearable
+                      placeholder="继承渠道设置"
+                    >
+                      <el-option
+                        v-for="item in draftCaps.dmScope.options"
+                        :key="item"
+                        :label="dmScopeLabel(item)"
+                        :value="item"
+                      />
+                    </el-select>
+                  </el-form-item>
+                </div>
+              </el-form>
+            </article>
+          </div>
+
+          <div v-else class="rule-empty">
+            <div>
+              <strong>尚未设置路由规则</strong>
+              <p class="hint">渠道消息将统一交给兜底智能体处理。</p>
+            </div>
+            <el-button @click="addRule">+ 添加规则</el-button>
+          </div>
+
+          <div v-if="draft.rules.length > 0" class="rule-list__actions">
+            <el-button @click="addRule">+ 添加规则</el-button>
+          </div>
+        </section>
+
+        <section v-if="!creating" class="form-section">
+          <div class="form-section__hd"><h3>版本历史</h3></div>
+          <el-form label-position="top" class="version-note">
+            <el-form-item>
+              <template #label>
+                <FieldLabel label="发布说明" help="记录本次变更，便于后续追溯。" />
               </template>
-              <el-input
-                v-model="draft.properties[spec.key]"
-                :type="spec.secret ? 'password' : 'text'"
-                :show-password="spec.secret"
-                :placeholder="spec.placeholder ?? ''"
-                class="mono"
-              />
+              <el-input v-model="changeNote" placeholder="请输入本次发布的主要变更" />
             </el-form-item>
           </el-form>
-        </div>
-
-        <div class="sec">
-          <div class="sec__hd">
-            <h3>路由绑定</h3>
-          </div>
-          <el-table :data="draft.rules" size="small" empty-text="没有绑定规则：这个渠道的消息全部走兜底智能体">
-            <el-table-column width="190">
-              <template #header>
-                条件类型
-                <FieldHelp
-                  label="条件类型"
-                  content="选择匹配时使用的身份层级；越具体的条件优先级越高。"
-                />
-              </template>
-              <template #default="{ row }">
-                <el-select v-model="row.tier" style="width: 100%">
-                  <el-option v-for="item in TIERS" :key="item.key" :label="item.label" :value="item.key" />
-                </el-select>
-              </template>
-            </el-table-column>
-            <el-table-column min-width="180">
-              <template #header>
-                匹配值
-                <FieldHelp
-                  label="匹配值"
-                  content="填写当前条件类型对应的用户、群、服务器、团队或渠道标识。"
-                />
-              </template>
-              <template #default="{ row }">
-                <el-input v-model="row.value" class="mono" :placeholder="
-                  row.tier === 'peer' ? 'direct:u_42 或 group:chatid' : '匹配值'
-                " />
-              </template>
-            </el-table-column>
-            <el-table-column width="170">
-              <template #header>
-                角色
-                <FieldHelp
-                  label="角色"
-                  content="仅服务器加角色模式使用；多个角色用逗号分隔。"
-                />
-              </template>
-              <template #default="{ row }">
-                <el-input v-model="row.roles" class="mono" :disabled="row.tier !== 'guildRoles'" />
-              </template>
-            </el-table-column>
-            <el-table-column width="190">
-              <template #header>
-                交给智能体
-                <FieldHelp
-                  label="交给智能体"
-                  content="该绑定条件命中后，由哪个智能体处理消息。"
-                />
-              </template>
-              <template #default="{ row }">
-                <el-select v-model="row.agentId" filterable style="width: 100%">
-                  <el-option
-                    v-for="item in agentOptions"
-                    :key="item.name"
-                    :label="item.displayName"
-                    :value="item.name"
-                  />
-                </el-select>
-              </template>
-            </el-table-column>
-            <el-table-column v-if="draftCaps.dmScope.options.length > 0" label="会话范围" width="170">
-              <template #default="{ row }">
-                <el-select v-model="row.sessionScope" clearable placeholder="继承渠道" style="width: 100%">
-                  <el-option
-                    v-for="item in draftCaps.dmScope.options"
-                    :key="item"
-                    :label="dmScopeLabel(item)"
-                    :value="item"
-                  />
-                </el-select>
-              </template>
-            </el-table-column>
-            <el-table-column width="70" align="right">
-              <template #default="{ $index }">
-                <el-button link type="danger" @click="removeRule($index)">移除</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-          <el-button class="mt" size="small" @click="addRule">+ 添加规则</el-button>
-        </div>
-
-        <div v-if="!creating" class="sec">
-          <div class="sec__hd"><h3>版本历史</h3></div>
-          <el-input v-model="changeNote" placeholder="变更说明" class="mb" />
           <VersionsPanel
             :versions="versionsQuery.data.value ?? []"
             :loading="versionsQuery.isLoading.value"
-            :published-version="detailQuery.data.value?.publishedVersion ?? null"
+            :published-version="selectedView?.publishedVersion ?? null"
             @rollback="confirmRollback"
           />
-        </div>
+        </section>
       </div>
     </div>
   </el-drawer>
@@ -1162,78 +1294,206 @@ function confirmRollback(version: number) {
   gap: 3px;
   min-width: 0;
 }
-.err {
-  color: var(--red);
-  font-size: 12px;
+.cell-sub {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--t3);
+  font-size: 12.5px;
   line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.channel-name,
+.route-agent {
+  display: block;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.route-agent {
+  width: fit-content;
+}
+.updated-at {
+  color: var(--t2);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.table-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2);
+}
+.table-actions :deep(.el-button),
+.table-actions :deep(.el-dropdown) {
+  margin-left: 0;
+}
+.table-actions :deep(.el-dropdown) {
+  display: inline-flex;
+  align-items: center;
 }
 .dw {
   display: flex;
   flex-direction: column;
   height: 100%;
+  min-width: 0;
 }
 .dw__hd {
   display: flex;
   align-items: center;
   gap: var(--s3);
   flex: 0 0 auto;
+  min-width: 0;
   padding-bottom: var(--s4);
   border-bottom: 1px solid var(--bd);
 }
 .dw__ttl {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--s2);
   min-width: 0;
   margin-right: auto;
 }
+.dw__name {
+  min-width: 0;
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dw__actions {
+  flex: 0 0 auto;
+  justify-content: flex-end;
+}
 .dw__bd {
   flex: 1;
   min-height: 0;
-  padding-top: var(--s4);
+  padding: var(--s4) var(--s1) var(--s2) 0;
   overflow: auto;
+  scrollbar-gutter: stable;
 }
-.sec {
-  padding-top: var(--s4);
-  margin-top: var(--s4);
-  border-top: 1px solid var(--bd-soft);
+.diagnostic {
+  margin-bottom: var(--s5);
 }
-.sec:first-child {
-  padding-top: 0;
-  margin-top: 0;
-  border-top: none;
-}
-.sec__hd {
+.diagnostic__hd {
   display: flex;
   align-items: baseline;
-  gap: var(--s3);
-  margin-bottom: var(--s3);
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin-bottom: var(--s2);
 }
-.sec__hd h3 {
+.diagnostic__hd span {
+  color: var(--t3);
+  font-size: 12.5px;
+}
+.diagnostic__msg {
   margin: 0;
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+  color: var(--red);
+  background: var(--panel);
+  border: 1px solid var(--red-line);
+  border-radius: var(--r-sm);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.65;
+  white-space: pre-wrap;
 }
-.grid2 {
+.setting-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  align-items: start;
   gap: 0 var(--s4);
 }
-.grid2--single {
-  grid-template-columns: minmax(0, 1fr);
-}
-.grid3 {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0 var(--s4);
-}
-/* 「该类型不适用」占位：与一行控件等高，免得并排的第三个格子跟着塌下去 */
-.na {
+.unavailable {
   display: flex;
   align-items: center;
   min-height: var(--ctl-h);
   color: var(--t3);
   font-size: 13px;
+}
+.rule-list {
+  display: grid;
+  gap: var(--s3);
+}
+.rule-card {
+  min-width: 0;
+  padding: var(--s4);
+  background: var(--panel-soft);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-md);
+}
+.rule-card__hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  margin-bottom: var(--s3);
+}
+.rule-card__title {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-width: 0;
+}
+.rule-card__title > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.rule-card__title strong {
+  color: var(--t1);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.rule-card__title > div > span {
+  overflow: hidden;
+  color: var(--t3);
+  font-size: 12.5px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rule-list__actions {
+  margin-top: var(--s3);
+}
+.rule-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s4);
+  padding: var(--s4);
+  background: var(--panel-soft);
+  border: 1px dashed var(--bd-strong);
+  border-radius: var(--r-md);
+}
+.rule-empty strong {
+  color: var(--t1);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.rule-empty p {
+  margin: 4px 0 0;
+}
+.version-note {
+  margin-bottom: var(--s3);
+}
+
+@media (max-width: 900px) {
+  .dw__name {
+    max-width: 100%;
+  }
+  .setting-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rule-empty {
+    align-items: flex-start;
+    flex-direction: column;
+  }
 }
 </style>

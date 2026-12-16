@@ -2852,9 +2852,10 @@ describe('渠道表单按类型决定给哪些参数', () => {
       expect(text).not.toContain('长连接机器人的会话由聊天窗口决定');
       // 唯一可选的回复风格被预填，用户不必再点一次下拉去选它
       expect(text).toContain('企微思考消息');
-      // 绑定表里的「会话范围」列同样不出现（绑定的 sessionScope 与渠道级 dmScope 同源）
-      const headers = wrapper.findAll('th').map((item) => item.text());
-      expect(headers).not.toContain('会话范围');
+      // 规则卡片里也不出现「会话范围」（绑定的 sessionScope 与渠道级 dmScope 同源）
+      await clickButton(wrapper, '添加规则');
+      const ruleText = wrapper.find('.rule-card').text();
+      expect(ruleText).not.toContain('会话范围');
     } finally {
       wrapper.unmount();
     }
@@ -2867,9 +2868,10 @@ describe('渠道表单按类型决定给哪些参数', () => {
       const text = wrapper.text();
       expect(text).toContain('回复风格该类型不适用');
       expect(text).not.toContain('回复由官方 outbound 发送');
-      // 回调式支持 dmScope，所以绑定表的「会话范围」列要在
-      const headers = wrapper.findAll('th').map((item) => item.text());
-      expect(headers).toContain('会话范围');
+      // 回调式支持 dmScope，所以新增规则后要提供「会话范围」
+      await clickButton(wrapper, '添加规则');
+      const ruleText = wrapper.find('.rule-card').text();
+      expect(ruleText).toContain('会话范围');
     } finally {
       wrapper.unmount();
     }

@@ -121,6 +121,50 @@ describe('describeTraceNode', () => {
     expect(byLabel.get('处理后上下文 Token')?.note).toBe('较处理前减少 600 Token');
     expect(byLabel.has('contextSource')).toBe(false);
   });
+
+  it('Skill 资源读取与工具组激活分别展示', () => {
+    const base = mockTraceEvents.find((event) => event.type === 'tool.started')!;
+    const started: TraceEvent = {
+      ...base,
+      id: 'skill-resource-started',
+      seq: 9_001,
+      path: '1.9',
+      parentPath: '1',
+      label: 'Skill 资源读取 · ops-skill',
+      source: 'ops-skill',
+      status: 'run',
+      payload: { input: { skillId: 'ops-skill', skillPath: 'SKILL.md' } },
+    };
+    const completed: TraceEvent = {
+      ...started,
+      id: 'skill-resource-completed',
+      seq: 9_002,
+      type: 'tool.completed',
+      status: 'ok',
+      durationMs: 120,
+      payload: {
+        metrics: {
+          skillId: 'ops-skill',
+          skillPath: 'SKILL.md',
+          skillResourceStatus: 'LOADED',
+          toolGroupActivationStatus: 'ACTIVATED',
+          newlyActivatedGroups: 'ops_group',
+          newlyActivatedTools: 'demo_tool, export_tool',
+        },
+      },
+    };
+    const events = [...mockTraceEvents, started, completed];
+    const roots = projectTrace(events);
+    const detail = describeTraceNode(findTraceNode(roots, '1.9')!, events, traceSpanMs(roots));
+    const byLabel = new Map(detail.fields.map((field) => [field.label, field.value]));
+
+    expect(byLabel.get('调用类型')).toBe('Skill 资源读取');
+    expect(byLabel.get('Skill')).toBe('ops-skill');
+    expect(byLabel.get('资源读取结果')).toBe('已读取');
+    expect(byLabel.get('工具组激活结果')).toBe('已激活');
+    expect(byLabel.get('本次新增工具组')).toBe('ops_group');
+    expect(byLabel.get('本次新增工具')).toBe('demo_tool, export_tool');
+  });
 });
 
 describe('projectRunMeta', () => {

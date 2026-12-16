@@ -180,17 +180,6 @@ function publishTone(row: ChannelView | null | undefined): 'ok' | 'rw' | 'off' {
   return row.publishedVersion === null ? 'off' : 'rw';
 }
 
-const kindLabel = (row: ChannelView) => (row.kind === 'OFFICIAL' ? '回调式接入' : '长连接机器人');
-
-function bindingCount(row: ChannelView): number {
-  return row.runtime.bindingCount ?? row.bindings?.length ?? 0;
-}
-
-function bindingSummary(row: ChannelView): string {
-  const count = bindingCount(row);
-  return count > 0 ? `${count} 条绑定规则` : '未设置绑定规则';
-}
-
 function updateText(row: ChannelView): string {
   return row.updatedAtMs ? formatRelative(row.updatedAtMs) : '—';
 }
@@ -834,21 +823,15 @@ function confirmRollback(version: number) {
       </el-table-column>
       <el-table-column label="接入方式" min-width="150">
         <template #default="{ row }">
-          <div class="cell">
-            <span>{{ row.typeLabel ?? '未知类型' }}</span>
-            <span class="cell-sub">{{ kindLabel(row) }}</span>
-          </div>
+          <span>{{ row.typeLabel ?? '未知类型' }}</span>
         </template>
       </el-table-column>
       <el-table-column label="消息路由" min-width="190">
         <template #default="{ row }">
-          <div class="cell">
-            <span v-if="!row.defaultAgentId" class="muted">网关主智能体</span>
-            <router-link v-else class="lk route-agent" :to="agentLinkOf(row.defaultAgentId)">
-              {{ displayNameOf(row.defaultAgentId) }}
-            </router-link>
-            <span class="cell-sub">{{ bindingSummary(row) }}</span>
-          </div>
+          <span v-if="!row.defaultAgentId" class="muted">网关主智能体</span>
+          <router-link v-else class="lk route-agent" :to="agentLinkOf(row.defaultAgentId)">
+            {{ displayNameOf(row.defaultAgentId) }}
+          </router-link>
         </template>
       </el-table-column>
       <el-table-column label="发布状态" min-width="145">

@@ -200,6 +200,15 @@ const FIELD_ORDER = [
   'dispatchStatus',
   'taskId',
   'childSession',
+  'skillId',
+  'skillPath',
+  'skillResourceStatus',
+  'toolGroupActivationStatus',
+  'activeToolGroups',
+  'newlyActivatedGroups',
+  'availableTools',
+  'newlyActivatedTools',
+  'alreadyActive',
   'contextPolicyMode',
   'contextSource',
   'contextBudgetTokens',
@@ -220,6 +229,7 @@ function fieldRank(field: TraceNodeDetail['fields'][number]): number {
 }
 
 function describeKind(node: TraceNode): string {
+  if (isSkillAccess(node)) return 'Skill 资源读取';
   switch (node.kind) {
     case 'agent':
       return 'Agent 运行';
@@ -250,10 +260,15 @@ function statusText(node: TraceNode): string {
 }
 
 function sourceLabel(node: TraceNode): string {
+  if (isSkillAccess(node)) return 'Skill';
   if (node.kind === 'reasoning') return '模型';
   if (node.kind === 'tool') return '工具';
   if (node.kind === 'subagent') return '子 Agent';
   return '来源';
+}
+
+function isSkillAccess(node: TraceNode): boolean {
+  return node.kind === 'tool' && node.label.startsWith('Skill 资源读取');
 }
 
 const METRIC_LABELS: Record<string, string> = {
@@ -262,6 +277,15 @@ const METRIC_LABELS: Record<string, string> = {
   dispatchStatus: '派发状态',
   taskId: '后台任务号',
   childSession: '子会话',
+  skillId: 'Skill ID',
+  skillPath: '加载路径',
+  skillResourceStatus: '资源读取结果',
+  toolGroupActivationStatus: '工具组激活结果',
+  activeToolGroups: '当前激活工具组',
+  newlyActivatedGroups: '本次新增工具组',
+  availableTools: '当前可用工具',
+  newlyActivatedTools: '本次新增工具',
+  alreadyActive: '此前已激活',
   contextSource: '上下文统计来源',
   contextPolicyMode: '上下文策略',
   contextBudgetTokens: '上下文预算 Token',
@@ -301,6 +325,12 @@ const ENUM_LABELS: Record<string, string> = {
   THROTTLED: '按间隔写入',
   NEVER: '不写入',
   accepted: '已受理',
+  ACTIVATED: '已激活',
+  ALREADY_ACTIVE: '此前已激活',
+  NOT_ACTIVATED: '未激活',
+  NO_TOOL_GROUP: '未绑定工具组',
+  LOADED: '已读取',
+  FAILED: '加载失败',
 };
 
 function metricField(
@@ -365,6 +395,12 @@ const METRIC_NOTES: Record<string, string> = {
   dispatchStatus: '异步子 Agent 派发是否已被受理',
   taskId: '与父链路派发节点中的 task_id 对应',
   childSession: '后台子 Agent 使用的独立会话',
+  skillPath: 'Skill 内被读取的资源路径',
+  activeToolGroups: '读取完成后处于激活状态的工具组',
+  newlyActivatedGroups: '本次调用新激活的工具组',
+  availableTools: '当前激活工具组中的全部工具',
+  newlyActivatedTools: '本次新激活工具组带来的工具',
+  alreadyActive: '进入本次调用前，该 Skill 的工具组已经激活',
   contextPolicyMode: '本次运行采用的上下文策略',
   contextSource: '上下文 Token 的统计方式',
   contextBudgetTokens: '本次允许使用的最大上下文 Token',

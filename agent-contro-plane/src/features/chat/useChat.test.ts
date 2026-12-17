@@ -551,7 +551,7 @@ describe('useChat 停止', () => {
     expect(chat.sending.value).toBe(false);
   });
 
-  it('停止先提交持久化取消，SSE 以 CANCELLED 收口后显示已停止', async () => {
+  it('停止立即断开 SSE、保留半截内容并提示已停止', async () => {
     cancelHarness.calls.length = 0;
     cancelHarness.status = 'CANCEL_REQUESTED';
     const agent = newAgent();
@@ -561,13 +561,18 @@ describe('useChat 停止', () => {
     }));
     await feed(frame('delta', { text: '半截回答' }));
 
-    await chat.stop();
+    const stopTask = chat.stop();
+
+    // 不等服务端 cancel 响应，也不等旧 SSE 再吐 done：页面同步进入已停止状态。
+    expect(reply(chat).status).toBe('cancelled');
+    expect(reply(chat).text).toBe('半截回答');
+    expect(reply(chat).activity).toBe('');
+    expect(chat.sending.value).toBe(false);
+
+    await stopTask;
+    await pending;
 
     expect(cancelHarness.calls).toEqual([[agent, 'stop-run-1', 'console']]);
-    expect(reply(chat).status).toBe('stopping');
-    expect(reply(chat).activity).toBe('正在停止…');
-
-    await feed(frame('done', { status: 'CANCELLED' }));
     harness.hold?.();
     await pending;
 
@@ -576,6 +581,10 @@ describe('useChat 停止', () => {
     expect(turn.status).toBe('cancelled');
     expect(turn.error).toBe('');
     expect(chat.sending.value).toBe(false);
+
+    // 停止后浏览器缓冲里即使还有迟到的旧帧，也不能继续往正文追加内容。
+    await feed(frame('delta', { text: '不该出现' }));
+    expect(reply(chat).text).toBe('半截回答');
   });
 });
 

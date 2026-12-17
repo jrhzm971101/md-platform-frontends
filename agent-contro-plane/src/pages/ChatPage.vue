@@ -867,7 +867,7 @@ function executionRunId(turn: ChatTurn): string {
                   <span class="bub__dot" />{{ idleHint(turn) }}
                 </p>
                 <p v-if="turn.status === 'error'" class="bub__err">{{ turn.error || '调用失败' }}</p>
-                <p v-if="turn.status === 'cancelled'" class="bub__cancelled">已停止生成</p>
+                <p v-if="turn.status === 'cancelled'" class="bub__cancelled">已停止</p>
                 <!--
                   链路入口：拿到 runId 才出现（见 features/chat/model.ts 的 ChatTurn.runId）。
                   只挂 agent 的回答上 —— run 是 agent 的一次执行，用户消息没有自己的 run。

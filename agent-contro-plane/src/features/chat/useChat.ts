@@ -145,6 +145,8 @@ export function useChat(agentId: () => string) {
     frame: ChatFrame,
     preserveRunId = false,
   ): void {
+    // 用户点击停止后即使浏览器还缓冲着几帧旧 SSE，也不能再往已停止的正文里追加字符。
+    if (turn.status === 'cancelled') return;
     switch (frame.type) {
       case 'run': {
         const incoming = text(frame.data.sessionId);
@@ -308,9 +310,12 @@ export function useChat(agentId: () => string) {
         reply.error = describe(cause);
       }
     } finally {
-      target.sending = false;
-      // 只有句柄还是自己时才删：期间可能已经被同一 agent 的下一次请求替换过
-      if (controllers.get(agent) === controller) controllers.delete(agent);
+      // 只有句柄还是自己时才收口：停止后用户可能已经立刻发出下一轮，
+      // 旧请求的 finally 不能把新请求的 sending 状态清掉。
+      if (controllers.get(agent) === controller) {
+        target.sending = false;
+        controllers.delete(agent);
+      }
       reply.activity = '';
     }
   }
@@ -444,7 +449,10 @@ export function useChat(agentId: () => string) {
     }
   }
 
-  /** 停止当前 agent 的回答：先提交服务端取消，等待 SSE 以 CANCELLED 收口。 */
+  /**
+   * 停止当前 agent 的回答：页面立即断开 SSE 并保留已收到的内容，同时提交服务端取消。
+   * 服务端收到取消后由执行协调器取消上游订阅，trace 以 CANCELLED 收口并保留半截输出。
+   */
   async function stop(): Promise<void> {
     const agent = agentId();
     if (!agent) return;
@@ -466,41 +474,39 @@ export function useChat(agentId: () => string) {
      */
     if (!reply) {
       controller?.abort();
+      controllers.delete(agent);
       target.sending = false;
       return;
     }
-    if (reply.status === 'stopping') return;
+    if (reply.status === 'cancelled') return;
 
-    // 极早期停止：run 帧尚未回来，服务端还没有可定位的 run，只能断开本轮请求。
     const cancelRunId = reply.continuationRunId || reply.runId;
-    if (!cancelRunId) {
-      reply.status = 'cancelled';
-      controller?.abort();
-      reply.activity = '';
-      return;
-    }
-
-    reply.status = 'stopping';
-    reply.activity = '正在停止…';
+    // 立即在本地收口：不再等待服务端 interrupt / SSE done，避免页面继续滚动输出。
+    reply.status = 'cancelled';
+    reply.activity = '';
+    reply.error = '';
+    reply.confirmation = null;
+    reply.externalApproval = false;
+    reply.notice = '';
     target.error = '';
+    target.sending = false;
+    controllers.delete(agent);
+    controller?.abort();
+
+    // 极早期停止：run 帧尚未回来，服务端还没有可定位的 run，断开连接即可。
+    if (!cancelRunId) return;
+
     try {
-      const view = await cancelChatRun(
+      await cancelChatRun(
         agent,
         cancelRunId,
         target.userId || readCurrentUsername() || CONSOLE_USER_ID,
       );
-      if (view.status === 'CANCELLED') {
-        reply.status = 'cancelled';
-        reply.activity = '';
-        controller?.abort();
-      }
     } catch (cause) {
-      // 取消请求都没送达时，恢复成仍在执行，让用户可以再次点击或继续等待。
-      if (reply.status === 'stopping') {
-        reply.status = 'streaming';
-        reply.activity = '';
+      // 本地已经停止输出；服务端取消失败时给出明确提示，避免用户误以为后台一定停了。
+      if (reply.status === 'cancelled') {
+        target.error = `已停止本地显示，但服务端取消请求未送达：${describe(cause)}`;
       }
-      target.error = describe(cause);
     }
   }
 

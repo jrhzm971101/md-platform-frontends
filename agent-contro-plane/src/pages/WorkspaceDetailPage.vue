@@ -351,7 +351,7 @@ const scopeOptions = computed(() => workspaceUsers.value ?? []);
       </el-radio-group>
       <span class="hint">
         {{ viewMode === 'CONFIG'
-          ? 'AGENTS.md、tools.json、subagents/、knowledge/ 可维护'
+          ? 'AGENTS.md、tools.json、subagents/、knowledge/、skills/ 可维护'
           : 'MEMORY.md、memory/ 由框架维护，仅供查看' }}
       </span>
     </div>

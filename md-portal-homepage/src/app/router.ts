@@ -11,6 +11,12 @@ export const router = createRouter({
   routes: [
     { path: '/', name: 'home', component: HomePage, meta: { title: '平台入口' } },
     { path: '/login', name: 'login', component: LoginPage, meta: { title: '登录' } },
+    {
+      path: '/study',
+      name: 'study',
+      component: () => import('@/pages/StudyPage.vue'),
+      meta: { title: '学习平台' },
+    },
     // 兜底：未知路径回门户首页，不回登录页 —— 已登录用户敲错地址时
     // 被踢回登录页会让人以为"掉线了"。
     { path: '/:pathMatch(.*)*', redirect: '/' },

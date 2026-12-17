@@ -15,8 +15,8 @@
  */
 import type { PortalUser } from '@/api/types';
 
-/** 三档强调色的变量名。色值定义在 styles/tokens.css，这里只引用。 */
-export type Accent = 'pri' | 'blu' | 'tl';
+/** 平台强调色的变量名。色值定义在 styles/tokens.css，这里只引用。 */
+export type Accent = 'pri' | 'blu' | 'tl' | 'rose';
 
 export interface PlatformDef {
   /** 平台编码，与 md_iam.platform.code 以及 JWT 的 platforms claim 对齐。 */
@@ -52,6 +52,15 @@ export const PLATFORMS: PlatformDef[] = [
     url: import.meta.env.VITE_AGENT_URL ?? '/agent/',
   },
   {
+    code: 'study',
+    name: '学习平台',
+    en: 'Learning Platform',
+    desc: '章节刷题、随机练习与错题回顾，随时巩固学习成果。',
+    caps: ['章节练习', '随机刷题', '错题回顾'],
+    accent: 'rose',
+    url: import.meta.env.VITE_STUDY_URL ?? '/study',
+  },
+  {
     code: 'personnel',
     name: '人事平台',
     en: 'Personnel Platform',
@@ -82,7 +91,8 @@ export function platformsFor(user: PortalUser | null): PlatformDef[] {
   if (!user) return [];
   if (user.role === 'SUPER_ADMIN') return PLATFORMS;
   const allowed = new Set(user.platforms ?? []);
-  return PLATFORMS.filter((item) => allowed.has(item.code));
+  // 学习平台是纯前端演示，不依赖 IAM 平台授权，登录用户均可进入。
+  return PLATFORMS.filter((item) => item.code === 'study' || allowed.has(item.code));
 }
 
 /** 无权限的平台。卡片要显示成「未授权」而不是直接消失，用户得知道自己缺什么。 */
@@ -90,7 +100,7 @@ export function deniedPlatforms(user: PortalUser | null): PlatformDef[] {
   if (!user) return [];
   if (user.role === 'SUPER_ADMIN') return [];
   const allowed = new Set(user.platforms ?? []);
-  return PLATFORMS.filter((item) => !allowed.has(item.code));
+  return PLATFORMS.filter((item) => item.code !== 'study' && !allowed.has(item.code));
 }
 
 /** 全局角色的中文展示。 */

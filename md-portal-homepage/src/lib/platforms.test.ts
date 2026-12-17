@@ -17,10 +17,10 @@ const user = (role: string, platforms: string[]): PortalUser => ({
 });
 
 describe('PLATFORMS 目录', () => {
-  it('三个平台的编码唯一（编码就是 JWT 里的 platforms claim，重复会串台）', () => {
+  it('平台编码唯一（编码就是 JWT 里的 platforms claim，重复会串台）', () => {
     const codes = PLATFORMS.map((item) => item.code);
     expect(new Set(codes).size).toBe(codes.length);
-    expect(codes).toEqual(['data', 'agent', 'personnel']);
+    expect(codes).toEqual(['data', 'agent', 'study', 'personnel']);
   });
 
   it('每个平台都有跳转地址、描述和能力点', () => {
@@ -37,9 +37,9 @@ describe('platformsFor', () => {
     expect(platformsFor(user('SUPER_ADMIN', []))).toHaveLength(PLATFORMS.length);
   });
 
-  it('普通角色只拿 platforms claim 里有的', () => {
+  it('普通角色拿 platforms claim 内平台，并始终可见纯前端学习平台', () => {
     const allowed = platformsFor(user('ADMIN', ['data', 'agent']));
-    expect(allowed.map((item) => item.code)).toEqual(['data', 'agent']);
+    expect(allowed.map((item) => item.code)).toEqual(['data', 'agent', 'study']);
   });
 
   it('未登录（没有用户）时返回空', () => {
@@ -48,11 +48,18 @@ describe('platformsFor', () => {
 
   it('claim 里有平台目录之外的陌生编码时静默跳过，不会渲染出点不动的卡片', () => {
     const allowed = platformsFor(user('ADMIN', ['data', '不存在的平台']));
-    expect(allowed.map((item) => item.code)).toEqual(['data']);
+    expect(allowed.map((item) => item.code)).toEqual(['data', 'study']);
   });
 
   it('platforms 字段缺失时不会抛异常', () => {
-    expect(platformsFor({ userId: '1', username: 'u', role: 'ADMIN', platforms: undefined as unknown as string[] })).toEqual([]);
+    expect(
+      platformsFor({
+        userId: '1',
+        username: 'u',
+        role: 'ADMIN',
+        platforms: undefined as unknown as string[],
+      }).map((item) => item.code),
+    ).toEqual(['study']);
   });
 });
 
@@ -70,6 +77,12 @@ describe('deniedPlatforms', () => {
   it('只授权了一个平台时，另外两个进未授权列表', () => {
     const denied = deniedPlatforms(user('VIEWER', ['data']));
     expect(denied.map((item) => item.code)).toEqual(['agent', 'personnel']);
+  });
+
+  it('学习平台不依赖 IAM 授权，不会出现在未授权列表', () => {
+    const denied = deniedPlatforms(user('VIEWER', []));
+    expect(denied.some((item) => item.code === 'study')).toBe(false);
+    expect(platformsFor(user('VIEWER', [])).map((item) => item.code)).toEqual(['study']);
   });
 
   it('未登录时没有被拒的平台（登录页不该出现灰卡）', () => {

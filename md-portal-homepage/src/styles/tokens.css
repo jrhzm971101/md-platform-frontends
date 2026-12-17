@@ -155,4 +155,9 @@
   --tl: #0f7b8a;
   --tl-bg: #e8f5f7;
   --tl-line: #bfdfe5;
+
+  /* 学习平台专属强调色（玫瑰紫，与主色蓝紫、数据蓝、青色拉开但不抢状态色）。 */
+  --rose: #ad3d72;
+  --rose-bg: #fbeef4;
+  --rose-line: #f0cfdf;
 }

@@ -5,6 +5,7 @@ describe('portal routes', () => {
   it('keeps login and home in the portal application', () => {
     expect(router.resolve('/').name).toBe('home');
     expect(router.resolve('/login').name).toBe('login');
+    expect(router.resolve('/study').name).toBe('study');
   });
 
   it('does not own platform workspaces', () => {

@@ -164,6 +164,14 @@ const HARNESS_AGENT: AgentRow = {
   subAgentNames: ['test_agent'],
 };
 
+const OTHER_HARNESS_AGENT: AgentRow = {
+  ...HARNESS_AGENT,
+  agentName: 'other_harness',
+  displayName: '协作编排智能体',
+  description: '作为子智能体被引用的 Harness Agent',
+  subAgentNames: [],
+};
+
 const REACT_BUNDLE: AgentDefinitionBundle = {
   agent: {
     agentName: 'test_agent',
@@ -312,7 +320,7 @@ const HARNESS_BUNDLE: AgentDefinitionBundle = {
     {
       id: 1,
       agentName: 'smoke_harness',
-      // 子 agent 只能是 REACT：后端与前端下拉都只放行 REACT
+      // 子 agent 支持 REACT 与 HARNESS；这里用 REACT 覆盖既有引用形态
       subName: 'test_agent',
       sortOrder: 0,
       subDescription: '负责提交差异查询',
@@ -1971,7 +1979,7 @@ const RESPONSES: Record<string, unknown> = {
   '/api/models/defaults': MODEL_DEFAULTS,
   '/api/models/ds-flash': MODEL_DETAIL,
   '/api/models/ds-flash/versions': [],
-  '/api/agents': pageOf([REACT_AGENT, HARNESS_AGENT]),
+  '/api/agents': pageOf([REACT_AGENT, HARNESS_AGENT, OTHER_HARNESS_AGENT]),
   '/api/agents/options': [
     {
       agentName: 'test_agent',
@@ -2705,17 +2713,20 @@ describe('今天改过的那几处仍在正确位置', () => {
     }
   });
 
-  it('HARNESS 工作区不再暴露未接线或无表单的 JSON 字段', async () => {
+  it('HARNESS 工作区默认展示全部已接线参数，并隐藏无表单的 JSON 字段', async () => {
     const wrapper = await mountRoute('/harness/smoke_harness?tab=workspace');
     try {
-      expect(wrapper.text()).not.toContain('技能管理高级配置');
-      await clickButton(wrapper, '展开高级工作区参数');
-      expect(wrapper.text()).toContain('技能管理高级配置');
-      expect(wrapper.text()).not.toContain('skill-manage-config（JSON）');
-      expect(wrapper.text()).not.toContain('filesystem（JSON）');
-      expect(wrapper.text()).not.toContain('项目级技能目录');
-      expect(wrapper.text()).not.toContain('use-legacy-xml-workspace-context');
-      expect(wrapper.text()).not.toContain('disable-filesystem-tools');
+      const text = wrapper.text();
+      expect(text).not.toContain('展开高级工作区参数');
+      expect(text).toContain('计划文件目录');
+      expect(text).toContain('额外注入上下文的文件');
+      expect(text).toContain('技能管理');
+      expect(text).toContain('自动晋升草稿');
+      expect(text).not.toContain('skill-manage-config（JSON）');
+      expect(text).not.toContain('filesystem（JSON）');
+      expect(text).not.toContain('项目级技能目录');
+      expect(text).not.toContain('use-legacy-xml-workspace-context');
+      expect(text).not.toContain('disable-filesystem-tools');
       const helpLabels = wrapper
         .findAll('button.field-help')
         .map((button) => button.attributes('aria-label') ?? '');
@@ -2726,32 +2737,104 @@ describe('今天改过的那几处仍在正确位置', () => {
     }
   });
 
-  it('技能管理高级配置按钮打开结构化表单', async () => {
+  it('HARNESS 工作区按作用域分区展示能力开关', async () => {
     const wrapper = await mountRoute('/harness/smoke_harness?tab=workspace');
     try {
-      await clickButton(wrapper, '展开高级工作区参数');
-      await clickButton(wrapper, '技能管理高级配置');
-      expect(document.body.textContent).toContain('自动晋升草稿');
-      expect(document.body.textContent).toContain('安全扫描');
+      const text = wrapper.text();
+      const scopeTitles = wrapper
+        .findAll('.pane .ph__t')
+        .map((item) => item.text());
+      expect(text).toContain('工作区与上下文');
+      expect(text).toContain('技能范围');
+      expect(text).toContain('能力开关');
+      expect(scopeTitles).toEqual(
+        expect.arrayContaining([
+          '工作区与文件',
+          '会话与记忆',
+          '技能',
+          '任务规划',
+          '子智能体',
+          '工具与诊断',
+        ]),
+      );
+      expect(text).toContain('安全扫描');
+      expect(text).toContain('正式目录');
+      expect(text).toContain('子智能体同步超时（秒）');
+      expect(text).toContain('关闭读取、写入和浏览工作区文件的能力。');
     } finally {
       wrapper.unmount();
     }
   });
 
-  it('子 Agent 高级参数默认收起，可以按单个子 Agent 展开与收起', async () => {
+  it('子智能体以卡片展示，编辑弹窗保存后回写卡片', async () => {
     const wrapper = await mountRoute('/harness/smoke_harness?tab=subagents');
     try {
-      expect(wrapper.find('#sub-agent-advanced-0').exists()).toBe(false);
+      const card = wrapper.find('.subagent-card');
+      expect(card.exists()).toBe(true);
+      expect(card.text()).toContain('冒烟测试 Agent');
+      expect(card.text()).toContain('负责提交差异查询');
       expect(wrapper.text()).not.toContain('随机性');
       expect(wrapper.text()).not.toContain('内联指令正文');
 
-      await clickButton(wrapper, '高级参数');
-      expect(wrapper.find('#sub-agent-advanced-0').exists()).toBe(true);
-      expect(wrapper.text()).toContain('随机性');
-      expect(wrapper.text()).toContain('内联指令正文');
+      await clickButton(wrapper, '编辑');
+      const dialog = wrapper
+        .findAllComponents({ name: 'ElDialog' })
+        .find((item) => item.props('title') === '编辑子智能体');
+      expect(dialog, '点击卡片编辑后应打开复用弹窗').toBeTruthy();
+      expect(document.body.textContent).toContain('随机性');
+      expect(document.body.textContent).toContain('内联指令正文');
 
-      await clickButton(wrapper, '收起高级参数');
-      expect(wrapper.find('#sub-agent-advanced-0').exists()).toBe(false);
+      const description = dialog!
+        .findAllComponents({ name: 'ElInput' })
+        .find((item) => item.props('placeholder')?.startsWith('说明主智能体何时调用它'));
+      expect(description).toBeTruthy();
+      description!.vm.$emit('update:modelValue', '负责整理并提交新的差异说明');
+      await settle();
+
+      const save = Array.from(document.body.querySelectorAll('button')).find(
+        (button) => button.textContent?.trim() === '保存',
+      );
+      expect(save).toBeTruthy();
+      save!.click();
+      await settle();
+      expect(wrapper.find('.subagent-card').text()).toContain('负责整理并提交新的差异说明');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('删除子智能体后，可通过新增弹窗选择 Harness Agent', async () => {
+    const wrapper = await mountRoute('/harness/smoke_harness?tab=subagents');
+    try {
+      await clickButton(wrapper, '删除');
+      expect(wrapper.findAll('.subagent-card')).toHaveLength(0);
+      expect(wrapper.text()).toContain('尚未添加子智能体');
+
+      await clickButton(wrapper, '新增子智能体');
+      const dialog = wrapper
+        .findAllComponents({ name: 'ElDialog' })
+        .find((item) => item.props('title') === '新增子智能体');
+      expect(dialog, '新增按钮应打开与编辑共用的弹窗').toBeTruthy();
+
+      const selector = dialog!
+        .findAllComponents({ name: 'ElSelect' })
+        .find((item) => item.props('placeholder') === '请选择子智能体');
+      expect(selector).toBeTruthy();
+      const harnessOption = dialog!
+        .findAllComponents({ name: 'ElOption' })
+        .find((item) => item.props('value') === 'other_harness');
+      expect(harnessOption, '子智能体选择器应包含 Harness Agent').toBeTruthy();
+      selector!.vm.$emit('update:modelValue', 'other_harness');
+      await settle();
+
+      const save = Array.from(document.body.querySelectorAll('button')).find(
+        (button) => button.textContent?.trim() === '保存',
+      );
+      expect(save).toBeTruthy();
+      save!.click();
+      await settle();
+      expect(wrapper.findAll('.subagent-card')).toHaveLength(1);
+      expect(wrapper.find('.subagent-card').text()).toContain('协作编排智能体');
     } finally {
       wrapper.unmount();
     }

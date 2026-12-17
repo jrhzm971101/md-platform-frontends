@@ -27,7 +27,7 @@ import { computed, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessageBox } from 'element-plus';
-import { ArrowDown } from '@element-plus/icons-vue';
+import { ArrowDown, ArrowUp } from '@element-plus/icons-vue';
 import {
   agentVersions,
   deleteAgent,
@@ -82,7 +82,6 @@ import FieldHelp from '@/components/ui/FieldHelp.vue';
 import FieldLabel from '@/components/ui/FieldLabel.vue';
 import TriStateSelect from '@/components/ui/TriStateSelect.vue';
 import HarnessContextAdvancedDialog from '@/components/controlplane/HarnessContextAdvancedDialog.vue';
-import HarnessSkillManageDialog from '@/components/controlplane/HarnessSkillManageDialog.vue';
 import VersionsPanel from '@/components/controlplane/VersionsPanel.vue';
 
 const props = defineProps<{ agentId: string }>();
@@ -238,18 +237,18 @@ const { data: middleware } = useQuery({
   queryKey: queryKeys.middlewareCatalog,
   queryFn: listMiddlewareCatalog,
 });
-/** 其它 agent 名：子 agent 只能是库里已存在的 agent（不自引用、不重复由校验兜）。 */
+/** 其它 agent 名：子 agent 可以是 REACT 或 HARNESS，不能自引用或重复声明。 */
 const { data: agentRows } = useQuery({ queryKey: queryKeys.agents, queryFn: listAgents });
 
 const usableMcp = computed(() => (mcpServers.value ?? []).filter((row) => row.enabled !== false));
 const subAgentOptions = computed(() =>
   (agentRows.value ?? [])
-    // 只允许 REACT 当子 agent：子 agent 是"被派发的执行体"，harness 是"编排体"，角色不重叠。
-    // 后端也做同一条校验（ControlPlaneValidator 规则 6），这里过滤是为了不让用户先选中再被拒。
-    .filter((row) => row.agentType === 'REACT')
-    // 回 { name, displayName } 而不是只回名字：下拉里给人看的是展示名，
-    // 而 v-model 绑的 subName 必须是名字（后端拿它去 selectById 查子 agent）。
-    .map((row) => ({ name: row.agentName, displayName: row.displayName || row.agentName }))
+    .map((row) => ({
+      name: row.agentName,
+      displayName: row.displayName || row.agentName,
+      description: row.description,
+      typeLabel: row.agentType === 'HARNESS' ? '编排型' : '能力型',
+    }))
     .filter((item) => item.name !== props.agentId)
     .sort((a, b) => a.name.localeCompare(b.name)),
 );
@@ -446,108 +445,149 @@ const compactionToggles: Array<{
   },
 ];
 
-/** 工作区能力开关。它们全部属于编排型智能体，能力型智能体配置后也不会生效。 */
-const workspaceToggles: Array<{
+type WorkspaceToggleItem = {
   key: TriStateKey<AgentWorkspaceEntity>;
   label: string;
   description: string;
+};
+
+const workspaceToggleGroups: Array<{
+  key: string;
+  title: string;
+  description: string;
+  items: WorkspaceToggleItem[];
 }> = [
   {
-    key: 'useLegacyXmlWorkspaceContext',
-    label: '旧版工作区上下文',
-    description: '使用旧版结构化格式注入工作区上下文，仅用于兼容历史行为。',
+    key: 'context',
+    title: '工作区与文件',
+    description: '管理工作区上下文、文件访问、命令执行和路径引用能力。',
+    items: [
+      {
+        key: 'useLegacyXmlWorkspaceContext',
+        label: '旧版工作区上下文',
+        description: '使用旧版结构化格式注入工作区上下文，仅用于兼容历史行为。',
+      },
+      {
+        key: 'disableWorkspaceContext',
+        label: '禁用工作区上下文',
+        description: '不再把工作区文件和环境信息注入模型上下文。',
+      },
+      {
+        key: 'disableFilesystemTools',
+        label: '禁用文件系统工具',
+        description: '关闭读取、写入和浏览工作区文件的能力。',
+      },
+      {
+        key: 'disableShellTool',
+        label: '禁用命令执行工具',
+        description: '关闭在工作区中执行系统命令的能力。',
+      },
+      {
+        key: 'disableAtPathExpansion',
+        label: '禁用路径引用展开',
+        description: '禁止在消息中通过 @ 路径自动读取并展开文件内容。',
+      },
+    ],
   },
   {
-    key: 'agentTracingLogEnabled',
-    label: '智能体链路日志',
-    description: '记录智能体运行链路的详细日志，便于排查执行过程。',
+    key: 'session',
+    title: '会话与记忆',
+    description: '管理记忆工具、自动记忆钩子、对话记录和会话持久化。',
+    items: [
+      {
+        key: 'disableMemoryTools',
+        label: '禁用记忆工具',
+        description: '关闭智能体主动检索和保存长期记忆的工具。',
+      },
+      {
+        key: 'disableMemoryHooks',
+        label: '禁用记忆钩子',
+        description: '关闭会话过程中的自动记忆写入和整理钩子。',
+      },
+      {
+        key: 'disableTranscript',
+        label: '禁用对话记录',
+        description: '关闭完整对话记录的持久化。',
+      },
+      {
+        key: 'disableSessionPersistence',
+        label: '禁用会话持久化',
+        description: '关闭会话状态落库，刷新或重启后无法继续原会话。',
+      },
+    ],
   },
   {
-    key: 'enablePlanMode',
-    label: '计划模式',
-    description: '允许智能体先生成计划，再按计划执行多步骤任务。',
+    key: 'skills',
+    title: '技能',
+    description: '管理技能总开关和运行时动态技能加载。',
+    items: [
+      {
+        key: 'skillsEnabled',
+        label: '启用技能',
+        description: '允许该智能体加载和使用已绑定的技能。',
+      },
+      {
+        key: 'disableDynamicSkills',
+        label: '禁用动态技能',
+        description: '禁止在运行时动态加载新的技能。',
+      },
+    ],
   },
   {
-    key: 'planModeAllowShell',
-    label: '计划模式命令权限',
-    description: '允许计划模式中的步骤调用命令执行工具。',
+    key: 'planning',
+    title: '任务规划',
+    description: '管理计划生成以及计划模式中的命令权限。',
+    items: [
+      {
+        key: 'enablePlanMode',
+        label: '计划模式',
+        description: '允许智能体先生成计划，再按计划执行多步骤任务。',
+      },
+      {
+        key: 'planModeAllowShell',
+        label: '计划模式命令权限',
+        description: '允许计划模式中的步骤调用命令执行工具。',
+      },
+    ],
   },
   {
-    key: 'skillsEnabled',
-    label: '启用技能',
-    description: '允许该智能体加载和使用已绑定的技能。',
+    key: 'subagents',
+    title: '子智能体',
+    description: '管理子智能体调度、动态发现和同步执行。',
+    items: [
+      {
+        key: 'subagentForceSync',
+        label: '强制子智能体同步执行',
+        description: '父智能体必须等待子智能体结果返回后才能继续。',
+      },
+      {
+        key: 'disableSubagents',
+        label: '禁用子智能体',
+        description: '关闭当前编排型智能体调用子智能体的能力。',
+      },
+      {
+        key: 'disableDynamicSubagents',
+        label: '禁用动态子智能体',
+        description: '禁止在运行时动态创建或发现子智能体。',
+      },
+    ],
   },
   {
-    key: 'skillManageToolEnabled',
-    label: '技能管理工具',
-    description: '允许智能体通过工具创建、整理和维护技能。',
-  },
-  {
-    key: 'disableFilesystemTools',
-    label: '禁用文件系统工具',
-    description: '关闭读取、写入和浏览工作区文件的能力。',
-  },
-  {
-    key: 'disableShellTool',
-    label: '禁用命令执行工具',
-    description: '关闭在工作区中执行系统命令的能力。',
-  },
-  {
-    key: 'disableMemoryTools',
-    label: '禁用记忆工具',
-    description: '关闭智能体主动检索和保存长期记忆的工具。',
-  },
-  {
-    key: 'disableMemoryHooks',
-    label: '禁用记忆钩子',
-    description: '关闭会话过程中的自动记忆写入和整理钩子。',
-  },
-  {
-    key: 'disableTranscript',
-    label: '禁用对话记录',
-    description: '关闭完整对话记录的持久化。',
-  },
-  {
-    key: 'disableSessionPersistence',
-    label: '禁用会话持久化',
-    description: '关闭会话状态落库，刷新或重启后无法继续原会话。',
-  },
-  {
-    key: 'disableWorkspaceContext',
-    label: '禁用工作区上下文',
-    description: '不再把工作区文件和环境信息注入模型上下文。',
-  },
-  {
-    key: 'disableAtPathExpansion',
-    label: '禁用路径引用展开',
-    description: '禁止在消息中通过 @ 路径自动读取并展开文件内容。',
-  },
-  {
-    key: 'disableSubagents',
-    label: '禁用子智能体',
-    description: '关闭当前编排型智能体调用子智能体的能力。',
-  },
-  {
-    key: 'disableDynamicSubagents',
-    label: '禁用动态子智能体',
-    description: '禁止在运行时动态创建或发现子智能体。',
-  },
-  {
-    key: 'disableDynamicSkills',
-    label: '禁用动态技能',
-    description: '禁止在运行时动态加载新的技能。',
-  },
-  {
-    key: 'disableToolsConfig',
-    label: '禁用工具配置能力',
-    description: '关闭智能体在运行时调整工具配置的能力。',
-  },
-  // 强制子 agent 同步执行：编排型 agent 常常"必须等子 agent 结果回来才能继续"，
-  // 而框架默认让模型自己填 timeout_seconds（还可能同步超时后自动转后台），不可控。
-  {
-    key: 'subagentForceSync',
-    label: '强制子智能体同步执行',
-    description: '父智能体必须等待子智能体结果返回后才能继续。',
+    key: 'tools',
+    title: '工具与诊断',
+    description: '管理工具配置能力和智能体运行链路日志。',
+    items: [
+      {
+        key: 'disableToolsConfig',
+        label: '禁用工具配置能力',
+        description: '关闭智能体在运行时调整工具配置的能力。',
+      },
+      {
+        key: 'agentTracingLogEnabled',
+        label: '智能体链路日志',
+        description: '记录智能体运行链路的详细日志，便于排查执行过程。',
+      },
+    ],
   },
 ];
 
@@ -592,10 +632,39 @@ function setToggle(host: object | null | undefined, key: string, value: TriState
   (host as Record<string, TriState>)[key] = value;
 }
 
+function skillManageTriState(key: 'autoPromote' | 'securityScan'): TriState {
+  const value = ws.value?.skillManageConfig?.[key];
+  return typeof value === 'boolean' ? value : null;
+}
+
+function setSkillManageTriState(
+  key: 'autoPromote' | 'securityScan',
+  value: TriState,
+) {
+  const current = ws.value;
+  if (!current) return;
+  const config = { ...(current.skillManageConfig ?? {}) };
+  if (value === null) delete config[key];
+  else config[key] = value;
+  current.skillManageConfig = Object.keys(config).length > 0 ? config : null;
+}
+
+function skillManageText(key: 'draftsDir' | 'mainDir'): string {
+  const value = ws.value?.skillManageConfig?.[key];
+  return typeof value === 'string' ? value : '';
+}
+
+function setSkillManageText(key: 'draftsDir' | 'mainDir', value: string) {
+  const current = ws.value;
+  if (!current) return;
+  const config = { ...(current.skillManageConfig ?? {}) };
+  const trimmed = value.trim();
+  if (trimmed === '') delete config[key];
+  else config[key] = trimmed;
+  current.skillManageConfig = Object.keys(config).length > 0 ? config : null;
+}
 
 const advancedContextOpen = ref(false);
-const skillManageOpen = ref(false);
-const workspaceAdvancedOpen = ref(false);
 
 const contextPolicyIsCustom = computed(() => rt.value?.contextPolicyMode === 'CUSTOM');
 
@@ -614,39 +683,11 @@ function memoryFlushModeLabel(mode: AgentMemoryEntity['memoryFlushMode']): strin
   return '未设置';
 }
 
-function countConfigured(values: unknown[]): number {
-  return values.filter((value) => {
-    if (value === null || value === undefined || value === '') return false;
-    if (Array.isArray(value)) return value.length > 0;
-    if (typeof value === 'object') return Object.keys(value).length > 0;
-    return true;
-  }).length;
-}
-
 const contextAdvancedCount = computed(() => {
   if (!mm.value) return 0;
   return [mm.value.truncateArgs, mm.value.prune].filter(
     (value) => value && Object.keys(value).length > 0,
   ).length;
-});
-
-const skillManageCount = computed(() => {
-  const value = ws.value?.skillManageConfig;
-  return value ? Object.keys(value).length : 0;
-});
-
-const workspaceAdvancedCount = computed(() => {
-  const value = ws.value;
-  if (!value) return 0;
-  return countConfigured([
-    value.planFileDirectory,
-    value.additionalContextFiles,
-    value.environment,
-    value.environmentMemory,
-    value.skillManageConfig,
-    value.subagentSyncTimeoutSeconds,
-    ...workspaceToggles.map((item) => toggleValue(value, item.key)),
-  ]);
 });
 
 function applyContextAdvanced(value: {
@@ -656,11 +697,6 @@ function applyContextAdvanced(value: {
   if (!mm.value) return;
   mm.value.truncateArgs = value.truncateArgs;
   mm.value.prune = value.prune;
-}
-
-function applySkillManageAdvanced(value: Record<string, unknown> | null) {
-  if (!ws.value) return;
-  ws.value.skillManageConfig = value;
 }
 
 /**
@@ -718,17 +754,74 @@ function blankSubAgent(sortOrder: number): AgentSubAgentEntity {
     remoteContextAttributes: null,
   };
 }
-function addSubAgent() {
+
+const subAgentDialogOpen = ref(false);
+const subAgentEditingIndex = ref<number | null>(null);
+const subAgentDraft = ref<AgentSubAgentEntity | null>(null);
+const subAgentDialogTitle = computed(() =>
+  subAgentEditingIndex.value === null ? '新增子智能体' : '编辑子智能体',
+);
+const subAgentDialogOptions = computed(() => {
+  const used = new Set(
+    (draft.value?.subAgents ?? [])
+      .filter((_, index) => index !== subAgentEditingIndex.value)
+      .map((row) => row.subName)
+      .filter(Boolean),
+  );
+  return subAgentOptions.value.map((item) => ({ ...item, disabled: used.has(item.name) }));
+});
+const canSaveSubAgent = computed(() => Boolean(subAgentDraft.value?.subName.trim()));
+
+function openCreateSubAgent() {
   const rows = draft.value?.subAgents ?? [];
-  draft.value!.subAgents = [...rows, blankSubAgent(rows.length)];
+  subAgentEditingIndex.value = null;
+  subAgentDraft.value = blankSubAgent(rows.length);
+  subAgentDialogOpen.value = true;
 }
 
-const expandedSubAgents = ref<number[]>([]);
+function openEditSubAgent(index: number) {
+  const row = draft.value?.subAgents?.[index];
+  if (!row) return;
+  subAgentEditingIndex.value = index;
+  subAgentDraft.value = editableCopy(row);
+  subAgentDialogOpen.value = true;
+}
 
-function toggleSubAgentAdvanced(index: number) {
-  expandedSubAgents.value = expandedSubAgents.value.includes(index)
-    ? expandedSubAgents.value.filter((item) => item !== index)
-    : [...expandedSubAgents.value, index];
+function saveSubAgentDraft() {
+  const current = draft.value;
+  const edited = subAgentDraft.value;
+  if (!current || !edited || !canSaveSubAgent.value) return;
+  const rows = [...(current.subAgents ?? [])];
+  const saved = editableCopy(edited);
+  if (subAgentEditingIndex.value === null) rows.push(saved);
+  else rows[subAgentEditingIndex.value] = saved;
+  current.subAgents = rows.map((row, index) => ({ ...row, sortOrder: index }));
+  subAgentDialogOpen.value = false;
+}
+
+function subAgentDisplayName(row: AgentSubAgentEntity): string {
+  return (
+    subAgentOptions.value.find((item) => item.name === row.subName)?.displayName ??
+    (row.subName || '未选择子智能体')
+  );
+}
+
+function subAgentDescription(row: AgentSubAgentEntity): string {
+  const own = row.subDescription?.trim();
+  if (own) return own;
+  const target = subAgentOptions.value.find((item) => item.name === row.subName);
+  return target?.description?.trim() || '暂未填写派发职责说明';
+}
+
+function subAgentCardMeta(row: AgentSubAgentEntity): string[] {
+  const items: string[] = [];
+  if (row.mode === 'PRIMARY') items.push('仅主智能体');
+  else if (row.mode === 'SUBAGENT') items.push('仅子智能体');
+  else if (row.mode === 'ALL') items.push('全部运行场景');
+  if (row.workspaceMode === 'ISOLATED') items.push('独立工作区');
+  else if (row.workspaceMode === 'SHARED') items.push('共享工作区');
+  if (row.maxIters !== null && row.maxIters !== undefined) items.push(`最多 ${row.maxIters} 轮`);
+  return items.length > 0 ? items.slice(0, 3) : ['默认执行配置'];
 }
 
 function removeSubAgent(index: number) {
@@ -736,7 +829,6 @@ function removeSubAgent(index: number) {
   rows.splice(index, 1);
   // sortOrder 重排：它决定 harness 呈现给模型的先后，空洞会让顺序变得不可预期
   draft.value!.subAgents = rows.map((row, i) => ({ ...row, sortOrder: i }));
-  expandedSubAgents.value = [];
 }
 
 function moveSubAgent(index: number, delta: number) {
@@ -745,7 +837,6 @@ function moveSubAgent(index: number, delta: number) {
   if (target < 0 || target >= rows.length) return;
   [rows[index], rows[target]] = [rows[target], rows[index]];
   draft.value!.subAgents = rows.map((row, i) => ({ ...row, sortOrder: i }));
-  expandedSubAgents.value = [];
 }
 
 // ==================== 版本 ====================
@@ -1818,10 +1909,10 @@ async function confirmRollback(version: number) {
       </el-tab-pane>
       <!-- ============ 工作区（HARNESS） ============ -->
       <el-tab-pane v-if="isHarness" label="工作区" name="workspace">
-        <div class="stack">
-          <PaneCard title="路径与身份">
+        <div class="stack workspace-config">
+          <PaneCard title="工作区与上下文">
             <el-form v-if="ws" label-position="top">
-              <div class="f2">
+              <div class="form-2col">
                 <el-form-item>
                   <template #label>
                     <FieldLabel
@@ -1840,26 +1931,6 @@ async function confirmRollback(version: number) {
                   </template>
                   <el-input v-model="ws.harnessAgentId" class="mono" placeholder="agent-name" />
                 </el-form-item>
-              </div>
-              <div class="advanced-bar">
-                <span class="hint">
-                  {{ workspaceAdvancedOpen ? '正在显示高级工作区参数' : '高级工作区参数默认收起' }}
-                  <template v-if="workspaceAdvancedCount">
-                    · 已配置 {{ workspaceAdvancedCount }} 项
-                  </template>
-                </span>
-                <span class="spacer" />
-                <el-button
-                  text
-                  type="primary"
-                  :aria-expanded="workspaceAdvancedOpen"
-                  aria-controls="workspace-advanced"
-                  @click="workspaceAdvancedOpen = !workspaceAdvancedOpen"
-                >
-                  {{ workspaceAdvancedOpen ? '收起高级工作区参数' : '展开高级工作区参数' }}
-                </el-button>
-              </div>
-              <div v-if="workspaceAdvancedOpen" id="workspace-advanced">
                 <el-form-item>
                   <template #label>
                     <FieldLabel
@@ -1904,7 +1975,7 @@ async function confirmRollback(version: number) {
                       help="告诉智能体当前工作区、系统和业务环境的背景说明。"
                     />
                   </template>
-                  <el-input v-model="ws.environment" type="textarea" :rows="2" resize="vertical" />
+                  <el-input v-model="ws.environment" type="textarea" :rows="3" resize="vertical" />
                 </el-form-item>
                 <el-form-item>
                   <template #label>
@@ -1924,9 +1995,9 @@ async function confirmRollback(version: number) {
             </el-form>
           </PaneCard>
 
-          <PaneCard title="技能">
+          <PaneCard title="技能范围">
             <el-form v-if="ws" label-position="top">
-              <div class="f2">
+              <div class="form-2col">
                 <el-form-item>
                   <template #label>
                     <FieldLabel
@@ -1980,276 +2051,226 @@ async function confirmRollback(version: number) {
                   </el-select>
                 </el-form-item>
               </div>
-              <template v-if="workspaceAdvancedOpen">
-                <div class="row mt">
-                  <span class="hint">已配置 {{ skillManageCount }} 个高级字段</span>
-                  <span class="spacer" />
-                  <el-button @click="skillManageOpen = true">技能管理高级配置</el-button>
-                </div>
-              </template>
             </el-form>
           </PaneCard>
 
-          <PaneCard v-if="workspaceAdvancedOpen" title="能力开关">
-            <div v-if="ws" class="toggles">
-              <div v-for="item in workspaceToggles" :key="item.key" class="toggles__row">
-                <div class="toggles__lb">
-                  <span class="toggles__label">
-                    {{ item.label }}
-                    <FieldHelp :label="item.label" :content="item.description" />
+          <PaneCard title="技能管理">
+            <div v-if="ws" class="workspace-skill-manage">
+              <div class="workspace-option-row workspace-option-row--single">
+                <div class="workspace-option-copy">
+                  <span class="workspace-option-label">
+                    技能管理工具
+                    <FieldHelp
+                      label="技能管理工具"
+                      content="允许智能体通过工具创建、整理和维护技能。"
+                    />
                   </span>
+                  <p>允许智能体通过工具创建、整理和维护技能。</p>
                 </div>
-                <TriStateSelect
-                  :model-value="toggleValue(ws, item.key)"
-                  @update:model-value="(value) => setToggle(ws, item.key, value)"
-                />
-              </div>
-            </div>
-            <el-form v-if="ws" label-position="top" class="mt">
-              <el-form-item>
-                <template #label>
-                  <FieldLabel
-                    label="子智能体同步超时（秒）"
-                    help="等待子智能体同步返回的最长时间；留空时使用平台默认值。"
+                <div class="workspace-option-control">
+                  <TriStateSelect
+                    :model-value="toggleValue(ws, 'skillManageToolEnabled')"
+                    @update:model-value="(value) => setToggle(ws, 'skillManageToolEnabled', value)"
                   />
-                </template>
-                <!-- v-model 而不是手动接管事件：清空时组件发 undefined，JSON 里就不带这个键，
-                     后端反序列化成 null → 存 NULL（等于"用框架默认 30 秒"）。这与填 0 完全不同。 -->
-                <el-input-number
-                  v-model="ws.subagentSyncTimeoutSeconds"
-                  :min="1"
-                  :max="600"
-                  :step="10"
-                  controls-position="right"
-                  placeholder="30"
-                />
-              </el-form-item>
-            </el-form>
+                </div>
+              </div>
+              <el-form label-position="top">
+                <div class="form-2col">
+                  <el-form-item>
+                    <template #label>
+                      <FieldLabel
+                        label="自动晋升草稿"
+                        help="允许智能体把符合条件的技能草稿自动移动到正式技能目录。"
+                      />
+                    </template>
+                    <div class="workspace-inline-select">
+                      <TriStateSelect
+                        :model-value="skillManageTriState('autoPromote')"
+                        @update:model-value="(value) => setSkillManageTriState('autoPromote', value)"
+                      />
+                    </div>
+                  </el-form-item>
+                  <el-form-item>
+                    <template #label>
+                      <FieldLabel
+                        label="安全扫描"
+                        help="技能草稿晋升前检查代码与配置风险；开启后会阻断未通过扫描的技能。"
+                      />
+                    </template>
+                    <div class="workspace-inline-select">
+                      <TriStateSelect
+                        :model-value="skillManageTriState('securityScan')"
+                        @update:model-value="(value) => setSkillManageTriState('securityScan', value)"
+                      />
+                    </div>
+                  </el-form-item>
+                  <el-form-item>
+                    <template #label>
+                      <FieldLabel
+                        label="草稿目录"
+                        help="智能体创建但尚未晋升的技能文件所在目录，使用工作区相对路径。"
+                      />
+                    </template>
+                    <el-input
+                      :model-value="skillManageText('draftsDir')"
+                      class="mono"
+                      placeholder="例如 skills/drafts"
+                      @update:model-value="(value: string) => setSkillManageText('draftsDir', value)"
+                    />
+                  </el-form-item>
+                  <el-form-item>
+                    <template #label>
+                      <FieldLabel
+                        label="正式目录"
+                        help="已发布、可被智能体加载的技能文件所在目录，使用工作区相对路径。"
+                      />
+                    </template>
+                    <el-input
+                      :model-value="skillManageText('mainDir')"
+                      class="mono"
+                      placeholder="例如 skills"
+                      @update:model-value="(value: string) => setSkillManageText('mainDir', value)"
+                    />
+                  </el-form-item>
+                </div>
+              </el-form>
+            </div>
           </PaneCard>
+
+          <section v-if="ws" class="workspace-capabilities">
+            <h2>能力开关</h2>
+            <div class="stack">
+            <PaneCard
+              v-for="group in workspaceToggleGroups"
+              :key="group.key"
+              :title="group.title"
+            >
+              <p class="workspace-scope-desc">{{ group.description }}</p>
+              <div class="workspace-option-list">
+                <div
+                  v-for="item in group.items"
+                  :key="item.key"
+                  class="workspace-option-row"
+                >
+                  <div class="workspace-option-copy">
+                    <span class="workspace-option-label">
+                      {{ item.label }}
+                      <FieldHelp :label="item.label" :content="item.description" />
+                    </span>
+                    <p>{{ item.description }}</p>
+                  </div>
+                  <div class="workspace-option-control">
+                    <TriStateSelect
+                      :model-value="toggleValue(ws, item.key)"
+                      @update:model-value="(value) => setToggle(ws, item.key, value)"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <el-form
+                v-if="group.key === 'subagents'"
+                label-position="top"
+                class="workspace-extra-field"
+              >
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
+                      label="子智能体同步超时（秒）"
+                      help="等待子智能体同步返回的最长时间；留空时使用平台默认值，仅在强制同步执行开启时生效。"
+                    />
+                  </template>
+                  <div class="workspace-number-control">
+                    <el-input-number
+                      v-model="ws.subagentSyncTimeoutSeconds"
+                      :min="1"
+                      :max="600"
+                      :step="10"
+                      controls-position="right"
+                      placeholder="30"
+                    />
+                  </div>
+                </el-form-item>
+              </el-form>
+            </PaneCard>
+            </div>
+          </section>
         </div>
       </el-tab-pane>
 
       <!-- ============ 子 Agent（HARNESS） ============ -->
       <el-tab-pane v-if="isHarness" label="子智能体" name="subagents">
-        <PaneCard title="子智能体声明" :right="`${draft.subAgents?.length ?? 0} 个`">
-          <p v-if="(draft.subAgents?.length ?? 0) === 0" class="mt">还没有子智能体</p>
-
-          <div v-for="(row, index) in draft.subAgents ?? []" :key="index" class="sub">
-            <div class="sub__hd">
-              <span class="ordnum">{{ index + 1 }}</span>
-              <el-select v-model="row.subName" filterable placeholder="选择一个已存在的 agent" class="sub__name">
-                <el-option
-                  v-for="item in subAgentOptions"
-                  :key="item.name"
-                  :label="item.displayName"
-                  :value="item.name"
-                >
-                  <span class="row">
-                    <span>{{ item.displayName }}</span>
-                    <span class="spacer" />
-                    <span class="hint mono">{{ item.name }}</span>
-                  </span>
-                </el-option>
-              </el-select>
-              <el-button
-                text
-                type="primary"
-                :aria-expanded="expandedSubAgents.includes(index)"
-                :aria-controls="`sub-agent-advanced-${index}`"
-                @click="toggleSubAgentAdvanced(index)"
-              >
-                {{ expandedSubAgents.includes(index) ? '收起高级参数' : '高级参数' }}
-              </el-button>
-              <el-button text @click="moveSubAgent(index, -1)">↑</el-button>
-              <el-button text @click="moveSubAgent(index, 1)">↓</el-button>
-              <el-button text type="danger" @click="removeSubAgent(index)">移除</el-button>
-            </div>
-
-            <el-form label-position="top">
-              <el-form-item>
-                <template #label>
-                  <FieldLabel
-                    label="派发职责说明"
-                    help="告诉主智能体在什么场景下调用该子智能体，以及它负责完成什么任务。"
-                  />
-                </template>
-                <el-input v-model="row.subDescription" />
-              </el-form-item>
-              <template v-if="expandedSubAgents.includes(index)">
-                <div :id="`sub-agent-advanced-${index}`">
-                  <div class="f3">
-                    <el-form-item>
-                      <template #label>
-                        <FieldLabel
-                          label="工作区模式"
-                          help="子智能体使用独立工作区，还是与父智能体共享同一个工作区。"
-                        />
-                      </template>
-                      <el-select
-                        v-model="row.workspaceMode"
-                        clearable
-                        placeholder="未设置"
-                        style="width: 100%"
-                      >
-                        <el-option label="独立工作区" value="ISOLATED" />
-                        <el-option label="共享工作区" value="SHARED" />
-                      </el-select>
-                    </el-form-item>
-                    <el-form-item>
-                      <template #label>
-                        <FieldLabel
-                          label="最大迭代"
-                          help="该子智能体一次任务允许执行的最大推理与工具调用轮数。"
-                        />
-                      </template>
-                      <el-input-number v-model="row.maxIters" :min="1" style="width: 100%" />
-                    </el-form-item>
-                    <el-form-item>
-                      <template #label>
-                        <FieldLabel
-                          label="运行模式"
-                          help="限定该子智能体出现在主智能体、子智能体或全部运行场景。"
-                        />
-                      </template>
-                      <el-select v-model="row.mode" clearable placeholder="未设置" style="width: 100%">
-                        <el-option label="主智能体" value="PRIMARY" />
-                        <el-option label="子智能体" value="SUBAGENT" />
-                        <el-option label="全部" value="ALL" />
-                      </el-select>
-                    </el-form-item>
-                  </div>
-                  <div class="f3">
-                    <el-form-item>
-                      <template #label>
-                        <FieldLabel
-                          label="随机性"
-                          help="控制模型输出的随机程度；数值越高，回答越发散。"
-                        />
-                      </template>
-                      <el-input-number
-                        v-model="row.temperature"
-                        :min="0"
-                        :max="2"
-                        :step="0.1"
-                        :precision="2"
-                        style="width: 100%"
-                      />
-                    </el-form-item>
-                    <el-form-item>
-                      <template #label>
-                        <FieldLabel
-                          label="采样范围"
-                          help="控制候选词元采样的范围；数值越低，输出越集中。"
-                        />
-                      </template>
-                      <el-input-number
-                        v-model="row.topP"
-                        :min="0"
-                        :max="1"
-                        :step="0.05"
-                        :precision="2"
-                        style="width: 100%"
-                      />
-                    </el-form-item>
-                    <el-form-item>
-                      <template #label>
-                        <FieldLabel
-                          label="模型"
-                          help="该子智能体单独使用的模型；留空时沿用父智能体或平台默认模型。"
-                        />
-                      </template>
-                      <el-select
-                        v-model="row.modelRef"
-                        filterable
-                        clearable
-                        placeholder="未设置"
-                        style="width: 100%"
-                      >
-                        <el-option
-                          v-for="item in modelOptionsFor(row.modelRef)"
-                          :key="item.value"
-                          :label="item.label"
-                          :value="item.value"
-                          :disabled="item.disabled"
-                        >
-                          <span>{{ item.label }}</span>
-                          <span class="hint mono" style="float: right">{{ item.note }}</span>
-                        </el-option>
-                      </el-select>
-                    </el-form-item>
-                  </div>
-                  <el-form-item>
-                    <template #label>
-                      <FieldLabel
-                        label="内联指令正文"
-                        help="直接写入该子智能体声明中的系统指令，不再引用外部指令文件。"
-                      />
-                    </template>
-                    <el-input
-                      v-model="row.inlineAgentsBody"
-                      type="textarea"
-                      :rows="4"
-                      resize="vertical"
-                    />
-                  </el-form-item>
-                  <div class="f2">
-                    <el-form-item>
-                      <template #label>
-                        <FieldLabel
-                          label="工具"
-                          help="仅允许该子智能体使用的工具范围；留空时继承主智能体的可用工具。"
-                        />
-                      </template>
-                      <el-select
-                        v-model="row.tools"
-                        multiple
-                        collapse-tags
-                        :max-collapse-tags="0"
-                        collapse-tags-tooltip
-                        filterable
-                        clearable
-                        style="width: 100%"
-                      >
-                        <el-option
-                          v-for="item in tools ?? []"
-                          :key="item.beanName"
-                          :label="`${item.name}（${item.beanName}）`"
-                          :value="item.beanName"
-                        />
-                      </el-select>
-                    </el-form-item>
-                    <el-form-item>
-                      <template #label>
-                        <FieldLabel
-                          label="技能"
-                          help="仅允许该子智能体加载和使用的技能范围。"
-                        />
-                      </template>
-                      <el-select
-                        v-model="row.skills"
-                        multiple
-                        collapse-tags
-                        :max-collapse-tags="0"
-                        collapse-tags-tooltip
-                        filterable
-                        clearable
-                        style="width: 100%"
-                      >
-                        <el-option
-                          v-for="item in skills ?? []"
-                          :key="item.skillName"
-                          :label="item.displayName"
-                          :value="item.skillName"
-                        />
-                      </el-select>
-                    </el-form-item>
-                  </div>
-                </div>
-              </template>
-            </el-form>
+        <PaneCard title="子智能体管理" :right="`${draft.subAgents?.length ?? 0} 个`">
+          <div v-if="(draft.subAgents?.length ?? 0) > 0" class="subagent-toolbar">
+            <el-button type="primary" @click="openCreateSubAgent">+ 新增子智能体</el-button>
           </div>
 
-          <el-button class="mt" @click="addSubAgent">+ 添加子智能体</el-button>
+          <EmptyState
+            v-else
+            title="尚未添加子智能体"
+            hint="添加子智能体后，主智能体可以按职责将任务派发给它们。"
+          >
+            <template #action>
+              <el-button type="primary" @click="openCreateSubAgent">+ 新增子智能体</el-button>
+            </template>
+          </EmptyState>
+
+          <div v-if="(draft.subAgents?.length ?? 0) > 0" class="subagent-grid">
+            <article
+              v-for="(row, index) in draft.subAgents ?? []"
+              :key="row.id ?? `${row.subName}-${index}`"
+              class="subagent-card"
+            >
+              <button
+                type="button"
+                class="subagent-card__main"
+                :aria-label="`编辑子智能体 ${subAgentDisplayName(row)}`"
+                @click="openEditSubAgent(index)"
+              >
+                <span class="ordnum">{{ index + 1 }}</span>
+                <span class="subagent-card__copy">
+                  <strong>{{ subAgentDisplayName(row) }}</strong>
+                  <span>{{ subAgentDescription(row) }}</span>
+                </span>
+              </button>
+
+              <div class="subagent-card__ft">
+                <div class="subagent-card__meta">
+                  <span
+                    v-for="label in subAgentCardMeta(row)"
+                    :key="label"
+                    class="tag-chip"
+                  >
+                    {{ label }}
+                  </span>
+                </div>
+                <div class="subagent-card__actions">
+                  <el-button
+                    text
+                    circle
+                    :disabled="index === 0"
+                    :aria-label="`上移 ${subAgentDisplayName(row)}`"
+                    title="上移"
+                    @click="moveSubAgent(index, -1)"
+                  >
+                    <el-icon aria-hidden="true"><ArrowUp /></el-icon>
+                  </el-button>
+                  <el-button
+                    text
+                    circle
+                    :disabled="index === (draft.subAgents?.length ?? 0) - 1"
+                    :aria-label="`下移 ${subAgentDisplayName(row)}`"
+                    title="下移"
+                    @click="moveSubAgent(index, 1)"
+                  >
+                    <el-icon aria-hidden="true"><ArrowDown /></el-icon>
+                  </el-button>
+                  <el-button link type="primary" @click="openEditSubAgent(index)">编辑</el-button>
+                  <el-button link type="danger" @click="removeSubAgent(index)">删除</el-button>
+                </div>
+              </div>
+            </article>
+          </div>
         </PaneCard>
       </el-tab-pane>
 
@@ -2349,12 +2370,231 @@ async function confirmRollback(version: number) {
       @save="applyContextAdvanced"
     />
 
-    <HarnessSkillManageDialog
-      v-if="ws"
-      v-model="skillManageOpen"
-      :config="ws.skillManageConfig"
-      @save="applySkillManageAdvanced"
-    />
+    <el-dialog
+      v-model="subAgentDialogOpen"
+      :title="subAgentDialogTitle"
+      width="820px"
+      destroy-on-close
+      append-to-body
+    >
+      <div v-if="subAgentDraft" class="subagent-dialog__body">
+      <el-form label-position="top">
+        <section class="form-section form-section--first">
+          <div class="form-section__hd"><h3>基本信息</h3></div>
+          <el-form-item required>
+            <template #label>
+              <FieldLabel
+                label="子智能体"
+                help="选择已创建的智能体；同一子智能体不能重复添加。"
+              />
+            </template>
+            <el-select
+              v-model="subAgentDraft.subName"
+              filterable
+              placeholder="请选择子智能体"
+            >
+              <el-option
+                v-for="item in subAgentDialogOptions"
+                :key="item.name"
+                :label="item.displayName"
+                :value="item.name"
+                :disabled="item.disabled"
+              >
+                <span class="subagent-option">
+                  <span>{{ item.displayName }}</span>
+                  <span class="subagent-option__type">{{ item.typeLabel }}</span>
+                </span>
+              </el-option>
+            </el-select>
+          </el-form-item>
+          <el-form-item>
+            <template #label>
+              <FieldLabel
+                label="派发职责说明"
+                help="告诉主智能体在什么场景下调用该子智能体，以及它负责完成什么任务。"
+              />
+            </template>
+            <el-input
+              v-model="subAgentDraft.subDescription"
+              type="textarea"
+              :rows="2"
+              resize="vertical"
+              placeholder="说明主智能体何时调用它，以及它负责完成什么任务"
+            />
+          </el-form-item>
+        </section>
+
+        <section class="form-section">
+          <div class="form-section__hd"><h3>执行策略</h3></div>
+          <div class="form-2col">
+            <el-form-item>
+              <template #label>
+                <FieldLabel
+                  label="工作区模式"
+                  help="子智能体使用独立工作区，还是与父智能体共享同一个工作区。"
+                />
+              </template>
+              <el-select v-model="subAgentDraft.workspaceMode" clearable placeholder="未设置">
+                <el-option label="独立工作区" value="ISOLATED" />
+                <el-option label="共享工作区" value="SHARED" />
+              </el-select>
+            </el-form-item>
+            <el-form-item>
+              <template #label>
+                <FieldLabel
+                  label="运行模式"
+                  help="限定该子智能体出现在主智能体、子智能体或全部运行场景。"
+                />
+              </template>
+              <el-select v-model="subAgentDraft.mode" clearable placeholder="未设置">
+                <el-option label="主智能体" value="PRIMARY" />
+                <el-option label="子智能体" value="SUBAGENT" />
+                <el-option label="全部" value="ALL" />
+              </el-select>
+            </el-form-item>
+            <el-form-item>
+              <template #label>
+                <FieldLabel
+                  label="最大迭代"
+                  help="该子智能体一次任务允许执行的最大推理与工具调用轮数。"
+                />
+              </template>
+              <el-input-number v-model="subAgentDraft.maxIters" :min="1" />
+            </el-form-item>
+            <el-form-item>
+              <template #label>
+                <FieldLabel
+                  label="模型"
+                  help="该子智能体单独使用的模型；留空时沿用父智能体或平台默认模型。"
+                />
+              </template>
+              <el-select
+                v-model="subAgentDraft.modelRef"
+                filterable
+                clearable
+                placeholder="未设置"
+              >
+                <el-option
+                  v-for="item in modelOptionsFor(subAgentDraft.modelRef)"
+                  :key="item.value"
+                  :label="item.label"
+                  :value="item.value"
+                  :disabled="item.disabled"
+                />
+              </el-select>
+            </el-form-item>
+          </div>
+        </section>
+
+        <section class="form-section">
+          <div class="form-section__hd"><h3>模型参数</h3></div>
+          <div class="form-2col">
+            <el-form-item>
+              <template #label>
+                <FieldLabel
+                  label="随机性"
+                  help="控制模型输出的随机程度；数值越高，回答越发散。"
+                />
+              </template>
+              <el-input-number
+                v-model="subAgentDraft.temperature"
+                :min="0"
+                :max="2"
+                :step="0.1"
+                :precision="2"
+              />
+            </el-form-item>
+            <el-form-item>
+              <template #label>
+                <FieldLabel
+                  label="采样范围"
+                  help="控制候选词元采样的范围；数值越低，输出越集中。"
+                />
+              </template>
+              <el-input-number
+                v-model="subAgentDraft.topP"
+                :min="0"
+                :max="1"
+                :step="0.05"
+                :precision="2"
+              />
+            </el-form-item>
+          </div>
+        </section>
+
+        <section class="form-section">
+          <div class="form-section__hd"><h3>工具与指令</h3></div>
+          <div class="form-2col">
+            <el-form-item>
+              <template #label>
+                <FieldLabel
+                  label="工具"
+                  help="仅允许该子智能体使用的工具范围；留空时继承主智能体的可用工具。"
+                />
+              </template>
+              <el-select
+                v-model="subAgentDraft.tools"
+                multiple
+                collapse-tags
+                :max-collapse-tags="0"
+                collapse-tags-tooltip
+                filterable
+                clearable
+              >
+                <el-option
+                  v-for="item in tools ?? []"
+                  :key="item.beanName"
+                  :label="item.name"
+                  :value="item.beanName"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item>
+              <template #label>
+                <FieldLabel label="技能" help="仅允许该子智能体加载和使用的技能范围。" />
+              </template>
+              <el-select
+                v-model="subAgentDraft.skills"
+                multiple
+                collapse-tags
+                :max-collapse-tags="0"
+                collapse-tags-tooltip
+                filterable
+                clearable
+              >
+                <el-option
+                  v-for="item in skills ?? []"
+                  :key="item.skillName"
+                  :label="item.displayName || '未命名技能'"
+                  :value="item.skillName"
+                />
+              </el-select>
+            </el-form-item>
+          </div>
+          <el-form-item>
+            <template #label>
+              <FieldLabel
+                label="内联指令正文"
+                help="直接写入该子智能体声明中的系统指令，不再引用外部指令文件。"
+              />
+            </template>
+            <el-input
+              v-model="subAgentDraft.inlineAgentsBody"
+              type="textarea"
+              :rows="6"
+              resize="vertical"
+            />
+          </el-form-item>
+        </section>
+      </el-form>
+      </div>
+      <template #footer>
+        <el-button @click="subAgentDialogOpen = false">取消</el-button>
+        <el-button type="primary" :disabled="!canSaveSubAgent" @click="saveSubAgentDraft">
+          保存
+        </el-button>
+      </template>
+    </el-dialog>
   </template>
 </template>
 
@@ -2447,16 +2687,77 @@ async function confirmRollback(version: number) {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0 var(--s4);
 }
-.advanced-bar {
+.workspace-skill-manage .workspace-option-row--single {
+  margin-bottom: var(--s5);
+}
+.workspace-scope-desc {
+  margin: 0 0 var(--s4);
+  color: var(--t3);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.workspace-option-list {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+}
+.workspace-option-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 120px;
   align-items: center;
-  gap: var(--s3);
-  margin: var(--s3) 0;
-  padding: var(--s3) var(--s4);
-  border: 1px solid var(--bd);
-  border-radius: var(--r-md);
-  background: var(--panel-soft);
+  gap: var(--s6);
+  min-width: 0;
+  padding: var(--s4) 0;
+  border-top: 1px solid var(--bd-soft);
+}
+.workspace-option-row:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.workspace-option-row:last-child {
+  padding-bottom: 0;
+}
+.workspace-option-row--single {
+  padding: 0;
+  border-top: 0;
+}
+.workspace-option-copy {
+  min-width: 0;
+}
+.workspace-option-label {
+  display: inline-flex;
+  align-items: center;
+  color: var(--t1);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.workspace-option-copy p {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+  color: var(--t3);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.workspace-option-control {
+  width: 120px;
+  min-width: 0;
+}
+.workspace-option-control :deep(.el-select),
+.workspace-inline-select :deep(.el-select),
+.workspace-number-control :deep(.el-input-number) {
+  width: 100%;
+}
+.workspace-inline-select,
+.workspace-number-control {
+  width: min(100%, 180px);
+}
+.workspace-extra-field {
+  padding-top: var(--s5);
+  margin-top: var(--s5);
+  border-top: 1px dashed var(--bd);
+}
+.workspace-extra-field :deep(.el-form-item) {
+  margin-bottom: 0;
 }
 .harness-policy-summary {
   display: flex;
@@ -2490,21 +2791,122 @@ async function confirmRollback(version: number) {
   display: inline-flex;
   align-items: center;
 }
-.sub {
-  padding: var(--s3) var(--s4) var(--s2);
-  margin-bottom: var(--s3);
+@media (max-width: 640px) {
+  .workspace-option-row {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+    gap: var(--s3);
+  }
+  .workspace-option-control,
+  .workspace-inline-select,
+  .workspace-number-control {
+    width: 100%;
+  }
+}
+.subagent-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: var(--s4);
+}
+.subagent-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s4);
+  width: 100%;
+}
+.subagent-option__type {
+  flex: 0 0 auto;
+  color: var(--t3);
+  font-size: 12.5px;
+}
+.subagent-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+  gap: var(--s4);
+}
+.subagent-card {
+  min-width: 0;
+  overflow: hidden;
   border: 1px solid var(--bd);
   border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow: var(--sh-card);
+}
+.subagent-card__main {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s3);
+  width: 100%;
+  padding: var(--s4);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  transition: background-color var(--dur) var(--ease);
+}
+.subagent-card__main:hover {
   background: var(--panel-soft);
 }
-.sub__hd {
+.subagent-card__main:focus-visible {
+  outline-offset: -2px;
+}
+.subagent-card__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.subagent-card__copy strong {
+  overflow: hidden;
+  color: var(--t1);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.subagent-card__copy > span {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--t3);
+  font-size: 12.5px;
+  line-height: 1.6;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.subagent-card__ft {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  padding: 10px var(--s4);
+  background: var(--panel-soft);
+  border-top: 1px solid var(--bd-soft);
+}
+.subagent-card__meta {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  min-width: 0;
+}
+.subagent-card__actions {
   display: flex;
   align-items: center;
   gap: var(--s2);
-  margin-bottom: var(--s3);
+  margin-left: auto;
 }
-.sub__name {
-  width: 260px;
+.subagent-card__actions :deep(.el-button) {
+  margin-left: 0;
+}
+.subagent-dialog__body {
+  max-height: min(68vh, 700px);
+  padding-right: var(--s2);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 .rules-link {
   color: var(--pri-ink);

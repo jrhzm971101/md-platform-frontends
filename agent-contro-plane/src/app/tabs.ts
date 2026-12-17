@@ -47,7 +47,7 @@ export function tabTitleForRoute(route: TabRoute): string {
     case 'agent-detail':
       return withSubject('智能体详情', route.params.agentId);
     case 'harness-detail':
-      return withSubject('编排工作台', route.params.agentId);
+      return withSubject('Harness 工作台', route.params.agentId);
     case 'trace-detail':
       return withSubject('链路详情', route.params.runId);
     case 'workspace-detail':

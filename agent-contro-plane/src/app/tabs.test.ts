@@ -16,7 +16,7 @@ describe('页面标签页', () => {
     ).toBe('智能体详情 · a');
     expect(
       tabTitleForRoute({ name: 'harness-detail', path: '/harness/h', params: { agentId: 'h' } }),
-    ).toBe('编排工作台 · h');
+    ).toBe('Harness 工作台 · h');
     expect(
       tabTitleForRoute({ name: 'storage-session', path: '/storage/t/u:s', params: { table: 't', slotId: 'u:s' } }),
     ).toBe('会话详情 · u:s');

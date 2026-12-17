@@ -155,7 +155,7 @@ const isHarness = computed(() => draft.value?.agent.agentType === 'HARNESS');
  */
 const backTarget = computed(() =>
   route.name === 'harness-detail'
-    ? { path: '/harness', label: '返回编排工作台' }
+    ? { path: '/harness', label: '返回 Harness 工作台' }
     : { path: '/agents', label: '返回智能体列表' },
 );
 /**

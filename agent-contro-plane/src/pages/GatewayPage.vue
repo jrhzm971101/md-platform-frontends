@@ -277,7 +277,7 @@ const reloadMutation = useMutation({
         >
           <template #action>
             <router-link to="/harness">
-              <el-button type="primary">前往编排工作台</el-button>
+              <el-button type="primary">前往 Harness 工作台</el-button>
             </router-link>
           </template>
         </EmptyState>

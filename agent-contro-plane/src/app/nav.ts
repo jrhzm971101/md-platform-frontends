@@ -98,7 +98,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { key: 'models', label: '模型', path: '/models' },
       { key: 'agents', label: '智能体', path: '/agents' },
-      { key: 'harness', label: '编排工作台', path: '/harness' },
+      { key: 'harness', label: 'Harness 工作台', path: '/harness' },
       { key: 'workflows', label: '工作流', path: '/workflows' },
       {
         key: 'schedules',
@@ -227,7 +227,7 @@ export function titleForPath(path: string): string {
   if (path.startsWith('/agents/')) return '智能体详情';
   // Harness 详情复用 Agent 详情组件，但标题要说它自己的名字，
   // 否则用户从 Harness 列表点进来会看到顶栏写着「Agent 详情」，像是走错了页面。
-  if (path.startsWith('/harness/')) return '编排工作台';
+  if (path.startsWith('/harness/')) return 'Harness 工作台';
   // 对话页带 agent 参数（/chat/<agentId>），顶栏标题仍是「对话」而不是那个 id
   if (path.startsWith('/chat/')) return '对话';
   if (path.startsWith('/traces/')) return '链路详情';

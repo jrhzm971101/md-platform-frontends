@@ -212,6 +212,28 @@ export function useChat(agentId: () => string) {
       case 'tool': {
         const name = text(frame.data.name);
         if (!name) break;
+        const kind = text(frame.data.kind);
+        if (kind === 'subagent') {
+          if (frame.data.phase === 'start') {
+            demoteDraftToProcess(turn);
+            turn.activity = name === 'wait_async_results'
+              ? '等待子 Agent 返回结果…'
+              : name === 'task_output' || name === 'task_list'
+                ? '查看子 Agent 任务…'
+                : '正在调度子 Agent…';
+          } else {
+            recordProcessNote(
+              turn,
+              name === 'wait_async_results'
+                ? '子 Agent 已返回结果'
+                : name === 'task_output' || name === 'task_list'
+                  ? '已查看子 Agent 任务'
+                  : '子 Agent 调度操作已完成',
+            );
+            turn.activity = '';
+          }
+          break;
+        }
         if (frame.data.phase === 'start') {
           // 工具前的模型文字只是一段过程说明，不能继续留在“最终答案”位置。
           demoteDraftToProcess(turn);
@@ -253,12 +275,18 @@ export function useChat(agentId: () => string) {
       case 'final': {
         const finalText = text(frame.data.text);
         if (finalText) {
+          const provisional = turn.text.trim();
+          if (provisional && provisional !== finalText.trim()) {
+            recordProcessNote(turn, provisional);
+          }
           turn.text = finalText;
           turn.finalized = true;
         }
         turn.activity = '';
+        // Codex 式收口：final 一出现，思考与全部过程统一收起，正文区只保留最终答案。
+        turn.thinkingTouched = true;
+        turn.thinkingOpen = false;
         turn.processOpen = false;
-        autoCollapseThinking(turn);
         break;
       }
       case 'done':
@@ -277,12 +305,20 @@ export function useChat(agentId: () => string) {
           turn.confirmation = null;
           // 用户主动停止时保留已经收到的最后一段，并把旧后端未发 final 的部分视为最终交付。
           if (turn.text) turn.finalized = true;
+          turn.thinkingTouched = true;
+          turn.thinkingOpen = false;
+          turn.processOpen = false;
         } else {
           turn.status = frame.data.status === 'ERROR' ? 'error' : 'done';
           turn.activity = '';
           turn.confirmation = null;
           turn.externalApproval = false;
           if (frame.data.status !== 'ERROR' && turn.text) turn.finalized = true;
+          if (frame.data.status !== 'ERROR') {
+            turn.thinkingTouched = true;
+            turn.thinkingOpen = false;
+            turn.processOpen = false;
+          }
         }
         autoCollapseThinking(turn);
         break;

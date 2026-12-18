@@ -27,6 +27,7 @@
  */
 import { shallowReactive } from 'vue';
 import { fetchStateMessages, fetchStateTable, type StateMessage } from '@/api/state';
+import { fetchArchivedMessages } from '@/api/sessions';
 import { fetchChatArtifacts } from './api';
 import type { ChatArtifact, ChatTurn } from './model';
 
@@ -81,22 +82,36 @@ export async function loadConversationPage(
   if (!agentId || !userId || !sessionId) {
     return { turns: [], hasMore: false, oldestMessageId: null, messageCount: 0 };
   }
-  const table = await resolveStateTable(agentId);
-  if (!table) {
-    return { turns: [], hasMore: false, oldestMessageId: null, messageCount: 0 };
-  }
   const offset = Math.max(0, options.offset ?? 0);
-  const [messages, artifacts] = await Promise.all([
-    fetchStateMessages(
+  const [archived, artifacts] = await Promise.all([
+    fetchArchivedMessages({
+      agentId,
+      userId,
+      sessionId,
+      limit: options.limit,
+      beforeMessageId: options.beforeMessageId || undefined,
+    }).catch(() => []),
+    // 文件查询失败不应让整段文字历史消失；文字仍可恢复，下一轮对话仍可继续。
+    fetchChatArtifacts(agentId, sessionId).catch(() => []),
+  ]);
+  let messages = archived;
+  /*
+   * 归档功能上线前创建的旧会话没有归档记录，首次打开仍从 AgentState 回放。
+   * 旧会话下一次继续对话时，后端会先迁移当前可见尾部；一旦已有归档，页面不再读可变 context。
+   */
+  if (messages.length === 0) {
+    const table = await resolveStateTable(agentId);
+    if (!table) {
+      return { turns: [], hasMore: false, oldestMessageId: null, messageCount: 0 };
+    }
+    messages = await fetchStateMessages(
       table,
       `${userId}:${sessionId}`,
       options.limit,
       offset > 0 ? offset : undefined,
       options.beforeMessageId || undefined,
-    ),
-    // 文件查询失败不应让整段文字历史消失；文字仍可恢复，下一轮对话仍可继续。
-    fetchChatArtifacts(agentId, sessionId).catch(() => []),
-  ]);
+    );
+  }
   return {
     turns: toChatTurns(messages, artifacts, options.idOffset ?? offset),
     hasMore: options.limit !== undefined && messages.length >= options.limit,

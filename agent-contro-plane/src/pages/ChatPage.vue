@@ -665,19 +665,36 @@ watch(
   { immediate: true },
 );
 
-/**
- * 展开 / 收起一条消息的思考过程。
- *
- * 顺手把 thinkingTouched 置位 —— 那是「用户亲手动过」的唯一标记，
- * 置位之后 useChat 里的自动展开 / 收起就不再干预了。
- */
-function toggleThinking(turn: ChatTurn): void {
-  turn.thinkingTouched = true;
-  turn.thinkingOpen = !turn.thinkingOpen;
+function processExpanded(turn: ChatTurn): boolean {
+  return Boolean(turn.thinkingOpen || turn.processOpen);
 }
 
+/**
+ * 思考与执行过程共用一个折叠区。用户展开后看全部旁注，收起时只剩低亮度摘要入口。
+ */
 function toggleProcess(turn: ChatTurn): void {
-  turn.processOpen = !turn.processOpen;
+  const next = !processExpanded(turn);
+  turn.thinkingTouched = true;
+  turn.thinkingOpen = next;
+  turn.processOpen = next;
+}
+
+function hasProcess(turn: ChatTurn): boolean {
+  return turn.role === 'assistant' && Boolean(
+    turn.thinking
+    || turn.processNotes?.length
+    || turn.activity
+    || (!turn.finalized && turn.text)
+    || idleHint(turn),
+  );
+}
+
+function processLabel(turn: ChatTurn): string {
+  const steps = turn.processNotes?.length ?? 0;
+  if (turn.thinking && steps > 0) return `思考与执行过程 · ${steps} 步`;
+  if (turn.thinking) return '思考过程';
+  if (steps > 0) return `执行过程 · ${steps} 步`;
+  return '处理过程';
 }
 
 /**
@@ -894,26 +911,39 @@ function scrollTurnIntoView(turnId: string): void {
               <div class="msg__wrap">
                 <div class="bub">
                 <!--
-                  思考过程排在正文**上面**，有两个理由：
-                  1. 时序上它本来就发生在正文之前；
-                  2. 正文首字到达时思考区会自动收起，如果它在下面，正文会把整块往下顶 ——
-                     「顶下去」和「收起来」撞在同一帧上，看起来像页面跳了一下。
-
-                  与正文分开、可折叠，默认展开（见 model.ts 的 thinkingOpen）。
-                  这里按纯文本 + pre-wrap 渲染，不再过一遍 Markdown：思考是「心路」不是「交付物」，
-                  过渲染器只会让它比正文更抢眼；而且每多一处 v-html 就多一个 XSS 面。
+                  思考、工具摘要、子 Agent 关键节点和临时模型文字统一收进同一个低亮度过程区。
+                  运行时头部只显示当前动作；final 到达后整体自动收起，正文只保留最终交付。
                 -->
-                <div v-if="turn.thinking" class="think" :class="{ 'think--open': turn.thinkingOpen }">
+                <div v-if="hasProcess(turn)" class="process">
                   <button
                     type="button"
-                    class="think__hd"
-                    :aria-expanded="turn.thinkingOpen"
-                    @click="toggleThinking(turn)"
+                    class="process__hd"
+                    :aria-expanded="processExpanded(turn)"
+                    @click="toggleProcess(turn)"
                   >
-                    <span class="think__caret" />
-                    思考过程
+                    <span class="think__caret" :class="{ 'work__caret--open': processExpanded(turn) }" />
+                    <span>{{ processLabel(turn) }}</span>
+                    <span v-if="idleHint(turn)" class="process__live">
+                      <span class="bub__dot" />{{ idleHint(turn) }}
+                    </span>
                   </button>
-                  <p v-if="turn.thinkingOpen" class="think__bd">{{ turn.thinking }}</p>
+                  <div v-show="processExpanded(turn)" class="process__body">
+                    <p v-if="turn.thinking" class="process__thinking">{{ turn.thinking }}</p>
+                    <ol v-if="turn.processNotes?.length" class="work__notes">
+                      <li v-for="(note, noteIndex) in turn.processNotes" :key="`${noteIndex}-${note}`">
+                        {{ note }}
+                      </li>
+                    </ol>
+                    <p v-if="!turn.finalized && turn.text" class="work__draft">
+                      {{ draftPreview(turn.text) }}
+                    </p>
+                  </div>
+                  <p
+                    v-if="!turn.finalized && turn.text && !processExpanded(turn)"
+                    class="work__draft process__draft-peek"
+                  >
+                    {{ draftPreview(turn.text) }}
+                  </p>
                 </div>
 
                 <div v-if="turn.attachments?.length" class="bub__attachments">
@@ -937,41 +967,6 @@ function scrollTurnIntoView(turnId: string): void {
                       <span class="bub__document-badge">DOC</span>
                       <span>{{ attachment.name }}</span>
                     </a>
-                  </template>
-                </div>
-
-                <!--
-                  过程区只回答“正在做什么”：思考可展开、工具/动作只保留短摘要，
-                  模型临时文字最多露三行且使用低亮度。它是旁注，不与最终结论竞争。
-                -->
-                <div
-                  v-if="turn.role === 'assistant' && (
-                    turn.activity || turn.processNotes?.length
-                    || (!turn.finalized && turn.text) || idleHint(turn)
-                  )"
-                  class="work"
-                >
-                  <p v-if="idleHint(turn)" class="bub__act">
-                    <span class="bub__dot" />{{ idleHint(turn) }}
-                  </p>
-                  <p v-if="!turn.finalized && turn.text" class="work__draft">
-                    {{ draftPreview(turn.text) }}
-                  </p>
-                  <template v-if="turn.processNotes?.length">
-                    <button
-                      type="button"
-                      class="work__toggle"
-                      :aria-expanded="turn.processOpen"
-                      @click="toggleProcess(turn)"
-                    >
-                      <span class="think__caret" :class="{ 'work__caret--open': turn.processOpen }" />
-                      执行过程 · {{ turn.processNotes.length }} 步
-                    </button>
-                    <ol v-show="turn.processOpen" class="work__notes">
-                      <li v-for="(note, noteIndex) in turn.processNotes" :key="`${noteIndex}-${note}`">
-                        {{ note }}
-                      </li>
-                    </ol>
                   </template>
                 </div>
 
@@ -2050,6 +2045,61 @@ function scrollTurnIntoView(turnId: string): void {
   margin: 0;
   color: var(--t3);
   font-size: 12.5px;
+}
+.process {
+  margin: 2px 0 10px;
+  color: var(--t3);
+  font-size: 12.5px;
+}
+.process__hd {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 7px 2px 3px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--t3);
+  font: inherit;
+  cursor: pointer;
+}
+.process__hd:hover {
+  color: var(--t2);
+  background: var(--panel-tint);
+}
+.process__live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--t3);
+  opacity: 0.86;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.process__body {
+  display: grid;
+  gap: 7px;
+  margin: 6px 0 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--bd-strong);
+}
+.process__thinking {
+  max-height: 220px;
+  margin: 0;
+  overflow-y: auto;
+  color: var(--t3);
+  font-size: 13px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.process__draft-peek {
+  margin: 4px 0 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--bd-soft);
 }
 .work {
   display: grid;

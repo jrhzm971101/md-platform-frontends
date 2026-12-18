@@ -4127,8 +4127,9 @@ describe('对话页左侧的最近会话', () => {
       expect(lastSessionsRequest()).toContain('hasSnapshot=true');
 
       const text = wrapper.text();
-      expect(text).toContain('single-abc');
-      expect(text).toContain('console-7cc8d068');
+      expect(text).toContain('未命名会话');
+      expect(text).not.toContain('single-abc');
+      expect(text).not.toContain('console-7cc8d068');
       /* userId 必须露出来：同一个 agent 有很多人在聊，只看会话键分不出是谁的上下文 */
       expect(text).toContain('wo7U1');
     } finally {
@@ -4144,7 +4145,9 @@ describe('对话页左侧的最近会话', () => {
 
       /* 会话键与生效用户都换成了这条会话的（页头把两个值都露着） */
       expect(wrapper.text()).toContain('single-abc');
-      expect(wrapper.find('.rail .sc.on').text()).toContain('single-abc');
+      const activeRow = wrapper.find('.rail .sc.on');
+      expect(activeRow.text()).toContain('未命名会话');
+      expect(activeRow.find('.sc__title').attributes('title')).toContain('single-abc');
 
       /* 历史消息铺上来了：两条 assistant + 一条 user，正文按 Markdown 渲染 */
       expect(wrapper.findAll('.stream .msg')).toHaveLength(3);
@@ -4160,12 +4163,15 @@ describe('对话页左侧的最近会话', () => {
 
       /* 工具调用留了一行提示，而思考默认是收起的（长会话全展开能滚出好几屏） */
       expect(thread).toContain('调用过 taskList');
-      const think = wrapper.find('.think');
-      expect(think.exists()).toBe(true);
-      expect(think.find('.think__hd').attributes('aria-expanded')).toBe('false');
-      expect(think.find('.think__bd').exists()).toBe(false);
-      await think.find('.think__hd').trigger('click');
-      expect(wrapper.find('.think__bd').text()).toContain('先确认有没有可用的任务模板');
+      const process = wrapper.find('.process');
+      expect(process.exists()).toBe(true);
+      expect(process.find('.process__hd').attributes('aria-expanded')).toBe('false');
+      expect(process.find('.process__body').attributes('style')).toContain('display: none');
+      await process.find('.process__hd').trigger('click');
+      const processBody = wrapper.find('.process__body');
+      expect(process.find('.process__hd').attributes('aria-expanded')).toBe('true');
+      expect(processBody.attributes('style') ?? '').not.toContain('display: none');
+      expect(processBody.text()).toContain('先确认有没有可用的任务模板');
     } finally {
       wrapper.unmount();
     }

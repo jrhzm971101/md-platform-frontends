@@ -21,6 +21,7 @@
  */
 import { apiJson, buildUrl } from '@/lib/apiClient';
 import type { Tone } from './types';
+import type { StateMessage } from './state';
 
 /** 会话列表里的一行。 */
 export interface SessionRow {
@@ -145,6 +146,20 @@ export async function renameSession(
     method: 'PUT',
     body: JSON.stringify({ userId, sessionId, title }),
   });
+}
+
+/**
+ * 对话页历史回放：优先读取追加式归档，不受 AgentState.context 压缩影响。
+ * 返回值复用状态消息形状，历史渲染层无需再区分数据来源。
+ */
+export async function fetchArchivedMessages(params: {
+  agentId: string;
+  userId?: string | null;
+  sessionId: string;
+  limit?: number;
+  beforeMessageId?: string;
+}): Promise<StateMessage[]> {
+  return apiJson<StateMessage[]>(buildUrl('/api/sessions/messages', { ...params }));
 }
 
 /**

@@ -22,6 +22,7 @@ const historyApi = vi.hoisted(() => ({
     before?: string,
   ) => Promise<StateMessage[]>),
   artifacts: [] as ChatArtifact[],
+  archived: [] as StateMessage[],
 }));
 
 vi.mock('@/api/state', () => ({
@@ -39,6 +40,10 @@ vi.mock('./api', () => ({
   fetchChatArtifacts: () => Promise.resolve(historyApi.artifacts),
 }));
 
+vi.mock('@/api/sessions', () => ({
+  fetchArchivedMessages: () => Promise.resolve(historyApi.archived),
+}));
+
 import { loadConversationPage, resolveStateTable, toChatTurns } from './history';
 
 /** 只写关心的字段，其余按"框架给出的空值"补上。 */
@@ -50,6 +55,7 @@ beforeEach(() => {
   historyApi.resolve = async () => null;
   historyApi.messages = async () => [];
   historyApi.artifacts = [];
+  historyApi.archived = [];
 });
 
 describe('会话回放取数', () => {
@@ -95,6 +101,23 @@ describe('会话回放取数', () => {
 
     expect(table).toBeNull();
     expect(page.turns).toEqual([]);
+    expect(messages).not.toHaveBeenCalled();
+  });
+
+  it('已有归档时直接读归档，不再解析或读取可变 AgentState.context', async () => {
+    const resolve = vi.fn(historyApi.resolve!);
+    const messages = vi.fn(historyApi.messages!);
+    historyApi.resolve = resolve;
+    historyApi.messages = messages;
+    historyApi.archived = [
+      msg({ role: 'USER', text: '历史问题', messageId: 'arc-u', turnId: 'turn-1' }),
+      msg({ role: 'ASSISTANT', text: '历史最终回答', messageId: 'arc-a', turnId: 'turn-1' }),
+    ];
+
+    const page = await loadConversationPage('demo', 'u1', 'console-7b92ed3a', { limit: 40 });
+
+    expect(page.turns.map((turn) => turn.text)).toEqual(['历史问题', '历史最终回答']);
+    expect(resolve).not.toHaveBeenCalled();
     expect(messages).not.toHaveBeenCalled();
   });
 });

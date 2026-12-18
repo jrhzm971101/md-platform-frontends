@@ -315,11 +315,18 @@ describe('useChat 帧落地', () => {
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(reply(chat).text).toBe('模型过程文字');
     expect(reply(chat).finalized).toBe(false);
+    reply(chat).thinkingOpen = true;
+    reply(chat).processOpen = true;
+    reply(chat).thinking = '内部推理';
 
     harness.emit?.(frame('final', { text: '这是最终结论' }));
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(reply(chat).text).toBe('这是最终结论');
     expect(reply(chat).finalized).toBe(true);
+    expect(reply(chat).thinkingOpen).toBe(false);
+    expect(reply(chat).processOpen).toBe(false);
+    expect(reply(chat).thinking).toBe('内部推理');
+    expect(reply(chat).processNotes).toContain('模型过程文字');
 
     harness.hold?.();
     await pending;
@@ -343,6 +350,26 @@ describe('useChat 帧落地', () => {
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(reply(chat).text).toBe('最终结论');
     expect(reply(chat).finalized).toBe(true);
+
+    harness.hold?.();
+    await pending;
+  });
+
+  it('子 Agent 只显示调度关键节点，不把子 Agent 结果全文放进对话', async () => {
+    const { chat, pending } = await startTurn(newAgent());
+    harness.emit?.(frame('tool', {
+      name: 'agent_spawn', phase: 'start', kind: 'subagent',
+    }));
+    harness.emit?.(frame('tool', {
+      name: 'agent_spawn', phase: 'end', state: 'SUCCESS', kind: 'subagent',
+    }));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(reply(chat).processNotes).toEqual(['子 Agent 调度操作已完成']);
+
+    harness.emit?.(frame('final', { text: '主 Agent 汇总后的最终结论' }));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(reply(chat).text).toBe('主 Agent 汇总后的最终结论');
+    expect(reply(chat).processNotes?.join('')).not.toContain('子 Agent 内部全文');
 
     harness.hold?.();
     await pending;

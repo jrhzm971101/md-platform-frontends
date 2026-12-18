@@ -6,9 +6,11 @@ import { ArrowRight, Check, CopyDocument, RefreshRight } from '@element-plus/ico
 import { listAgentOptions, listModels } from '@/api/controlplane';
 import type { ModelRow } from '@/api/controlplane/types';
 import {
-  answerRagQuestion,
+  streamRagAnswer,
+  getRagResource,
   type RagAnswerMode,
   type RagAnswerResponse,
+  type RagResource,
   type RagSearchHit,
 } from '@/api/rag';
 import ChatComposer from '@/components/ChatComposer.vue';
@@ -28,6 +30,8 @@ interface KnowledgeAnswer {
   sessionId: string;
   status: 'loading' | 'success' | 'error' | 'cancelled';
   response: RagAnswerResponse | null;
+  streamText: string;
+  streamResources: RagResource[];
   error: string;
 }
 
@@ -81,9 +85,13 @@ function normalizeAnswers(value: unknown): KnowledgeAnswer[] {
   return value
     .filter((item) => item && typeof item.id === 'string' && typeof item.query === 'string')
     .slice(-ANSWER_LIMIT)
-    .map((item) => item.status === 'loading'
-      ? { ...item, status: 'cancelled' as const, error: '' }
-      : item);
+    .map((item) => ({
+      ...item,
+      status: item.status === 'loading' ? 'cancelled' as const : item.status,
+      error: item.status === 'loading' ? '' : item.error,
+      streamText: '',
+      streamResources: [],
+    }));
 }
 
 function normalizeSession(value: Partial<KnowledgeSession>): KnowledgeSession | null {
@@ -305,6 +313,7 @@ let answerSeq = 0;
 let copyTimer = 0;
 let scrollFrame = 0;
 let activeRequest: AbortController | null = null;
+const refreshedResources = new Set<string>();
 
 const activeSession = computed(
   () => {
@@ -431,6 +440,52 @@ function updateAnswer(
   }
 }
 
+function appendAnswerDelta(sessionId: string, answerId: string, delta: string): void {
+  const session = sessions.value.find((item) => item.id === sessionId);
+  const answer = session?.answers.find((item) => item.id === answerId);
+  if (!session || !answer || !delta) return;
+  answer.streamText += delta;
+  session.updatedAt = Date.now();
+}
+
+function mergeAnswerResource(
+  sessionId: string,
+  answerId: string,
+  resource: RagResource,
+): void {
+  const session = sessions.value.find((item) => item.id === sessionId);
+  const answer = session?.answers.find((item) => item.id === answerId);
+  if (!session || !answer) return;
+  if (!answer.streamResources.some((item) => item.resourceId === resource.resourceId)) {
+    answer.streamResources = [...answer.streamResources, resource];
+  }
+  session.updatedAt = Date.now();
+}
+
+function valueText(value: unknown): string {
+  return typeof value === 'string' ? value : value == null ? '' : String(value);
+}
+
+function parseStreamResource(data: Record<string, unknown>): RagResource | null {
+  const resourceId = valueText(data.resourceId);
+  if (!resourceId) return null;
+  return {
+    resourceId,
+    modality: valueText(data.modality),
+    mimeType: valueText(data.mimeType),
+    fileName: valueText(data.fileName),
+    previewUrl: valueText(data.previewUrl) || null,
+    thumbnailUrl: valueText(data.thumbnailUrl) || null,
+    pageNumber: typeof data.pageNumber === 'number' ? data.pageNumber : null,
+    timeStartMs: typeof data.timeStartMs === 'number' ? data.timeStartMs : null,
+    timeEndMs: typeof data.timeEndMs === 'number' ? data.timeEndMs : null,
+    caption: valueText(data.caption) || null,
+    ocrText: valueText(data.ocrText) || null,
+    status: valueText(data.status) || 'READY',
+    expiresAtMs: typeof data.expiresAtMs === 'number' ? data.expiresAtMs : null,
+  };
+}
+
 function onScroll(): void {
   const element = scroller.value;
   if (!element) return;
@@ -484,6 +539,8 @@ async function runQuestion(
       sessionId: requestedSessionId,
       status: 'loading',
       response: null,
+      streamText: '',
+      streamResources: [],
       error: '',
     });
     session.updatedAt = Date.now();
@@ -495,6 +552,8 @@ async function runQuestion(
       sessionId: requestedSessionId,
       status: 'loading',
       response: null,
+      streamText: '',
+      streamResources: [],
       error: '',
     });
     session.updatedAt = Date.now();
@@ -504,8 +563,11 @@ async function runQuestion(
   activeRequest = controller;
   stopping.value = false;
   await nextTick(followBottom);
+  let finalResponse: RagAnswerResponse | null = null;
+  let streamError = '';
+  let streamCancelled = false;
   try {
-    const response = await answerRagQuestion({
+    await streamRagAnswer({
       query: cleanQuery,
       mode: requestedMode,
       modelRef: requestedMode === 'MODEL' ? requestedModelRef : undefined,
@@ -514,21 +576,60 @@ async function runQuestion(
         ? requestedSessionId
         : undefined,
       limit: 8,
+    }, (frame) => {
+      if (frame.type === 'resource') {
+        const resource = parseStreamResource(frame.data);
+        if (resource) mergeAnswerResource(sessionId, id, resource);
+        return;
+      }
+      if (frame.type === 'delta') {
+        appendAnswerDelta(sessionId, id, valueText(frame.data.text));
+        return;
+      }
+      if (frame.type === 'result') {
+        const candidate = frame.data.response as RagAnswerResponse | undefined;
+        if (candidate && Array.isArray(candidate.sources)) {
+          finalResponse = {
+            ...candidate,
+            resources: Array.isArray(candidate.resources) ? candidate.resources : [],
+          };
+          updateAnswer(sessionId, id, {
+            status: 'success',
+            response: finalResponse,
+            streamText: '',
+            streamResources: finalResponse.resources ?? [],
+            error: '',
+            sessionId: finalResponse.sessionId ?? requestedSessionId,
+          });
+          if (requestedMode === 'AGENT' && finalResponse.sessionId) {
+            session.agentSessionId = finalResponse.sessionId;
+          }
+        }
+        return;
+      }
+      if (frame.type === 'error' && !streamError) {
+        streamError = valueText(frame.data.message) || '知识问答失败';
+        return;
+      }
+      if (frame.type === 'done' && valueText(frame.data.status) === 'CANCELLED') {
+        streamCancelled = true;
+      }
     }, controller.signal);
-    updateAnswer(sessionId, id, {
-      status: 'success',
-      response,
-      error: '',
-      sessionId: response.sessionId ?? requestedSessionId,
-    });
-    if (requestedMode === 'AGENT' && response.sessionId) {
-      session.agentSessionId = response.sessionId;
+
+    if (!finalResponse) {
+      updateAnswer(sessionId, id, {
+        status: streamCancelled ? 'cancelled' : 'error',
+        response: null,
+        error: streamCancelled ? '' : (streamError || '流式回答意外结束，请重试'),
+      });
     }
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {
       updateAnswer(sessionId, id, {
         status: 'cancelled',
         response: null,
+        streamText: '',
+        streamResources: [],
         error: '',
       });
       return;
@@ -536,6 +637,8 @@ async function runQuestion(
     updateAnswer(sessionId, id, {
       status: 'error',
       response: null,
+      streamText: '',
+      streamResources: [],
       error: error instanceof Error ? error.message : String(error),
     });
   } finally {
@@ -639,6 +742,65 @@ function sourceChannelLabel(channel: string | null): string {
 
 function sourceName(source: RagSearchHit): string {
   return source.title || '未命名文档';
+}
+
+function answerResources(item: KnowledgeAnswer): RagResource[] {
+  return item.response?.resources?.length
+    ? item.response.resources
+    : item.streamResources;
+}
+
+function resourceLocation(resource: RagResource): string {
+  if (resource.modality === 'VIDEO') return '视频';
+  if (resource.pageNumber) return `第 ${resource.pageNumber} 页`;
+  return resource.mimeType || '知识库资源';
+}
+
+function resourceDescription(resource: RagResource, index: number): string {
+  return resource.caption || resource.fileName || `知识资源 ${index + 1}`;
+}
+
+function replaceResource(
+  resources: RagResource[],
+  refreshed: RagResource,
+): RagResource[] {
+  return resources.map((resource) =>
+    resource.resourceId === refreshed.resourceId ? refreshed : resource);
+}
+
+async function refreshAnswerResource(
+  item: KnowledgeAnswer,
+  resource: RagResource,
+): Promise<void> {
+  const key = `answer:${item.id}:${resource.resourceId}`;
+  if (refreshedResources.has(key)) return;
+  refreshedResources.add(key);
+  try {
+    const refreshed = await getRagResource(resource.resourceId);
+    item.streamResources = replaceResource(item.streamResources, refreshed);
+    if (item.response?.resources) {
+      item.response.resources = replaceResource(item.response.resources, refreshed);
+    }
+  } catch {
+    // 资源已经被删除或 TOS 暂不可用时保留占位卡片，不递归重试。
+  }
+}
+
+async function refreshSourceResource(resource: RagResource): Promise<void> {
+  const key = `source:${resource.resourceId}`;
+  if (refreshedResources.has(key)) return;
+  refreshedResources.add(key);
+  try {
+    const refreshed = await getRagResource(resource.resourceId);
+    if (activeSource.value?.resources) {
+      activeSource.value.resources = replaceResource(
+        activeSource.value.resources,
+        refreshed,
+      );
+    }
+  } catch {
+    // 同 answer：保留占位卡片，等待用户下次重新提问。
+  }
 }
 
 function openSource(source: RagSearchHit): void {
@@ -864,13 +1026,61 @@ async function copyWithFallback(text: string): Promise<void> {
                   </div>
                 </header>
 
-                <div v-if="item.status === 'loading'" class="answer-state" role="status">
+                <div
+                  v-if="item.status === 'loading' && !item.streamText && !item.streamResources.length"
+                  class="answer-state"
+                  role="status"
+                >
                   <span class="answer-state__pulse" aria-hidden="true" />
                   <div>
                     <b>正在检索知识并生成回答</b>
                     <p>正在查找相关资料并整理回答，请稍候。</p>
                   </div>
                 </div>
+
+                <section
+                  v-else-if="item.status === 'loading'"
+                  class="answer__main answer__main--streaming"
+                  aria-label="正在生成回答"
+                >
+                  <div class="streaming-status" role="status">
+                    <span class="answer-state__pulse" aria-hidden="true" />
+                    正在生成回答
+                  </div>
+                  <ChatMarkdown v-if="item.streamText" :text="item.streamText" />
+                  <section
+                    v-if="answerResources(item).length"
+                    class="resource-gallery"
+                    aria-label="知识库图片和视频"
+                  >
+                    <figure
+                      v-for="(resource, index) in answerResources(item)"
+                      :key="resource.resourceId"
+                      class="resource-card"
+                    >
+                      <video
+                        v-if="resource.modality === 'VIDEO' && resource.previewUrl"
+                        :src="resource.previewUrl"
+                        :poster="resource.thumbnailUrl || undefined"
+                        controls
+                        preload="metadata"
+                        @error="refreshAnswerResource(item, resource)"
+                      />
+                      <img
+                        v-else-if="resource.previewUrl"
+                        :src="resource.previewUrl"
+                        :alt="resourceDescription(resource, index)"
+                        loading="lazy"
+                        @error="refreshAnswerResource(item, resource)"
+                      />
+                      <div v-else class="resource-card__missing">资源预览暂不可用</div>
+                      <figcaption>
+                        <b>{{ resource.fileName }}</b>
+                        <span>{{ resourceLocation(resource) }}</span>
+                      </figcaption>
+                    </figure>
+                  </section>
+                </section>
 
                 <div v-else-if="item.status === 'error'" class="answer-state answer-state--error">
                   <div>
@@ -899,6 +1109,38 @@ async function copyWithFallback(text: string): Promise<void> {
                       <p>当前用户可访问的知识库中没有检索到相关资料，回答仅说明资料不足。</p>
                     </div>
                     <ChatMarkdown :text="item.response.answer" />
+                    <section
+                      v-if="answerResources(item).length"
+                      class="resource-gallery"
+                      aria-label="知识库图片和视频"
+                    >
+                      <figure
+                        v-for="(resource, index) in answerResources(item)"
+                        :key="resource.resourceId"
+                        class="resource-card"
+                      >
+                        <video
+                          v-if="resource.modality === 'VIDEO' && resource.previewUrl"
+                          :src="resource.previewUrl"
+                          :poster="resource.thumbnailUrl || undefined"
+                          controls
+                          preload="metadata"
+                          @error="refreshAnswerResource(item, resource)"
+                        />
+                        <img
+                          v-else-if="resource.previewUrl"
+                          :src="resource.previewUrl"
+                          :alt="resourceDescription(resource, index)"
+                          loading="lazy"
+                          @error="refreshAnswerResource(item, resource)"
+                        />
+                        <div v-else class="resource-card__missing">资源预览暂不可用</div>
+                        <figcaption>
+                          <b>{{ resource.fileName }}</b>
+                          <span>{{ resourceLocation(resource) }}</span>
+                        </figcaption>
+                      </figure>
+                    </section>
                     <div class="answer__tools">
                       <button type="button" @click="copyAnswer(item)">
                         <el-icon :size="13">
@@ -966,7 +1208,12 @@ async function copyWithFallback(text: string): Promise<void> {
             <span class="source-row__index">[{{ index + 1 }}]</span>
             <span class="source-row__main">
               <strong>{{ sourceName(source) }}</strong>
-              <span>{{ sourceChannelLabel(source.channel) }}</span>
+              <span>
+                {{ sourceChannelLabel(source.channel) }}
+                <template v-if="source.resources?.length">
+                  · {{ source.resources.length }} 项图文/视频资源
+                </template>
+              </span>
             </span>
             <el-icon :size="13" aria-hidden="true"><ArrowRight /></el-icon>
           </button>
@@ -989,6 +1236,38 @@ async function copyWithFallback(text: string): Promise<void> {
         </header>
         <h2 class="source-dialog__title">{{ sourceName(activeSource) }}</h2>
         <div class="source-dialog__body">{{ activeSource.content }}</div>
+        <section
+          v-if="activeSource.resources?.length"
+          class="resource-gallery resource-gallery--dialog"
+          aria-label="该引用包含的图片和视频"
+        >
+          <figure
+            v-for="(resource, index) in activeSource.resources"
+            :key="resource.resourceId"
+            class="resource-card"
+          >
+            <video
+              v-if="resource.modality === 'VIDEO' && resource.previewUrl"
+              :src="resource.previewUrl"
+              :poster="resource.thumbnailUrl || undefined"
+              controls
+              preload="metadata"
+              @error="refreshSourceResource(resource)"
+            />
+            <img
+              v-else-if="resource.previewUrl"
+              :src="resource.previewUrl"
+              :alt="resourceDescription(resource, index)"
+              loading="lazy"
+              @error="refreshSourceResource(resource)"
+            />
+            <div v-else class="resource-card__missing">资源预览暂不可用</div>
+            <figcaption>
+              <b>{{ resource.fileName }}</b>
+              <span>{{ resourceLocation(resource) }}</span>
+            </figcaption>
+          </figure>
+        </section>
       </template>
       <template #footer>
         <el-button @click="sourceDialogOpen = false">关闭</el-button>
@@ -1351,6 +1630,78 @@ async function copyWithFallback(text: string): Promise<void> {
 .answer__main {
   min-width: 0;
   padding: var(--s5);
+}
+.answer__main--streaming {
+  min-height: 110px;
+}
+.streaming-status {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-bottom: var(--s3);
+  color: var(--t3);
+  font-size: 12.5px;
+}
+.streaming-status .answer-state__pulse {
+  width: 8px;
+  height: 8px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--dot-run) 14%, transparent);
+}
+.resource-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--s3);
+  margin-top: var(--s4);
+}
+.resource-gallery--dialog {
+  margin-top: var(--s4);
+}
+.resource-card {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-md);
+  background: var(--panel-soft);
+}
+.resource-card img,
+.resource-card video {
+  display: block;
+  width: 100%;
+  max-height: 360px;
+  background: var(--panel);
+  object-fit: contain;
+}
+.resource-card__missing {
+  display: grid;
+  min-height: 140px;
+  place-items: center;
+  padding: var(--s4);
+  color: var(--t3);
+  font-size: 12.5px;
+  text-align: center;
+}
+.resource-card figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: 8px 10px;
+  border-top: 1px solid var(--bd-soft);
+}
+.resource-card figcaption b {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--t2);
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.resource-card figcaption span {
+  flex: 0 0 auto;
+  color: var(--t3);
+  font-size: 11.5px;
 }
 .no-hit {
   display: flex;

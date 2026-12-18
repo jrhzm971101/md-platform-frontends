@@ -1,4 +1,5 @@
-import { apiJson, buildUrl } from '@/lib/apiClient';
+import { apiJson, apiResponse, buildUrl } from '@/lib/apiClient';
+import { splitSseFrames } from '@/features/chat/api';
 import type { PageResult } from '@/api/controlplane/types';
 
 export const KNOWLEDGE_AGENT_ID = 'rag_agent';
@@ -33,11 +34,28 @@ export interface RagDocument {
   ingestedAt: number | null;
 }
 
+export interface RagResource {
+  resourceId: string;
+  modality: 'IMAGE' | 'VIDEO' | string;
+  mimeType: string;
+  fileName: string;
+  previewUrl: string | null;
+  thumbnailUrl: string | null;
+  pageNumber: number | null;
+  timeStartMs: number | null;
+  timeEndMs: number | null;
+  caption: string | null;
+  ocrText: string | null;
+  status: 'READY' | 'UNAVAILABLE' | string;
+  expiresAtMs: number | null;
+}
+
 export interface RagChunk {
   chunkId: string;
   chunkIndex: number;
   title: string;
   content: string;
+  resources?: RagResource[];
 }
 
 export interface RagSearchHit {
@@ -51,6 +69,7 @@ export interface RagSearchHit {
   docType: string | null;
   spaceKey: string | null;
   score: number;
+  resources?: RagResource[];
 }
 
 export interface RagIngestionResult {
@@ -106,11 +125,17 @@ export interface RagAnswerResponse {
   sessionId: string | null;
   runId: string | null;
   sources: RagSearchHit[];
+  resources?: RagResource[];
   retrievalElapsedMs: number;
   generationElapsedMs: number;
   elapsedMs: number;
   inputTokens: number;
   outputTokens: number;
+}
+
+export interface RagStreamFrame {
+  type: string;
+  data: Record<string, unknown>;
 }
 
 const enc = encodeURIComponent;
@@ -129,6 +154,9 @@ export const getRagDocument = (documentId: string) =>
 
 export const getRagChunks = (documentId: string) =>
   apiJson<RagChunk[]>(`/api/rag/documents/${enc(documentId)}/chunks`);
+
+export const getRagResource = (resourceId: string) =>
+  apiJson<RagResource>(`/api/rag/resources/${enc(resourceId)}`);
 
 export const uploadRagDocument = (file: File) => {
   const form = new FormData();
@@ -169,6 +197,56 @@ export const answerRagQuestion = (request: RagAnswerRequest, signal?: AbortSigna
     body: JSON.stringify(request),
     signal,
   });
+
+/**
+ * 流式 RAG 入口。复用普通对话的 SSE 切帧算法，但只解析知识问答领域事件，
+ * 避免把 resource/result 混进 Agent 对话的固定事件词表。
+ */
+export async function streamRagAnswer(
+  request: RagAnswerRequest,
+  onFrame: (frame: RagStreamFrame) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await apiResponse('/api/rag/answer/stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    body: JSON.stringify(request),
+    signal,
+  });
+  if (!response.body) {
+    throw new Error('浏览器不支持流式响应');
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  const emit = (raw: { data: string }) => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw.data);
+    } catch {
+      return;
+    }
+    if (!parsed || typeof parsed !== 'object') return;
+    const type = (parsed as { type?: unknown }).type;
+    const data = (parsed as { data?: unknown }).data;
+    if (typeof type !== 'string' || !data || typeof data !== 'object') return;
+    onFrame({ type, data: data as Record<string, unknown> });
+  };
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parsed = splitSseFrames(buffer);
+      buffer = parsed.rest;
+      parsed.frames.forEach(emit);
+    }
+    buffer += decoder.decode();
+    splitSseFrames(`${buffer}\n\n`).frames.forEach(emit);
+  } finally {
+    reader.releaseLock();
+  }
+}
 
 export const getWikiSyncStatus = () =>
   apiJson<WikiSyncStatus>('/api/rag/wiki/status');

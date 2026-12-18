@@ -628,12 +628,16 @@ onMounted(() => {
           v-model:file-list="uploadFiles"
           drag
           multiple
+          accept=".pdf,.doc,.docx,.md,.txt,.csv,.json,.html,.htm,.png,.jpg,.jpeg,.webp,.gif,.bmp,.mp4,.mov,.webm,.avi,.mkv"
           :auto-upload="false"
           :show-file-list="false"
           :on-change="onFilesChanged"
         >
           <div class="upload-title">拖拽文件到此处，或点击选择</div>
-          <div class="upload-hint">支持 PDF、Word、Markdown、文本等格式；新文档默认仅当前用户可见。</div>
+          <div class="upload-hint">
+            支持 PDF、Word、Markdown、文本、图片和视频；图片/视频会提取 OCR 与视觉描述，
+            原资源保存到 TOS，文本和资源对平台用户共享。
+          </div>
         </el-upload>
         <div v-if="uploadFiles.length" class="file-list">
           <div v-for="file in uploadFiles" :key="file.uid" class="file-row">

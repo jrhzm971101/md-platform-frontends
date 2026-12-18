@@ -2026,6 +2026,7 @@ const RESPONSES: Record<string, unknown> = {
   '/api/traces/smoke-run-1/events': { events: RUN_EVENTS, hasEarlier: false },
   '/api/state/database': { database: 'md_agent_state' },
   '/api/state/tables': STATE_TABLES,
+  '/api/state/tables/resolve': { tableName: 'test_agent' },
   '/api/state/sessions': STATE_SESSIONS,
   '/api/state/sessions/detail': STATE_DETAIL,
   /* 原文是按钮触发的单独一次请求；夹具给一段能看出"是库里的原文"的文本即可。 */
@@ -4214,11 +4215,15 @@ describe('对话页左侧的最近会话', () => {
     }
   });
 
-  it('取数走的是状态表名与会话槽位键，不是 agentId 与 sessionId 硬拼', async () => {
+  it('按 agent 轻量解析状态表，再用状态表名与会话槽位键取数', async () => {
     const wrapper = await mountRoute('/chat/test_agent');
     try {
       await wrapper.findAll('.rail .sc')[0].trigger('click');
       await settle();
+
+      const urls = vi.mocked(globalThis.fetch).mock.calls.map((call) => String(call[0]));
+      expect(urls).toContain('/api/state/tables/resolve?agentId=test_agent');
+      expect(urls).not.toContain('/api/state/tables');
 
       const url = lastStateMessagesRequest();
       /*

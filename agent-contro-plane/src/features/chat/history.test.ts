@@ -8,15 +8,96 @@
  * 取数与端到端渲染由 routes.smoke.test.ts 承担 —— 那边把页面真挂起来，
  * 验的是"点了历史会话，消息真的出现在页面上"。
  */
-import { describe, expect, it } from 'vitest';
-import { toChatTurns } from './history';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StateMessage } from '@/api/state';
 import type { ChatArtifact } from './model';
+
+const historyApi = vi.hoisted(() => ({
+  resolve: null as null | ((agentId: string) => Promise<string | null>),
+  messages: null as null | ((
+    table: string,
+    slotId: string,
+    limit?: number,
+    offset?: number,
+    before?: string,
+  ) => Promise<StateMessage[]>),
+  artifacts: [] as ChatArtifact[],
+}));
+
+vi.mock('@/api/state', () => ({
+  fetchStateTable: (agentId: string) => historyApi.resolve!(agentId),
+  fetchStateMessages: (
+    table: string,
+    slotId: string,
+    limit?: number,
+    offset?: number,
+    before?: string,
+  ) => historyApi.messages!(table, slotId, limit, offset, before),
+}));
+
+vi.mock('./api', () => ({
+  fetchChatArtifacts: () => Promise.resolve(historyApi.artifacts),
+}));
+
+import { loadConversationPage, resolveStateTable, toChatTurns } from './history';
 
 /** 只写关心的字段，其余按"框架给出的空值"补上。 */
 function msg(partial: Partial<StateMessage>): StateMessage {
   return { role: 'USER', text: '', thinking: '', tools: [], timestamp: '', ...partial };
 }
+
+beforeEach(() => {
+  historyApi.resolve = async () => null;
+  historyApi.messages = async () => [];
+  historyApi.artifacts = [];
+});
+
+describe('会话回放取数', () => {
+  it('只按当前 agent 解析一张状态表，不拉全库状态表总览', async () => {
+    const resolvedAgents: string[] = [];
+    const messageCalls: unknown[][] = [];
+    historyApi.resolve = async (agentId) => {
+      resolvedAgents.push(agentId);
+      return 'e2_teroubleshooting_agent';
+    };
+    historyApi.messages = async (...args) => {
+      messageCalls.push(args);
+      return [
+        msg({ role: 'USER', text: '继续排查', messageId: 'm2' }),
+        msg({ role: 'ASSISTANT', text: '已定位', messageId: 'm3' }),
+      ];
+    };
+
+    const page = await loadConversationPage(
+      'e2_teroubleshooting_agent',
+      'admin',
+      'console-21009baa',
+      { limit: 40 },
+    );
+
+    expect(resolvedAgents).toEqual(['e2_teroubleshooting_agent']);
+    expect(messageCalls).toEqual([[
+      'e2_teroubleshooting_agent',
+      'admin:console-21009baa',
+      40,
+      undefined,
+      undefined,
+    ]]);
+    expect(page.turns.map((turn) => turn.text)).toEqual(['继续排查', '已定位']);
+  });
+
+  it('agent 没有已创建的状态表时直接返回空历史，不请求消息接口', async () => {
+    const messages = vi.fn(historyApi.messages!);
+    historyApi.messages = messages;
+
+    const table = await resolveStateTable('plain_agent');
+    const page = await loadConversationPage('plain_agent', 'admin', 'console-empty');
+
+    expect(table).toBeNull();
+    expect(page.turns).toEqual([]);
+    expect(messages).not.toHaveBeenCalled();
+  });
+});
 
 describe('会话消息 → 对话轮次', () => {
   it('只认 USER 与 ASSISTANT，工具与系统消息不进对话', () => {

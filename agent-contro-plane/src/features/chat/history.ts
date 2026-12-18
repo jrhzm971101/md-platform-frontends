@@ -4,10 +4,11 @@
  * <h2>一、数据从哪来</h2>
  * 两个接口，缺一不可：
  * <ol>
- *   <li>{@code GET /api/state/tables} —— 找到这个 agent 的状态表。表名取
+ *   <li>{@code GET /api/state/tables/resolve} —— 找到这个 agent 的状态表。表名取
  *       {@code md_agent_runtime.state_table}，为空时回落 agent 名，所以它**不等于**
- *       agentId（改名过的 agent 就是这个差值）。拿 agentId 当表名去查，结果是一条
- *       404，而且只在改过名的 agent 上出现。</li>
+ *       agentId（改名过的 agent 就是这个差值）。这里只解析单张表，不调用
+ *       {@code /api/state/tables} 总览 —— 后者会统计全库所有表，只为打开一条历史
+ *       会话付出十几秒并不合理。</li>
  *   <li>{@code GET /api/state/sessions/messages} —— 按 {@code <userId>:<sessionId>}
  *       拿那个会话的完整消息。这个拼法是框架在 MySQL 状态存储里的槽位键，
  *       与 run 表把两段分开存不同（见后端
@@ -19,15 +20,13 @@
  * 回答在状态表里（那是模型下一轮真正会看到的上下文）。会话记录页看的是前者，
  * 这一页要看的是后者 —— 两个页面的数据源天生不同，不是重复实现。
  *
- * <h2>三、为什么状态表名要缓存</h2>
- * {@code /api/state/tables} 会把库里所有状态表都列一遍（每个 agent 一行，
- * 还要逐个统计行数与体积）。这张表在一次页面停留期间不会变，而"点开一条历史会话"
- * 可能连点好几次 —— 每次都重拉一遍是纯浪费。
- * 缓存只在模块里活一次会话，刷新页面即失效；表结构变了需要重进页面，这点写在
- * {@link resolveStateTable} 上。
+ * <h2>三、为什么不缓存状态表名</h2>
+ * 单表解析只读一条 runtime 配置，成本可以忽略；反过来，模块级永久缓存会在 agent
+ * 刚发布、刚切表或首次创建状态表后继续返回旧结果。历史会话本来就要读库，少一次
+ * 易过期的缓存比省一条索引查询更重要。
  */
 import { shallowReactive } from 'vue';
-import { fetchStateMessages, fetchStateTables, type StateMessage } from '@/api/state';
+import { fetchStateMessages, fetchStateTable, type StateMessage } from '@/api/state';
 import { fetchChatArtifacts } from './api';
 import type { ChatArtifact, ChatTurn } from './model';
 
@@ -47,34 +46,14 @@ export interface ConversationPage {
   messageCount: number;
 }
 
-/** 一个 agent 的状态表名 → 表名（null 表示它没有状态表）。 */
-let tableByAgent: Map<string, string> | null = null;
-
 /**
  * 这个 agent 的状态表名；没有则 null。
  *
- * <p>同一个 agentName 有多张表时取第一张：正常装配下这是不可能的
- * （表名由 state_table 决定，一个 agent 只有一个），真出现了也只需要能进得去。
- *
- * <p>模块级缓存，进程（页面）内不再失效。它缓存的是"表清单"，不是"表里的内容" ——
- * 内容每次都重拉，所以缓存不会让用户看到旧消息。
+ * <p>后端按 agent 只查一条 runtime 记录，并确认对应状态表已经创建。这里不再缓存：
+ * 表名会随 agent 发布 / 状态表首次创建而变化，而解析本身很轻。
  */
 export async function resolveStateTable(agentId: string): Promise<string | null> {
-  if (!tableByAgent) {
-    const tables = await fetchStateTables();
-    tableByAgent = new Map();
-    for (const table of tables) {
-      if (table.agentName && !tableByAgent.has(table.agentName)) {
-        tableByAgent.set(table.agentName, table.tableName);
-      }
-    }
-  }
-  return tableByAgent.get(agentId) ?? null;
-}
-
-/** 仅供单测：把上面的模块级缓存清掉。 */
-export function resetStateTableCache(): void {
-  tableByAgent = null;
+  return fetchStateTable(agentId);
 }
 
 /**

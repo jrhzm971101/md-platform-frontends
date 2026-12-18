@@ -10,11 +10,13 @@ import {
   getRagStats,
   getWikiSyncStatus,
   importRagDocument,
+  listRagIngestionTasks,
   listRagDocuments,
   triggerWikiSync,
   uploadRagDocument,
   type RagDocument,
-  type RagIngestionResult,
+  type RagIngestionTask,
+  type RagIngestionTaskStatus,
 } from '@/api/rag';
 import {
   platformGovernanceApi,
@@ -129,6 +131,24 @@ const {
 });
 
 const {
+  data: ingestionTaskPage,
+  isLoading: ingestionTasksLoading,
+  isFetching: ingestionTasksFetching,
+  refetch: refetchIngestionTasks,
+} = useQuery({
+  queryKey: queryKeys.ragIngestionTasks,
+  queryFn: () => listRagIngestionTasks({ page: 1, size: 20 }),
+  enabled: pageActive,
+  refetchInterval: (query) => {
+    const page = query.state.data as {
+      items?: Array<{ status: RagIngestionTaskStatus }>;
+    } | undefined;
+    const active = page?.items?.some((task) => !terminalTask(task.status)) ?? false;
+    return pageActive.value && active ? 2_000 : false;
+  },
+});
+
+const {
   data: selectedDocument,
   isLoading: detailLoading,
   error: detailError,
@@ -151,6 +171,7 @@ const {
 
 const rows = computed(() => documents.value?.items ?? []);
 const total = computed(() => documents.value?.total ?? 0);
+const ingestionTasks = computed(() => ingestionTaskPage.value?.items ?? []);
 const syncRunning = computed(() => Boolean(wiki.value?.running));
 const wikiFooter = computed(() => {
   if (!wiki.value) return '尚未执行同步';
@@ -171,12 +192,27 @@ const refreshAll = async () => {
     refetchDocuments(),
     refetchStats(),
     refetchWiki(),
+    refetchIngestionTasks(),
   ]);
 };
 
 const invalidateAll = async () => {
   await queryClient.invalidateQueries({ queryKey: ['rag'] });
 };
+
+const observedTerminalTasks = new Set<string>();
+watch(ingestionTasks, (tasks) => {
+  let newlyCompleted = false;
+  for (const task of tasks) {
+    if (terminalTask(task.status) && !observedTerminalTasks.has(task.taskId)) {
+      observedTerminalTasks.add(task.taskId);
+      newlyCompleted = true;
+    }
+  }
+  if (newlyCompleted) {
+    void invalidateAll();
+  }
+});
 
 const deleting = useMutation({
   mutationFn: (documentId: string) => deleteRagDocument(documentId),
@@ -277,18 +313,14 @@ async function submitFiles() {
       updateItem(item.name, { state: 'error', message: '无法读取文件内容' });
       continue;
     }
-    updateItem(item.name, { state: 'running', message: '上传、解析和向量化中…' });
+    updateItem(item.name, { state: 'running', message: '正在上传到处理队列…' });
     try {
-      const result: RagIngestionResult = await uploadRagDocument(raw);
-      if (result.success) {
-        succeeded += 1;
-        updateItem(item.name, {
-          state: 'success',
-          message: '处理完成，已加入知识库',
-        });
-      } else {
-        updateItem(item.name, { state: 'error', message: result.message });
-      }
+      await uploadRagDocument(raw);
+      succeeded += 1;
+      updateItem(item.name, {
+        state: 'success',
+        message: '已提交，文档正在后台处理，可在状态列表查看',
+      });
     } catch (error) {
       updateItem(item.name, {
         state: 'error',
@@ -298,8 +330,9 @@ async function submitFiles() {
   }
   importing.value = false;
   if (succeeded > 0) {
-    notifySuccess(`已完成 ${succeeded} 个文件入库`);
+    notifySuccess(`已提交 ${succeeded} 个文档，后台正在处理`);
     uploadFiles.value = [];
+    await refetchIngestionTasks();
     await invalidateAll();
   }
 }
@@ -308,20 +341,17 @@ async function submitLocation() {
   const location = importLocation.value.trim();
   if (!location || importing.value) return;
   importing.value = true;
-  importItems.value = [{ name: location, state: 'running', message: '下载、解析和向量化中…' }];
+  importItems.value = [{ name: location, state: 'running', message: '正在提交后台任务…' }];
   try {
-    const result = await importRagDocument(location);
+    await importRagDocument(location);
     updateItem(location, {
-      state: result.success ? 'success' : 'error',
-      message: result.success
-        ? '处理完成，已加入知识库'
-        : result.message,
+      state: 'success',
+      message: '已提交，文档正在后台处理，可在状态列表查看',
     });
-    if (result.success) {
-      notifySuccess('文档已导入');
-      importLocation.value = '';
-      await invalidateAll();
-    }
+    notifySuccess('文档已提交后台处理');
+    importLocation.value = '';
+    await refetchIngestionTasks();
+    await invalidateAll();
   } catch (error) {
     updateItem(location, {
       state: 'error',
@@ -373,6 +403,40 @@ function accessText(row: Pick<RagDocument, 'ownerUserId'>): string {
 
 function accessTone(row: Pick<RagDocument, 'ownerUserId'>): 'off' | 'ok' {
   return canModify(row) ? 'ok' : 'off';
+}
+
+const TASK_STATUS_LABELS: Record<RagIngestionTaskStatus, string> = {
+  QUEUED: '排队中',
+  PARSING: '解析文档',
+  ANALYZING_MEDIA: '分析图文视频',
+  EMBEDDING: '向量化',
+  INDEXING: '写入知识库',
+  SUCCEEDED: '已完成',
+  FAILED: '失败',
+};
+
+function terminalTask(status: RagIngestionTaskStatus): boolean {
+  return status === 'SUCCEEDED' || status === 'FAILED';
+}
+
+function taskStatusLabel(status: RagIngestionTaskStatus): string {
+  return TASK_STATUS_LABELS[status] ?? '处理中';
+}
+
+function taskStatusTone(status: RagIngestionTaskStatus): 'wait' | 'react' | 'ok' | 'err' {
+  if (status === 'SUCCEEDED') return 'ok';
+  if (status === 'FAILED') return 'err';
+  return status === 'QUEUED' ? 'wait' : 'react';
+}
+
+function taskDetail(task: RagIngestionTask): string {
+  if (task.status === 'FAILED') {
+    return task.errorMessage || task.message || '文档处理失败';
+  }
+  if (task.status === 'SUCCEEDED') {
+    return `已生成 ${task.chunksIndexed} 个内容片段`;
+  }
+  return task.message || '等待后台处理';
 }
 
 const wikiSyncText = computed(() => {
@@ -436,6 +500,55 @@ onMounted(() => {
       :footer="wikiFooter"
     />
   </section>
+
+  <TableCard
+    class="task-panel"
+    title="文档处理任务"
+    :count="ingestionTaskPage?.total ?? 0"
+    :loading="ingestionTasksLoading"
+    footer-note="文档已改为后台异步处理；处理中任务每 2 秒自动刷新，完成后文档会自动出现在下方列表。"
+  >
+    <template #actions>
+      <el-button
+        :loading="ingestionTasksFetching"
+        @click="refetchIngestionTasks"
+      >
+        刷新状态
+      </el-button>
+    </template>
+    <EmptyState
+      v-if="!ingestionTasks.length"
+      title="还没有文档处理任务"
+      hint="点击“添加文档”后，任务会立即出现在这里。"
+    />
+    <el-table v-else :data="ingestionTasks" row-key="taskId">
+      <el-table-column label="文档" min-width="260">
+        <template #default="{ row }">
+          <b class="task-name" :title="row.sourceName">{{ row.sourceName }}</b>
+          <div class="cell-sub">上传人 {{ row.ownerName || row.ownerUserId }}</div>
+        </template>
+      </el-table-column>
+      <el-table-column label="状态" width="150">
+        <template #default="{ row }">
+          <AppBadge :variant="taskStatusTone(row.status)">
+            {{ taskStatusLabel(row.status) }}
+          </AppBadge>
+        </template>
+      </el-table-column>
+      <el-table-column label="处理信息" min-width="280">
+        <template #default="{ row }">
+          <span :class="{ 'task-error': row.status === 'FAILED' }">
+            {{ taskDetail(row) }}
+          </span>
+        </template>
+      </el-table-column>
+      <el-table-column label="更新时间" width="150">
+        <template #default="{ row }">
+          {{ formatRelative(row.updatedAtMs) }}
+        </template>
+      </el-table-column>
+    </el-table>
+  </TableCard>
 
   <FilterBar :result="{ count: rows.length, total, noun: '篇文档' }">
     <template #chips>
@@ -694,6 +807,21 @@ onMounted(() => {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--s4);
   margin-bottom: var(--s5);
+}
+.task-panel {
+  margin-bottom: var(--s5);
+}
+.task-name {
+  display: block;
+  overflow: hidden;
+  color: var(--t1);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-error {
+  color: var(--red);
 }
 .doc-link {
   max-width: 100%;

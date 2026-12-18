@@ -99,6 +99,20 @@ export async function fetchStateTables(): Promise<StateTableRow[]> {
   return apiJson<StateTableRow[]>(buildUrl('/api/state/tables'));
 }
 
+/**
+ * 只解析一个 agent 当前可用的状态表名。
+ *
+ * <p>不要用 {@link fetchStateTables} 代替：那是状态存储总览，需要统计库里每张表，
+ * 对话页每打开一条历史都扫一遍全库，会把一次轻量读取拖到十几秒。
+ */
+export async function fetchStateTable(agentId: string): Promise<string | null> {
+  const result = await apiJson<{ tableName: string | null }>(
+    buildUrl('/api/state/tables/resolve', { agentId }),
+  );
+  const table = typeof result?.tableName === 'string' ? result.tableName.trim() : '';
+  return table || null;
+}
+
 export async function fetchStateSessions(params: {
   table: string;
   keyword?: string;

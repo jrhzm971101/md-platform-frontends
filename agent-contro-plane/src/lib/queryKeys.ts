@@ -145,6 +145,7 @@ export const queryKeys = {
    */
   chatAgents: ['chat', 'agents'] as const,
   ragStats: ['rag', 'stats'] as const,
+  ragIngestionTasks: ['rag', 'ingestion-tasks'] as const,
   ragWikiStatus: ['rag', 'wiki-status'] as const,
   ragDocuments: (filter: {
     keyword: string;

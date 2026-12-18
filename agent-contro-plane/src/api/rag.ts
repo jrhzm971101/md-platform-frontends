@@ -80,6 +80,34 @@ export interface RagIngestionResult {
   message: string;
 }
 
+export type RagIngestionTaskStatus =
+  | 'QUEUED'
+  | 'PARSING'
+  | 'ANALYZING_MEDIA'
+  | 'EMBEDDING'
+  | 'INDEXING'
+  | 'SUCCEEDED'
+  | 'FAILED';
+
+export interface RagIngestionTask {
+  taskId: string;
+  documentId: string | null;
+  parentDocId: string;
+  sourceName: string;
+  ownerUserId: string;
+  ownerName: string | null;
+  status: RagIngestionTaskStatus;
+  message: string | null;
+  chunksIndexed: number;
+  errorMessage: string | null;
+  createdAtMs: number;
+  startedAtMs: number | null;
+  updatedAtMs: number;
+  finishedAtMs: number | null;
+}
+
+export type RagIngestionTaskPage = PageResult<RagIngestionTask>;
+
 export interface WikiSyncStatus {
   running: boolean;
   lastSyncAt: string | null;
@@ -161,17 +189,21 @@ export const getRagResource = (resourceId: string) =>
 export const uploadRagDocument = (file: File) => {
   const form = new FormData();
   form.append('file', file);
-  return apiJson<RagIngestionResult>('/api/rag/documents/upload', {
+  return apiJson<RagIngestionTask>('/api/rag/documents/upload', {
     method: 'POST',
     body: form,
   });
 };
 
 export const importRagDocument = (location: string) =>
-  apiJson<RagIngestionResult>('/api/rag/documents/import', {
+  apiJson<RagIngestionTask>('/api/rag/documents/import', {
     method: 'POST',
     body: JSON.stringify({ location }),
   });
+
+export const listRagIngestionTasks = (
+  query: { page?: number; size?: number } = {},
+) => apiJson<RagIngestionTaskPage>(buildUrl('/api/rag/ingestion-tasks', query));
 
 export const deleteRagDocument = (documentId: string) =>
   apiJson<{ deleted: string; message: string }>(

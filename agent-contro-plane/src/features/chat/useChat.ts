@@ -193,6 +193,7 @@ export function useChat(agentId: () => string) {
       }
       case 'delta':
         turn.text += text(frame.data.text);
+        turn.finalized = false;
         // 正文一到就把动作提示收掉：两个同时显示会让人以为还在跑
         turn.activity = '';
         // 正文开始了就把思考区收起来（用户手动展开过则不动，见 autoCollapseThinking）
@@ -211,13 +212,21 @@ export function useChat(agentId: () => string) {
       case 'tool': {
         const name = text(frame.data.name);
         if (!name) break;
-        // 工具结束后如果正文已经来了就不再提示；没来则留一句「已完成」，
-        // 让长链路（连续调好几个工具）看起来是在推进而不是卡住
-        if (frame.data.phase === 'start') turn.activity = `正在调用 ${name}…`;
-        else if (!turn.text) turn.activity = `已完成 ${name}`;
+        if (frame.data.phase === 'start') {
+          // 工具前的模型文字只是一段过程说明，不能继续留在“最终答案”位置。
+          demoteDraftToProcess(turn);
+          turn.activity = `正在调用 ${name}…`;
+        } else {
+          const state = text(frame.data.state).toUpperCase();
+          const failed = Boolean(state) && state !== 'SUCCESS';
+          recordProcessNote(turn, failed ? `${name} 未成功` : `已完成 ${name}`);
+          turn.activity = '';
+        }
         break;
       }
       case 'confirm': {
+        demoteDraftToProcess(turn);
+        recordProcessNote(turn, '等待确认工具调用');
         const confirmation = parseConfirmation(frame.data);
         if (!confirmation) {
           turn.status = 'error';
@@ -241,6 +250,17 @@ export function useChat(agentId: () => string) {
         }
         break;
       }
+      case 'final': {
+        const finalText = text(frame.data.text);
+        if (finalText) {
+          turn.text = finalText;
+          turn.finalized = true;
+        }
+        turn.activity = '';
+        turn.processOpen = false;
+        autoCollapseThinking(turn);
+        break;
+      }
       case 'done':
         /*
          * 协议终态一到就立即释放输入框，不把“传输连接何时关闭”作为可输入的前置条件。
@@ -255,16 +275,20 @@ export function useChat(agentId: () => string) {
           turn.activity = '';
           turn.error = '';
           turn.confirmation = null;
+          // 用户主动停止时保留已经收到的最后一段，并把旧后端未发 final 的部分视为最终交付。
+          if (turn.text) turn.finalized = true;
         } else {
           turn.status = frame.data.status === 'ERROR' ? 'error' : 'done';
           turn.activity = '';
           turn.confirmation = null;
           turn.externalApproval = false;
+          if (frame.data.status !== 'ERROR' && turn.text) turn.finalized = true;
         }
         autoCollapseThinking(turn);
         break;
       case 'error':
         target.sending = false;
+        if (!turn.finalized) demoteDraftToProcess(turn);
         turn.status = 'error';
         turn.error = text(frame.data.message);
         turn.activity = '';
@@ -284,6 +308,29 @@ export function useChat(agentId: () => string) {
    */
   function autoCollapseThinking(turn: ChatTurn): void {
     if (!turn.thinkingTouched) turn.thinkingOpen = false;
+  }
+
+  /**
+   * 临时正文转成一行低亮度过程摘要。
+   *
+   * 只保留最后六条，并把 Markdown 标记和多余空白压平；页面告知“做过什么”即可，
+   * 原始模型文字仍完整留在执行链路里排障。
+   */
+  function demoteDraftToProcess(turn: ChatTurn): void {
+    const summary = compactProcessText(turn.text);
+    if (summary) recordProcessNote(turn, summary);
+    turn.text = '';
+    turn.finalized = false;
+  }
+
+  function recordProcessNote(turn: ChatTurn, raw: string): void {
+    const note = compactProcessText(raw);
+    if (!note) return;
+    const current = turn.processNotes ?? [];
+    if (current[current.length - 1] === note) return;
+    const next = [...current, note].slice(-6);
+    turn.processNotes = next;
+    if (turn.processOpen === undefined) turn.processOpen = false;
   }
 
   /** 把高频 token 帧合并到固定刷新节奏，避免每个 SSE 帧都触发整页响应式更新。 */
@@ -364,9 +411,10 @@ export function useChat(agentId: () => string) {
     });
     target.turns.push({
       id: nextId('a'), role: 'assistant', text: '',
-      // 思考区默认展开：先让用户看见有东西在跑，正文来了再自动收
-      thinking: '', thinkingOpen: true, thinkingTouched: false,
-      activity: '', runId: '', status: 'streaming', error: '',
+      // 过程只留低亮度入口：详细思考默认折叠，不让排查文字占据主阅读区。
+      thinking: '', thinkingOpen: false, thinkingTouched: false,
+      activity: '', finalized: false, processNotes: [], processOpen: false,
+      runId: '', status: 'streaming', error: '',
     });
     // 取出来的是响应式代理，后面所有帧都改这一个对象，不再回头按 id 找
     const reply = target.turns[target.turns.length - 1];
@@ -1030,6 +1078,20 @@ function nextId(prefix: string): string {
 /** 帧字段是 unknown，取值统一过这里，省掉满屏的 as string。 */
 function text(value: unknown): string {
   return typeof value === 'string' ? value : '';
+}
+
+/** 过程摘要只给人一个“刚做了什么”的线索，不承担正文和排障用途。 */
+function compactProcessText(raw: string): string {
+  const compact = raw
+    .replace(/```[\s\S]*?```/g, ' [代码步骤] ')
+    .replace(/!\[[^\]]*]\([^)]*\)/g, ' [图片] ')
+    .replace(/\[([^\]]+)]\([^)]*\)/g, '$1')
+    .replace(/^[\s>*#`~-]+/gm, '')
+    .replace(/[*`~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!compact) return '';
+  return compact.length > 140 ? `${compact.slice(0, 140)}…` : compact;
 }
 
 /**

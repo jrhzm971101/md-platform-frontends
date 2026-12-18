@@ -8,10 +8,11 @@
  * 会话键与生效用户原样传回 chat 接口，于是落到同一个记忆分区
  * （框架按 (userId, sessionId) 分区，见后端 ChatStreamService 的注释）。
  *
- * <h2>二、为什么数据源是 /api/sessions 而不是状态存储</h2>
+ * <h2>二、为什么数据源是 /api/sessions，但只取可回放会话</h2>
  * 状态存储的清单只有"还有记忆的"会话（记忆可能被清、也可能这个 agent 没开状态存储），
- * 而这里要回答的是"它被聊过哪些次"。run 表按 (user_id, session_id) 的聚合是唯一
- * 覆盖全部入口的口径 —— 会话记录页用的是同一个接口，只是那边带筛选与分页。
+ * 而这里要回答的是"它被聊过哪些次、并且点进去能恢复上下文"。run 表按
+ * (user_id, session_id) 聚合并给出完整历史口径，后端再用 hasSnapshot=true 要求存在
+ * agent_state/0；会话记录页用同一接口但不传该条件，仍保留取消和失败的执行事实。
  *
  * <h2>三、为什么把 userId 也显示出来</h2>
  * 因为同一个 agent 会被很多个人聊。只显示 sessionId 的话，两条
@@ -19,17 +20,26 @@
  * 点错一条就是把话说给了另一个人（下文会续进对方的记忆里）。这栏里唯一能防住这件事的
  * 信息就是那个 userId，所以它必须在。
  */
-import { computed } from 'vue';
-import { useQuery } from '@tanstack/vue-query';
-import { fetchSessions, type SessionRow } from '@/api/sessions';
+import { computed, ref, watch } from 'vue';
+import { useQuery, useQueryClient } from '@tanstack/vue-query';
+import { fetchSessions, renameSession, type SessionRow } from '@/api/sessions';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { queryKeys } from '@/lib/queryKeys';
 import { ellipsizeMiddle, formatRelative } from '@/lib/format';
+import {
+  baselineSeenAt,
+  isRunningStatus,
+  sessionIndicator,
+  type SessionIndicator,
+} from '@/features/chat/sessionIndicators';
 
 const props = defineProps<{
   agentId: string;
   /** 当前打开的会话（后端回执的值），用来高亮那一行；还没聊过时都是空串。 */
   activeUserId: string;
   activeSessionId: string;
+  /** 当前页面里这个会话正在发送/等待后台恢复，用于在列表刷新前立即显示转圈。 */
+  activeRunning?: boolean;
 }>();
 
 const emit = defineEmits<{ select: [userId: string, sessionId: string] }>();
@@ -51,11 +61,13 @@ const listQuery = computed(() => ({
   to: null,
   keyword: '',
   hasState: null,
+  hasSnapshot: true,
   limit: FETCH_LIMIT,
   offset: 0,
 }));
 
-const { data, isLoading, error } = useQuery({
+const queryClient = useQueryClient();
+const { data, isLoading, error, refetch } = useQuery({
   queryKey: computed(() => queryKeys.sessions(listQuery.value)),
   queryFn: () => fetchSessions(listQuery.value),
   /*
@@ -64,6 +76,13 @@ const { data, isLoading, error } = useQuery({
    * 而且那次结果还会被缓存下来。
    */
   enabled: () => Boolean(props.agentId),
+  // 有运行中的会话时 2 秒刷新一次；全部空闲时低频兜底，发现定时任务或其它页面启动的 run。
+  refetchInterval: (query) => {
+    const items = query.state.data?.items ?? [];
+    return props.activeRunning || items.some((row) => isRunningStatus(row.latestStatus))
+      ? 2_000
+      : 10_000;
+  },
 });
 
 const rows = computed<SessionRow[]>(() => data.value?.items ?? []);
@@ -75,6 +94,158 @@ const loadError = computed(() =>
 function isActive(row: SessionRow): boolean {
   return row.userId === props.activeUserId && row.sessionId === props.activeSessionId;
 }
+
+const SEEN_PREFIX = 'md.chat.session-seen.v1';
+const seenByRow = ref<Record<string, number>>({});
+const enteredRows = new Set<string>();
+
+function rowKey(row: SessionRow): string {
+  return `${props.agentId}\u0000${row.userId ?? ''}\u0000${row.sessionId}`;
+}
+
+function storageKey(row: SessionRow): string {
+  return `${SEEN_PREFIX}:${encodeURIComponent(rowKey(row))}`;
+}
+
+function readSeen(row: SessionRow): number | null {
+  try {
+    const value = Number(window.localStorage.getItem(storageKey(row)));
+    return Number.isFinite(value) && value > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveSeen(row: SessionRow, value: number): void {
+  const key = rowKey(row);
+  seenByRow.value = { ...seenByRow.value, [key]: value };
+  try {
+    window.localStorage.setItem(storageKey(row), String(value));
+  } catch {
+    // 浏览器禁用本地存储时仍保留本页内存态，不影响本次会话状态展示。
+  }
+}
+
+function markSeen(row: SessionRow): void {
+  saveSeen(row, baselineSeenAt(row));
+}
+
+function selectRow(row: SessionRow): void {
+  closeMenu();
+  markSeen(row);
+  emit('select', row.userId ?? '', row.sessionId);
+}
+
+function indicator(row: SessionRow): SessionIndicator {
+  const active = isActive(row) && Boolean(props.activeRunning);
+  return sessionIndicator(row, active, seenByRow.value[rowKey(row)]);
+}
+
+function titleOf(row: SessionRow): string {
+  const title = row.title?.trim();
+  return title || '未命名会话';
+}
+
+const menu = ref<{ x: number; y: number; row: SessionRow } | null>(null);
+
+function openMenu(event: MouseEvent, row: SessionRow): void {
+  const width = 132;
+  const height = 44;
+  menu.value = {
+    x: Math.max(8, Math.min(event.clientX, window.innerWidth - width - 8)),
+    y: Math.max(8, Math.min(event.clientY, window.innerHeight - height - 8)),
+    row,
+  };
+}
+
+function closeMenu(): void {
+  menu.value = null;
+}
+
+async function rename(row: SessionRow): Promise<void> {
+  const current = titleOf(row);
+  closeMenu();
+  let value: string;
+  try {
+    const result = await ElMessageBox.prompt('输入一个方便辨认的会话名称', '重命名会话', {
+      confirmButtonText: '保存',
+      cancelButtonText: '取消',
+      inputValue: current === '未命名会话' ? '' : current,
+      inputPlaceholder: '例如：排查 Pod 重启原因',
+      inputValidator: (input) => {
+        const text = String(input ?? '').trim();
+        if (!text) return '会话名称不能为空';
+        if ([...text].length > 60) return '会话名称不能超过 60 个字符';
+        return true;
+      },
+    });
+    value = result.value.trim();
+  } catch {
+    return;
+  }
+  try {
+    await renameSession(row.userId, row.sessionId, value);
+    queryClient.setQueriesData({ queryKey: queryKeys.sessionsList }, (old: unknown) => {
+      if (!old || typeof old !== 'object' || !('items' in old)) return old;
+      const page = old as { items: SessionRow[] };
+      return {
+        ...page,
+        items: page.items.map((item) =>
+          item.sessionId === row.sessionId && (item.userId ?? null) === (row.userId ?? null)
+            ? { ...item, title: value }
+            : item),
+      };
+    });
+    await refetch();
+    ElMessage.success('会话已重命名');
+  } catch (cause) {
+    ElMessage.error(cause instanceof Error ? cause.message : '重命名失败');
+  }
+}
+
+/*
+ * 第一次看到一条会话时建立已读基线：
+ * - 历史已完成项写它的 endedAt，升级后不集体冒红点；
+ * - 正在运行的项写 startedAt/lastMs，后续 endedAt 更晚时就能成为未读。
+ */
+watch(rows, (list) => {
+  let changed = false;
+  const next = { ...seenByRow.value };
+  for (const row of list) {
+    const key = rowKey(row);
+    if (typeof next[key] === 'number') continue;
+    const stored = readSeen(row);
+    next[key] = stored ?? baselineSeenAt(row);
+    if (stored === null) {
+      try {
+        window.localStorage.setItem(storageKey(row), String(next[key]));
+      } catch {
+        // 同上，内存态足够支持当前页面。
+      }
+    }
+    changed = true;
+  }
+  if (changed) seenByRow.value = next;
+}, { immediate: true });
+
+watch(() => props.activeRunning, (running) => {
+  if (!running) return;
+  const active = rows.value.find((row) => isActive(row));
+  if (active) markSeen(active);
+});
+
+/*
+ * 通过路由、审批回跳等方式打开会话时也视为“已进入”一次。
+ * 只在进入键第一次出现时写基线；同一会话后来从 running 变为 done，不会再被这里清掉红点。
+ */
+watch([() => props.activeUserId, () => props.activeSessionId, rows], () => {
+  const active = rows.value.find((row) => isActive(row));
+  if (!active) return;
+  const key = rowKey(active);
+  if (enteredRows.has(key)) return;
+  enteredRows.add(key);
+  markSeen(active);
+}, { immediate: true });
 </script>
 
 <template>
@@ -99,7 +270,8 @@ function isActive(row: SessionRow): boolean {
         class="sc"
         :class="{ on: isActive(row) }"
         type="button"
-        @click="emit('select', row.userId ?? '', row.sessionId)"
+        @click="selectRow(row)"
+        @contextmenu.prevent="openMenu($event, row)"
       >
         <span class="sc__top">
           <!-- 记忆灯：绿=还有上下文，灰=没有（被清过，或这个 agent 没开状态存储） -->
@@ -108,7 +280,23 @@ function isActive(row: SessionRow): boolean {
             :class="{ 'sc__dot--mem': row.hasState }"
             :title="row.hasState ? '有记忆' : '无记忆'"
           />
-          <span class="sc__id" :title="row.sessionId">{{ row.sessionId }}</span>
+          <span class="sc__title" :title="`${titleOf(row)}\n${row.sessionId}`">
+            {{ titleOf(row) }}
+          </span>
+          <span
+            v-if="indicator(row) === 'running'"
+            class="sc__running"
+            role="status"
+            aria-label="会话运行中"
+            title="正在运行"
+          />
+          <span
+            v-else-if="indicator(row) === 'done'"
+            class="sc__unread"
+            role="status"
+            aria-label="会话已完成，有新结果"
+            title="有新结果"
+          />
         </span>
         <span class="sc__sub">
           <span>{{ formatRelative(row.lastMs) }}</span>
@@ -122,6 +310,20 @@ function isActive(row: SessionRow): boolean {
       </button>
     </div>
   </aside>
+
+  <Teleport to="body">
+    <template v-if="menu">
+      <div class="sc-menu-mask" @pointerdown="closeMenu" @contextmenu.prevent="closeMenu" />
+      <div
+        class="sc-menu"
+        role="menu"
+        :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
+        @pointerdown.stop
+      >
+        <button type="button" role="menuitem" @click="rename(menu.row)">重命名</button>
+      </div>
+    </template>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -215,17 +417,46 @@ function isActive(row: SessionRow): boolean {
 .sc__dot--mem {
   background: var(--dot-ok);
 }
-.sc__id {
+.sc__title {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   color: var(--t1);
-  font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: 13px;
+  font-weight: 550;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sc.on .sc__id {
+.sc__running,
+.sc__unread {
+  flex: 0 0 auto;
+  border-radius: 50%;
+}
+.sc__running {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--bd-strong);
+  border-top-color: var(--pri);
+  animation: session-spin 0.8s linear infinite;
+}
+.sc__unread {
+  width: 7px;
+  height: 7px;
+  margin-right: 2px;
+  background: var(--red);
+  box-shadow: 0 0 0 2px var(--panel);
+}
+@keyframes session-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sc__running {
+    animation-duration: 2.4s;
+  }
+}
+.sc.on .sc__title {
   color: var(--pri-ink);
 }
 .sc__sub {
@@ -245,6 +476,36 @@ function isActive(row: SessionRow): boolean {
   font-family: var(--mono);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.sc-menu-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 3990;
+}
+.sc-menu {
+  position: fixed;
+  z-index: 3991;
+  min-width: 124px;
+  padding: 5px;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow: var(--sh-pop);
+}
+.sc-menu button {
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--t1);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.sc-menu button:hover {
+  background: var(--panel-soft);
 }
 
 /*

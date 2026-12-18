@@ -41,6 +41,14 @@ export interface SessionRow {
   firstMs: number;
   /** 最近一次执行（epoch millis）。 */
   lastMs: number;
+  /** 最近一次执行的 runId；旧后端可能不返回。 */
+  latestRunId?: string | null;
+  /** 最近一次执行状态；旧后端可能不返回。 */
+  latestStatus?: string | null;
+  /** 最近一次执行的结束时刻；仍在运行或旧后端为 null。 */
+  latestEndedAtMs?: number | null;
+  /** 会话名称；异步 LLM 生成，或由用户右键重命名。 */
+  title?: string | null;
   /** 状态库里还有没有这个会话的记忆。 */
   hasState: boolean;
   /** 有记忆时落在哪几张状态表里。 */
@@ -114,12 +122,29 @@ export interface SessionQuery {
    * 而"没有记忆"正好是那个会被误判成"没传"的取值。三态就用三态的类型表达。
    */
   hasState?: boolean | null;
+  /**
+   * 是否必须有可回放的 agent_state/0 快照。
+   * 对话页最近会话传 true；会话记录页不传，保留取消和失败的执行记录。
+   */
+  hasSnapshot?: boolean | null;
   limit?: number;
   offset?: number;
 }
 
 export async function fetchSessions(query: SessionQuery = {}): Promise<SessionPage> {
   return apiJson<SessionPage>(buildUrl('/api/sessions', { ...query }));
+}
+
+/** 人工重命名；后端会标记为 USER，异步自动命名不再覆盖。 */
+export async function renameSession(
+  userId: string | null,
+  sessionId: string,
+  title: string,
+): Promise<{ title: string }> {
+  return apiJson<{ title: string }>('/api/sessions/title', {
+    method: 'PUT',
+    body: JSON.stringify({ userId, sessionId, title }),
+  });
 }
 
 /**

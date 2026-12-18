@@ -133,17 +133,18 @@ describe('会话消息 → 对话轮次', () => {
     const [one] = toChatTurns([
       msg({ role: 'ASSISTANT', text: '查完了', tools: ['workday-query'] }),
     ]);
-    expect(one.activity).toBe('调用过 workday-query');
+    expect(one.activity).toBe('');
+    expect(one.processNotes).toEqual(['调用过 workday-query']);
 
     const [three] = toChatTurns([
       msg({ role: 'ASSISTANT', text: '查完了', tools: ['a', 'b', 'c'] }),
     ]);
-    expect(three.activity).toBe('调用过 a、b、c');
+    expect(three.processNotes).toEqual(['调用过 a、b、c']);
 
     const [many] = toChatTurns([
       msg({ role: 'ASSISTANT', text: '查完了', tools: ['a', 'b', 'c', 'd', 'e'] }),
     ]);
-    expect(many.activity).toBe('调用过 a、b、c 等 5 个工具');
+    expect(many.processNotes).toEqual(['调用过 a、b、c 等 5 个工具']);
   });
 
   it('只有工具调用的消息留一行提示；三个字段全空的才丢掉', () => {
@@ -158,7 +159,8 @@ describe('会话消息 → 对话轮次', () => {
 
     expect(turns).toHaveLength(3);
     expect(turns[1].text).toBe('');
-    expect(turns[1].activity).toBe('调用过 search');
+    expect(turns[1].activity).toBe('');
+    expect(turns[1].processNotes).toEqual(['调用过 search']);
     expect(turns[2].text).toBe('查到了');
   });
 

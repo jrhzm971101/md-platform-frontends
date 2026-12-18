@@ -112,10 +112,9 @@ export async function loadConversationPage(
  * TOOL 是工具结果（约定后端不返回，真返回了也不渲染）、SYSTEM 是系统提示词
  * —— 两者都不是"对话"，画成气泡会让人以为那是模型说的话。
  *
- * <h2>为什么工具名挂在 activity 上</h2>
- * {@link ChatTurn} 没有"工具清单"这一栏，而 activity 那一行本来就是"这一轮它动过什么"
- * 的位置（流式时显示"正在调用 xxx"，结束后清空）。历史轮次不会再收到任何帧，
- * 所以借它显示"调用过 a、b"是安全的，不用为此给领域模型加一个只在历史里用到的字段。
+ * <h2>为什么工具名放进折叠的 processNotes</h2>
+ * 历史回放只需要提示“这条回答调用过什么”，不应把工具过程铺成正文。它属于低亮度、
+ * 默认收起的过程摘要，和正式答案分开。
  *
  * <h2>id 为什么是 h-N</h2>
  * 新对话的 id 由 useChat 的计数器发（u-N / a-N），两者都只是 v-for 的 key，
@@ -161,7 +160,11 @@ export function toChatTurns(
       // 让它不再被自动展开 / 收起那套规则碰到（那些规则只服务于正在流式的那条）。
       thinkingOpen: false,
       thinkingTouched: true,
-      activity: toolsHint(message.tools),
+      activity: '',
+      finalized: true,
+      ...(message.tools.length
+        ? { processNotes: [toolsHint(message.tools)], processOpen: false }
+        : {}),
       // 历史轮次没有对应的 runId：run 是"一次提问"的坐标，而回放里一条 assistant
       // 消息未必等于一次提问（一次提问里模型可能分多条消息、还夹着工具调用）。
       // 硬塞一个坐标比留空更糟 —— 点进去会是一条不相干的链路。

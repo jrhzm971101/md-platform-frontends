@@ -361,7 +361,8 @@ function selectAgent(name: string): void {
  * 只失效列表那一族，不动详情：会话详情是另一个页面的缓存，跟这里没有关系。
  */
 const queryClient = useQueryClient();
-watch(sessionId, (value) => {
+const sessionRunning = computed(() => sending.value || externalApprovalPending.value);
+watch([sessionId, sessionRunning], ([value]) => {
   if (value) void queryClient.invalidateQueries({ queryKey: queryKeys.sessionsList });
 });
 
@@ -675,6 +676,10 @@ function toggleThinking(turn: ChatTurn): void {
   turn.thinkingOpen = !turn.thinkingOpen;
 }
 
+function toggleProcess(turn: ChatTurn): void {
+  turn.processOpen = !turn.processOpen;
+}
+
 /**
  * 活动提示那一行显示什么。
  *
@@ -686,8 +691,24 @@ function idleHint(turn: ChatTurn): string {
   if (turn.activity) return turn.activity;
   if (turn.status === 'awaiting') return '等待工具调用确认';
   if (turn.status === 'stopping') return '正在停止…';
+  if (turn.status === 'streaming' && turn.text && !turn.finalized) {
+    return '正在整理最终回答…';
+  }
   if (turn.status === 'streaming' && !turn.text && !turn.thinking) return '思考中…';
   return '';
+}
+
+/** 临时模型文字只作为进度线索露三行以内；正式答案仍由 ChatMarkdown 完整展示。 */
+function draftPreview(value: string): string {
+  const compact = value
+    .replace(/```[\s\S]*?```/g, ' [代码步骤] ')
+    .replace(/!\[[^\]]*]\([^)]*\)/g, ' [图片] ')
+    .replace(/\[([^\]]+)]\([^)]*\)/g, '$1')
+    .replace(/^[\s>*#`~-]+/gm, '')
+    .replace(/[*`~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return compact.length > 260 ? `${compact.slice(0, 260)}…` : compact;
 }
 
 /** 执行链路入口优先指向审批后的继续执行 run，能直接看到批准之后发生了什么。 */
@@ -721,6 +742,7 @@ function scrollTurnIntoView(turnId: string): void {
         :agent-id="agentId"
         :active-user-id="userId"
         :active-session-id="sessionId"
+        :active-running="sessionRunning"
         @select="openHistoricalSession"
       />
 
@@ -839,6 +861,9 @@ function scrollTurnIntoView(turnId: string): void {
                 turn.thinking,
                 turn.thinkingOpen,
                 turn.activity,
+                turn.finalized,
+                turn.processNotes,
+                turn.processOpen,
                 turn.status,
                 turn.error,
                 turn.notice,
@@ -916,18 +941,51 @@ function scrollTurnIntoView(turnId: string): void {
                 </div>
 
                 <!--
-                  agent 的最终回答按 Markdown 渲染；流式阶段先显示轻量纯文本，
-                  避免每个增量都重新解析整段内容。
-                  用户那条保持纯文本：他打什么就该看到什么，不该由渲染器替他解释星号和井号。
-                  光标由 CSS 挂在最后一个块级元素上，见 .bub__md--streaming。
+                  过程区只回答“正在做什么”：思考可展开、工具/动作只保留短摘要，
+                  模型临时文字最多露三行且使用低亮度。它是旁注，不与最终结论竞争。
+                -->
+                <div
+                  v-if="turn.role === 'assistant' && (
+                    turn.activity || turn.processNotes?.length
+                    || (!turn.finalized && turn.text) || idleHint(turn)
+                  )"
+                  class="work"
+                >
+                  <p v-if="idleHint(turn)" class="bub__act">
+                    <span class="bub__dot" />{{ idleHint(turn) }}
+                  </p>
+                  <p v-if="!turn.finalized && turn.text" class="work__draft">
+                    {{ draftPreview(turn.text) }}
+                  </p>
+                  <template v-if="turn.processNotes?.length">
+                    <button
+                      type="button"
+                      class="work__toggle"
+                      :aria-expanded="turn.processOpen"
+                      @click="toggleProcess(turn)"
+                    >
+                      <span class="think__caret" :class="{ 'work__caret--open': turn.processOpen }" />
+                      执行过程 · {{ turn.processNotes.length }} 步
+                    </button>
+                    <ol v-show="turn.processOpen" class="work__notes">
+                      <li v-for="(note, noteIndex) in turn.processNotes" :key="`${noteIndex}-${note}`">
+                        {{ note }}
+                      </li>
+                    </ol>
+                  </template>
+                </div>
+
+                <!--
+                  只有 OnAgent 的 final 才进入正式答案区并完整渲染 Markdown。
+                  用户消息保持纯文本：他打什么就该看到什么。
                 -->
                 <ChatMarkdown
-                  v-if="turn.text && turn.role === 'assistant'"
+                  v-if="turn.text && turn.role === 'assistant' && turn.finalized"
+                  class="bub__md--final"
                   :text="turn.text"
-                  :streaming="turn.status === 'streaming'"
                   :defer="index < turns.length - 8"
                 />
-                <p v-else-if="turn.text" class="bub__text">{{ turn.text }}</p>
+                <p v-else-if="turn.text && turn.role === 'user'" class="bub__text">{{ turn.text }}</p>
 
                 <div v-if="turn.artifacts?.length" class="artifact-list" aria-label="生成的文件">
                   <div
@@ -959,9 +1017,6 @@ function scrollTurnIntoView(turnId: string): void {
                   </div>
                 </div>
 
-                <p v-if="idleHint(turn)" class="bub__act">
-                  <span class="bub__dot" />{{ idleHint(turn) }}
-                </p>
                 <p v-if="turn.status === 'error'" class="bub__err">{{ turn.error || '调用失败' }}</p>
                 <p v-if="turn.status === 'cancelled'" class="bub__cancelled">已停止</p>
                 <!--
@@ -978,7 +1033,10 @@ function scrollTurnIntoView(turnId: string): void {
                   </router-link>
                 </div>
 
-                <div v-if="turn.text" class="msg__tools">
+                <div
+                  v-if="turn.text && (turn.role === 'user' || turn.finalized)"
+                  class="msg__tools"
+                >
                   <button
                     type="button"
                     class="msg__copy"
@@ -1845,6 +1903,13 @@ function scrollTurnIntoView(turnId: string): void {
   line-height: 1.75;
   overflow-wrap: anywhere;
 }
+.bub__md--final {
+  color: var(--t1);
+  font-weight: 450;
+}
+.bub__md--final :deep(strong) {
+  font-weight: 680;
+}
 .bub__md--plain {
   white-space: pre-wrap;
 }
@@ -1982,9 +2047,62 @@ function scrollTurnIntoView(turnId: string): void {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 6px 0 0;
+  margin: 0;
+  color: var(--t3);
+  font-size: 12.5px;
+}
+.work {
+  display: grid;
+  gap: 5px;
+  margin: 2px 0 10px;
+  color: var(--t3);
+  font-size: 12.5px;
+}
+.work__draft {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
   color: var(--t3);
   font-size: 13px;
+  line-height: 1.65;
+  opacity: 0.74;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.work__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  justify-self: start;
+  padding: 1px 5px 1px 2px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--t3);
+  font: inherit;
+  cursor: pointer;
+  opacity: 0.78;
+}
+.work__toggle:hover {
+  color: var(--t2);
+  background: var(--panel-tint);
+  opacity: 1;
+}
+.work__caret--open {
+  transform: rotate(90deg);
+}
+.work__notes {
+  display: grid;
+  gap: 3px;
+  margin: 1px 0 0;
+  padding: 0 0 0 18px;
+  color: var(--t3);
+  font-size: 12px;
+  line-height: 1.6;
+  opacity: 0.72;
+}
+.work__notes li::marker {
+  color: var(--bd-strong);
 }
 
 /* ---------- 思考过程 ---------- */

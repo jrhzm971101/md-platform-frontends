@@ -17,6 +17,7 @@ export type ChatFrameType =
   | 'tool'
   | 'confirm'
   | 'artifact'
+  | 'final'
   | 'done'
   | 'error';
 
@@ -84,9 +85,8 @@ export interface ChatTurn {
   /**
    * 思考区是不是展开的。
    *
-   * 初值给 true：思考刚来时它是页面上唯一有动静的东西，折叠着等于什么都没显示。
-   * 正文一开始到达就自动收起（见 useChat.ts 的 autoCollapseThinking）——
-   * 「思考收起、正文展开」这个动作本身就是个界面信号：开始答了。
+   * 初值 false：思考是低亮度旁注，只保留入口，不把排查文字直接铺满主阅读区。
+   * 用户主动展开后才展示全文。
    */
   thinkingOpen: boolean;
   /**
@@ -98,6 +98,17 @@ export interface ChatTurn {
   thinkingTouched: boolean;
   /** 进行中的动作提示（如「正在调用 k8s_check」）；空串表示当前没有动作。 */
   activity: string;
+  /**
+   * 当前正文是否已经被 OnAgent 的 final 帧确认。
+   *
+   * 同步流里的 delta 只能说明“模型正在吐字”，不保证是最终答案：它也可能只是
+   * 调用工具前的说明。未确认的正文用低亮度临时样式，final 到达后才恢复正常字重。
+   */
+  finalized?: boolean;
+  /** 中间过程摘要；只保存几行短说明，完整排查去执行链路页看。 */
+  processNotes?: string[];
+  /** 是否展开低亮度过程摘要；默认收起，避免和最终结论抢注意力。 */
+  processOpen?: boolean;
   /**
    * 这次提问对应的一次执行（run）的 id；空串表示还没收到 run 帧。
    *
@@ -137,7 +148,7 @@ export interface ChatTurn {
 }
 
 const FRAME_TYPES: readonly string[] = [
-  'run', 'delta', 'thinking', 'tool', 'confirm', 'artifact', 'done', 'error',
+  'run', 'delta', 'thinking', 'tool', 'confirm', 'artifact', 'final', 'done', 'error',
 ];
 
 /** 词表外的帧一律丢弃：前后端版本错位时，宁可少渲染一帧，也不要渲染出乱码。 */

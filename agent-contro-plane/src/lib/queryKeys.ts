@@ -98,6 +98,7 @@ export const queryKeys = {
     /* 三态：true 有记忆 / false 无记忆 / null 不限。键里也要带它，
        否则切「有记忆 / 无记忆」时键没变，读到的还是上一批。 */
     hasState: boolean | null;
+    hasSnapshot?: boolean | null;
     limit: number;
     offset: number;
   }) => [...SESSIONS_LIST, filter] as const,

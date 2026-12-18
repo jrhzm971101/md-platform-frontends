@@ -26,7 +26,6 @@ import AppBadge from '@/components/ui/AppBadge.vue';
 import DataPager from '@/components/ui/DataPager.vue';
 import EmptyState from '@/components/ui/EmptyState.vue';
 import FilterBar from '@/components/ui/FilterBar.vue';
-import FilterChips from '@/components/ui/FilterChips.vue';
 import FilterField from '@/components/ui/FilterField.vue';
 import MetricCard from '@/components/ui/MetricCard.vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
@@ -78,6 +77,7 @@ const keyword = useDebounce(keywordInput, 250);
 const docType = ref('');
 const selectedId = ref(typeof route.query.document === 'string' ? route.query.document : '');
 const detailOpen = ref(Boolean(selectedId.value));
+const tasksOpen = ref(false);
 const uploadOpen = ref(false);
 const uploadTab = ref<'file' | 'location'>('file');
 const uploadFiles = ref<UploadUserFile[]>([]);
@@ -182,10 +182,35 @@ const wikiFooter = computed(() => {
   return '最近同步时间暂无';
 });
 const sourceOptions = [
-  { key: '', label: '全部' },
-  { key: 'upload', label: '上传文档' },
-  { key: 'wiki', label: 'Wiki' },
+  { value: 'upload', label: '上传文档' },
+  { value: 'wiki', label: 'Wiki' },
 ];
+
+const activeTaskCount = computed(
+  () => ingestionTasks.value.filter((task) => !terminalTask(task.status)).length,
+);
+const failedTaskCount = computed(
+  () => ingestionTasks.value.filter((task) => task.status === 'FAILED').length,
+);
+const taskBadge = computed<{ text: string; variant: 'wait' | 'err' } | null>(() => {
+  if (activeTaskCount.value > 0) {
+    return { text: `处理中 ${activeTaskCount.value}`, variant: 'wait' };
+  }
+  if (failedTaskCount.value > 0) {
+    return { text: `失败 ${failedTaskCount.value}`, variant: 'err' };
+  }
+  return null;
+});
+const taskSummary = computed(() => {
+  if (activeTaskCount.value > 0) {
+    return `当前有 ${activeTaskCount.value} 个任务正在处理，完成后会自动出现在文档列表。`;
+  }
+  if (failedTaskCount.value > 0) {
+    return `有 ${failedTaskCount.value} 个任务处理失败，请根据失败原因重新提交。`;
+  }
+  if (ingestionTasks.value.length > 0) return '最近提交的文档任务已全部处理完成。';
+  return '提交文档后，可在这里查看解析和入库进度。';
+});
 
 const refreshAll = async () => {
   await Promise.all([
@@ -332,7 +357,9 @@ async function submitFiles() {
   if (succeeded > 0) {
     notifySuccess(`已提交 ${succeeded} 个文档，后台正在处理`);
     uploadFiles.value = [];
+    uploadOpen.value = false;
     await refetchIngestionTasks();
+    tasksOpen.value = true;
     await invalidateAll();
   }
 }
@@ -350,7 +377,9 @@ async function submitLocation() {
     });
     notifySuccess('文档已提交后台处理');
     importLocation.value = '';
+    uploadOpen.value = false;
     await refetchIngestionTasks();
+    tasksOpen.value = true;
     await invalidateAll();
   } catch (error) {
     updateItem(location, {
@@ -501,61 +530,19 @@ onMounted(() => {
     />
   </section>
 
-  <TableCard
-    class="task-panel"
-    title="文档处理任务"
-    :count="ingestionTaskPage?.total ?? 0"
-    :loading="ingestionTasksLoading"
-    footer-note="文档已改为后台异步处理；处理中任务每 2 秒自动刷新，完成后文档会自动出现在下方列表。"
-  >
-    <template #actions>
-      <el-button
-        :loading="ingestionTasksFetching"
-        @click="refetchIngestionTasks"
-      >
-        刷新状态
-      </el-button>
-    </template>
-    <EmptyState
-      v-if="!ingestionTasks.length"
-      title="还没有文档处理任务"
-      hint="点击“添加文档”后，任务会立即出现在这里。"
-    />
-    <el-table v-else :data="ingestionTasks" row-key="taskId">
-      <el-table-column label="文档" min-width="260">
-        <template #default="{ row }">
-          <b class="task-name" :title="row.sourceName">{{ row.sourceName }}</b>
-          <div class="cell-sub">上传人 {{ row.ownerName || row.ownerUserId }}</div>
-        </template>
-      </el-table-column>
-      <el-table-column label="状态" width="150">
-        <template #default="{ row }">
-          <AppBadge :variant="taskStatusTone(row.status)">
-            {{ taskStatusLabel(row.status) }}
-          </AppBadge>
-        </template>
-      </el-table-column>
-      <el-table-column label="处理信息" min-width="280">
-        <template #default="{ row }">
-          <span :class="{ 'task-error': row.status === 'FAILED' }">
-            {{ taskDetail(row) }}
-          </span>
-        </template>
-      </el-table-column>
-      <el-table-column label="更新时间" width="150">
-        <template #default="{ row }">
-          {{ formatRelative(row.updatedAtMs) }}
-        </template>
-      </el-table-column>
-    </el-table>
-  </TableCard>
-
-  <FilterBar :result="{ count: rows.length, total, noun: '篇文档' }">
-    <template #chips>
-      <FilterChips v-model="docType" :items="sourceOptions" label="文档来源" />
-    </template>
+  <FilterBar :result="{ count: total, noun: '篇文档' }">
     <FilterField label="关键字" width="300px">
       <el-input v-model="keywordInput" clearable placeholder="标题、正文或文件名" />
+    </FilterField>
+    <FilterField label="文档来源" width="180px">
+      <el-select v-model="docType" clearable placeholder="全部来源">
+        <el-option
+          v-for="item in sourceOptions"
+          :key="item.value"
+          :label="item.label"
+          :value="item.value"
+        />
+      </el-select>
     </FilterField>
     <template #actions>
       <el-button :disabled="!keywordInput && !docType" @click="keywordInput = ''; docType = ''">
@@ -564,22 +551,28 @@ onMounted(() => {
     </template>
   </FilterBar>
 
-  <el-alert
-    v-if="documentsError"
-    type="error"
-    :closable="false"
-    show-icon
-    title="知识库文档加载失败"
-    :description="(documentsError as Error).message"
-  >
-    <template #default>
-      <el-button size="small" @click="refreshAll">重试</el-button>
+  <TableCard title="文档列表" :loading="documentsLoading">
+    <template #actions>
+      <div class="task-entry">
+        <AppBadge v-if="taskBadge" :variant="taskBadge.variant">
+          {{ taskBadge.text }}
+        </AppBadge>
+        <el-button @click="tasksOpen = true">
+          处理任务 {{ ingestionTaskPage?.total ?? 0 }}
+        </el-button>
+      </div>
     </template>
-  </el-alert>
-
-  <TableCard v-else :loading="documentsLoading || statsLoading">
     <EmptyState
-      v-if="!rows.length"
+      v-if="documentsError"
+      title="文档列表暂时无法加载"
+      :hint="(documentsError as Error).message"
+    >
+      <template #action>
+        <el-button @click="refreshAll">重新加载</el-button>
+      </template>
+    </EmptyState>
+    <EmptyState
+      v-else-if="!rows.length"
       :title="keywordInput || docType ? '没有匹配的文档' : '知识库还是空的'"
       :hint="keywordInput || docType
         ? '清除筛选或换一个关键词再试。'
@@ -643,6 +636,65 @@ onMounted(() => {
       />
     </template>
   </TableCard>
+
+  <el-drawer
+    v-model="tasksOpen"
+    title="文档处理任务"
+    size="min(780px, 92vw)"
+    destroy-on-close
+  >
+    <div class="task-drawer">
+      <header class="task-drawer__hd">
+        <div class="task-drawer__summary">
+          <AppBadge v-if="taskBadge" :variant="taskBadge.variant">
+            {{ taskBadge.text }}
+          </AppBadge>
+          <p>{{ taskSummary }}</p>
+        </div>
+        <el-button
+          :loading="ingestionTasksFetching"
+          @click="refetchIngestionTasks"
+        >
+          刷新状态
+        </el-button>
+      </header>
+
+      <TableCard :loading="ingestionTasksLoading">
+        <EmptyState
+          v-if="!ingestionTasks.length"
+          title="还没有文档处理任务"
+          hint="添加文档后，可在这里查看处理进度和失败原因。"
+        />
+        <el-table v-else :data="ingestionTasks" row-key="taskId">
+          <el-table-column label="文档" min-width="220">
+            <template #default="{ row }">
+              <b class="task-name" :title="row.sourceName">{{ row.sourceName }}</b>
+              <div class="cell-sub">上传人 {{ row.ownerName || '未知' }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" width="130">
+            <template #default="{ row }">
+              <AppBadge :variant="taskStatusTone(row.status)">
+                {{ taskStatusLabel(row.status) }}
+              </AppBadge>
+            </template>
+          </el-table-column>
+          <el-table-column label="处理信息" min-width="220">
+            <template #default="{ row }">
+              <span :class="{ 'task-error': row.status === 'FAILED' }">
+                {{ taskDetail(row) }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column label="更新时间" width="130">
+            <template #default="{ row }">
+              {{ formatRelative(row.updatedAtMs) }}
+            </template>
+          </el-table-column>
+        </el-table>
+      </TableCard>
+    </div>
+  </el-drawer>
 
   <el-drawer
     v-model="detailOpen"
@@ -738,6 +790,7 @@ onMounted(() => {
     <el-tabs v-model="uploadTab">
       <el-tab-pane label="上传文件" name="file">
         <el-upload
+          class="knowledge-upload"
           v-model:file-list="uploadFiles"
           drag
           multiple
@@ -748,8 +801,7 @@ onMounted(() => {
         >
           <div class="upload-title">拖拽文件到此处，或点击选择</div>
           <div class="upload-hint">
-            支持 PDF、Word、Markdown、文本、图片和视频；图片/视频会提取 OCR 与视觉描述，
-            原资源保存到 TOS，文本和资源对平台用户共享。
+            支持 PDF、Word、Markdown、文本、图片和视频。提交后可前往“处理任务”查看进度。
           </div>
         </el-upload>
         <div v-if="uploadFiles.length" class="file-list">
@@ -808,8 +860,33 @@ onMounted(() => {
   gap: var(--s4);
   margin-bottom: var(--s5);
 }
-.task-panel {
-  margin-bottom: var(--s5);
+.task-entry {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.task-drawer__hd {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s4);
+  margin-bottom: var(--s4);
+}
+.task-drawer__summary {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s3);
+  min-width: 0;
+  margin-right: auto;
+}
+.task-drawer__summary p {
+  margin: 0;
+  color: var(--t2);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.task-drawer :deep(.tc) {
+  box-shadow: none;
 }
 .task-name {
   display: block;
@@ -950,6 +1027,24 @@ onMounted(() => {
   font-size: 14px;
   font-weight: 600;
 }
+.knowledge-upload {
+  width: 100%;
+}
+.knowledge-upload :deep(.el-upload) {
+  width: 100%;
+}
+.knowledge-upload :deep(.el-upload-dragger) {
+  width: 100%;
+  padding: var(--s6) var(--s5);
+  background: var(--panel-soft);
+  border: 1px dashed var(--bd-strong);
+  border-radius: var(--r-md);
+  transition: border-color var(--dur) var(--ease), background-color var(--dur) var(--ease);
+}
+.knowledge-upload :deep(.el-upload-dragger:hover) {
+  background: var(--pri-soft);
+  border-color: var(--pri-line);
+}
 .upload-hint {
   margin-top: 6px;
   color: var(--t3);
@@ -1019,6 +1114,10 @@ onMounted(() => {
 @media (max-width: 900px) {
   .metrics {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .task-entry,
+  .task-drawer__hd {
+    flex-wrap: wrap;
   }
   .meta {
     grid-template-columns: minmax(0, 1fr);

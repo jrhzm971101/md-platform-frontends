@@ -309,21 +309,59 @@ describe('useChat 帧落地', () => {
     await pending;
   });
 
-  it('思考增量累加到 thinking，且思考区一开始是展开的', async () => {
+  it('delta 只是低亮度临时文字，只有 final 才确认正式答案', async () => {
+    const { chat, pending } = await startTurn(newAgent());
+    harness.emit?.(frame('delta', { text: '模型过程文字' }));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(reply(chat).text).toBe('模型过程文字');
+    expect(reply(chat).finalized).toBe(false);
+
+    harness.emit?.(frame('final', { text: '这是最终结论' }));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(reply(chat).text).toBe('这是最终结论');
+    expect(reply(chat).finalized).toBe(true);
+
+    harness.hold?.();
+    await pending;
+  });
+
+  it('工具调用前的临时文字收进折叠过程，不混入最终结论', async () => {
+    const { chat, pending } = await startTurn(newAgent());
+    harness.emit?.(frame('delta', { text: '我先检查 Pod 状态' }));
+    harness.emit?.(frame('tool', { name: 'k8s_check', phase: 'start' }));
+    harness.emit?.(frame('tool', {
+      name: 'k8s_check', phase: 'end', state: 'SUCCESS',
+    }));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    const turn = reply(chat);
+    expect(turn.text).toBe('');
+    expect(turn.processNotes).toEqual(['我先检查 Pod 状态', '已完成 k8s_check']);
+    expect(turn.processOpen).toBe(false);
+
+    harness.emit?.(frame('final', { text: '最终结论' }));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(reply(chat).text).toBe('最终结论');
+    expect(reply(chat).finalized).toBe(true);
+
+    harness.hold?.();
+    await pending;
+  });
+
+  it('思考增量累加到 thinking，但过程默认折叠为低亮度旁注', async () => {
     const { chat, pending } = await startTurn(newAgent());
     await feed(frame('thinking', { text: '先看' }));
     await feed(frame('thinking', { text: '再看' }));
 
     const turn = reply(chat);
     expect(turn.thinking).toBe('先看再看');
-    // 正文还没来，思考是页面上唯一有动静的东西，折叠着等于什么都不显示
-    expect(turn.thinkingOpen).toBe(true);
+    expect(turn.thinkingOpen).toBe(false);
 
     harness.hold?.();
     await pending;
   });
 
-  it('正文首字到达时思考区自动收起', async () => {
+  it('临时正文到达时思考区保持折叠，不把过程铺到主阅读区', async () => {
     const { chat, pending } = await startTurn(newAgent());
     await feed(frame('thinking', { text: '先看' }));
     await feed(frame('delta', { text: '答案' }));

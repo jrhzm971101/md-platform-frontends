@@ -441,7 +441,10 @@ function refresh() {
         </el-table-column>
         <el-table-column label="会话" min-width="260" show-overflow-tooltip>
           <template #default="{ row }">
-            <span class="mono">{{ row.sessionId }}</span>
+            <span class="session-cell">
+              <b>{{ row.title || '未命名会话' }}</b>
+              <small class="mono">{{ row.sessionId }}</small>
+            </span>
           </template>
         </el-table-column>
         <el-table-column label="服务过的 Agent" width="170">
@@ -593,6 +596,26 @@ function refresh() {
 </template>
 
 <style scoped>
+.session-cell {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.session-cell b {
+  overflow: hidden;
+  color: var(--t1);
+  font-size: 13px;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.session-cell small {
+  overflow: hidden;
+  color: var(--t3);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* ---------- 表格下方：说明 + 分页 ---------- */
 .pgbar {
   display: flex;

@@ -4124,6 +4124,7 @@ describe('对话页左侧的最近会话', () => {
       /* 夹具里两条会话，两条都要在：一栏只会显示"第一条"是最容易犯的错 */
       expect(rows, `左栏条数不对${crashMessage(wrapper)}`).toHaveLength(2);
       expect(lastSessionsRequest()).toContain('agentId=test_agent');
+      expect(lastSessionsRequest()).toContain('hasSnapshot=true');
 
       const text = wrapper.text();
       expect(text).toContain('single-abc');

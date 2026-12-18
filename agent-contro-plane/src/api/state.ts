@@ -166,18 +166,20 @@ export interface StateMessage {
 }
 
 /**
- * 一个会话的完整消息清单（从最新往前取 {@code limit} 条）。
+ * 一个会话的消息页（从最新往前取 {@code limit} 条，可按游标向前翻页）。
  *
- * <p>后端的默认上限是 500 条、单条消息单个字段截 2 万字，所以这里不传 limit
- * 也能拿到足够回放的一份 —— 传参只在"只要最近几条"的场景下才有意义。
+ * <p>接口默认返回 200 条，单条消息单个字段最多 2 万字；对话页显式按页取数，
+ * 避免一次把整段长会话都塞进页面。
  */
 export async function fetchStateMessages(
   table: string,
   slotId: string,
   limit?: number,
+  offset?: number,
+  before?: string,
 ): Promise<StateMessage[]> {
   return apiJson<StateMessage[]>(
-    buildUrl('/api/state/sessions/messages', { table, slotId, limit }),
+    buildUrl('/api/state/sessions/messages', { table, slotId, limit, offset, before }),
   );
 }
 

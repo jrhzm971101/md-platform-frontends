@@ -17,7 +17,7 @@
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
-import { Check, CopyDocument } from '@element-plus/icons-vue';
+import { ArrowDown, Check, CopyDocument } from '@element-plus/icons-vue';
 import { queryKeys } from '@/lib/queryKeys';
 import { formatBytes, formatDateTime } from '@/lib/format';
 import { queryString } from '@/lib/links';
@@ -55,9 +55,10 @@ const agentId = computed(() => {
 });
 
 const {
-  turns, sessionId, userId, sending, loadingHistory, error: chatError, lastTurn,
+  turns, sessionId, userId, sending, loadingHistory, loadingEarlier, hasMoreHistory,
+  error: chatError, lastTurn,
   pendingConfirmation, externalApprovalPending,
-  send, confirm, approveAsAdministrator, stop, reset, openSession,
+  send, confirm, approveAsAdministrator, stop, reset, openSession, loadEarlier,
   refreshPendingConfirmation, applyExternalApproval,
 } = useChat(() => agentId.value);
 
@@ -67,6 +68,7 @@ const preparingAttachments = ref(false);
 const attachmentError = ref('');
 const artifactBusy = ref<Record<string, boolean>>({});
 const artifactError = ref<Record<string, string>>({});
+const artifactUiVersion = ref(0);
 const scroller = ref<HTMLElement | null>(null);
 const copyFeedback = ref<{ id: string; ok: boolean } | null>(null);
 let copyFeedbackTimer = 0;
@@ -213,6 +215,7 @@ async function saveArtifact(artifact: ChatArtifact): Promise<void> {
   if (artifactBusy.value[artifact.artifactId]) return;
   artifactBusy.value[artifact.artifactId] = true;
   artifactError.value[artifact.artifactId] = '';
+  artifactUiVersion.value += 1;
   try {
     await downloadChatArtifact(artifact);
   } catch (cause) {
@@ -220,6 +223,7 @@ async function saveArtifact(artifact: ChatArtifact): Promise<void> {
       cause instanceof Error ? cause.message : '文件下载失败';
   } finally {
     artifactBusy.value[artifact.artifactId] = false;
+    artifactUiVersion.value += 1;
   }
 }
 
@@ -369,8 +373,9 @@ watch(sessionId, (value) => {
  * scrollTop 常常差 1~2px，阈值太小会让跟随忽开忽关。
  */
 const stickToBottom = ref(true);
+const showJumpToBottom = computed(() => hasThread.value && !stickToBottom.value);
 const STICK_THRESHOLD = 80;
-let scrollFrame = 0;
+let scrollFollowTimer: ReturnType<typeof setTimeout> | null = null;
 
 function onStreamScroll(): void {
   const el = scroller.value;
@@ -390,34 +395,33 @@ watch(pendingConfirmation, (value) => {
   void nextTick(followBottom);
 });
 
-/** 用户主动发送时调用：意图明确，直接恢复跟随并贴底。 */
-function followBottom(): void {
+/** 用户主动发送或点击回到底部：意图明确，直接恢复跟随。 */
+function followBottom(smooth = false): void {
   stickToBottom.value = true;
   const el = scroller.value;
-  if (el) el.scrollTop = el.scrollHeight;
-}
-
-function nextFrame(callback: () => void): number {
-  if (typeof requestAnimationFrame === 'function') return requestAnimationFrame(callback);
-  // jsdom 等没有 rAF 的环境退化成定时器；行为一致，只是不保证与绘制同帧。
-  return window.setTimeout(callback, 16);
+  if (!el) return;
+  const top = el.scrollHeight;
+  const reduceMotion = typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (smooth && !reduceMotion && typeof el.scrollTo === 'function') {
+    el.scrollTo({ top, behavior: 'smooth' });
+  } else {
+    el.scrollTop = top;
+  }
 }
 
 /*
- * 流式期间每个 delta 都会调用它，但真正的滚动合并到一帧一次。
- *
- * 不合并的话，SSE 一秒几十帧就是几十次「读 scrollHeight + 写 scrollTop」，
- * 而读 scrollHeight 会强制浏览器把整条长会话重新排版一遍 —— 这是历史越长、
- * 生成时越容易掉帧的直接原因。
+ * 流式文本已经按固定节奏合并，滚动跟随也保持在较低的刷新频率，
+ * 避免每一项都读取 scrollHeight 触发整页排版。
  */
 function scheduleFollowBottom(): void {
-  if (scrollFrame) return;
-  scrollFrame = nextFrame(() => {
-    scrollFrame = 0;
+  if (scrollFollowTimer !== null) return;
+  scrollFollowTimer = setTimeout(() => {
+    scrollFollowTimer = null;
     if (!stickToBottom.value) return;
     const el = scroller.value;
     if (el) el.scrollTop = el.scrollHeight;
-  });
+  }, 50);
 }
 
 /*
@@ -445,6 +449,31 @@ watch(agentId, () => {
   // 两个 agent 的消息条数/长度可能刚好相同，长度 watcher 不一定会触发，这里补一次。
   void nextTick(scheduleFollowBottom);
 });
+
+watch([sessionId, loadingHistory], ([session, loading], [previousSession, previousLoading]) => {
+  if (session === previousSession && !(previousLoading && !loading)) return;
+  stickToBottom.value = true;
+  void nextTick(() => {
+    followBottom();
+    scheduleFollowBottom();
+  });
+});
+
+function jumpToLatest(): void {
+  followBottom(true);
+}
+
+async function loadEarlierMessages(): Promise<void> {
+  const el = scroller.value;
+  const previousHeight = el?.scrollHeight ?? 0;
+  const previousTop = el?.scrollTop ?? 0;
+  stickToBottom.value = false;
+  await loadEarlier();
+  await nextTick();
+  if (el && !stickToBottom.value) {
+    el.scrollTop = Math.max(0, el.scrollHeight - previousHeight + previousTop);
+  }
+}
 
 async function pollApprovalState(): Promise<void> {
   if (approvalPollInFlight) return;
@@ -510,10 +539,9 @@ onBeforeUnmount(() => {
   stopApprovalSubscription?.();
   stopApprovalSubscription = null;
   window.removeEventListener('md-console:refresh', refreshConversationFromServer);
-  if (scrollFrame) {
-    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(scrollFrame);
-    else clearTimeout(scrollFrame);
-    scrollFrame = 0;
+  if (scrollFollowTimer !== null) {
+    clearTimeout(scrollFollowTimer);
+    scrollFollowTimer = null;
   }
   if (copyFeedbackTimer) {
     window.clearTimeout(copyFeedbackTimer);
@@ -613,6 +641,9 @@ function newConversation(): void {
 async function openHistoricalSession(targetUserId: string, targetSessionId: string): Promise<void> {
   stickToBottom.value = true;
   await openSession(targetUserId, targetSessionId);
+  await nextTick();
+  followBottom();
+  scheduleFollowBottom();
 }
 /*
  * 从审批中心点「返回原对话」时会带上 userId / sessionId。打开对应会话后立即
@@ -662,6 +693,19 @@ function idleHint(turn: ChatTurn): string {
 /** 执行链路入口优先指向审批后的继续执行 run，能直接看到批准之后发生了什么。 */
 function executionRunId(turn: ChatTurn): string {
   return turn.continuationRunId || turn.runId;
+}
+
+function railPrompt(turn: ChatTurn): string {
+  const text = turn.text.replace(/\s+/g, ' ').trim();
+  return text || '图片或附件消息';
+}
+
+function scrollTurnIntoView(turnId: string): void {
+  const target = document.getElementById(`msg-${turnId}`);
+  if (!target) return;
+  const reduceMotion = typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  target.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' });
 }
 </script>
 
@@ -762,15 +806,66 @@ function executionRunId(turn: ChatTurn): string {
 
       <!-- 形态二：说过话之后 —— 中部消息、底部输入 -->
       <template v-else>
-        <div ref="scroller" class="stream" @scroll.passive="onStreamScroll">
-          <div class="thread">
+        <div class="stream-wrap">
+          <div ref="scroller" class="stream" @scroll.passive="onStreamScroll">
+            <div class="thread" :class="{ 'thread--empty': turns.length === 0 }">
             <!--
               进了一个会话、但里面没有可回放的消息（见 historyEmpty 的注释）。
               加载中单独一句，因为"正在读"和"读出来是空的"对用户的含义完全不同。
             -->
             <p v-if="loadingHistory" class="hist">正在读取这条会话的上下文…</p>
             <p v-else-if="historyEmpty" class="hist">这条会话暂无历史消息。</p>
-            <div v-for="turn in turns" :key="turn.id" class="msg" :class="turn.role">
+            <div
+              v-if="!loadingHistory && loadingEarlier"
+              class="history-more history-more--loading"
+              role="status"
+            >
+              正在加载更早消息…
+            </div>
+            <button
+              v-else-if="!loadingHistory && hasMoreHistory"
+              type="button"
+              class="history-more"
+              @click="loadEarlierMessages"
+            >
+              加载更早消息
+            </button>
+            <div
+              v-for="(turn, index) in turns"
+              :id="`msg-${turn.id}`"
+              :key="turn.id"
+              v-memo="[
+                turn.text,
+                turn.thinking,
+                turn.thinkingOpen,
+                turn.activity,
+                turn.status,
+                turn.error,
+                turn.notice,
+                turn.runId,
+                turn.continuationRunId,
+                turn.confirmation,
+                turn.artifacts,
+                turn.attachments,
+                copyFeedback,
+                artifactBusy,
+                artifactError,
+                artifactUiVersion,
+                turns.length,
+              ]"
+              class="msg"
+              :class="turn.role"
+            >
+              <button
+                v-if="turn.role === 'user'"
+                type="button"
+                class="turn-rail"
+                :aria-label="`定位到提问：${railPrompt(turn)}`"
+                @click="scrollTurnIntoView(turn.id)"
+              >
+                <span class="turn-rail__line" aria-hidden="true" />
+                <span class="turn-rail__tip" role="tooltip">{{ railPrompt(turn) }}</span>
+              </button>
               <div class="msg__wrap">
                 <div class="bub">
                 <!--
@@ -793,7 +888,7 @@ function executionRunId(turn: ChatTurn): string {
                     <span class="think__caret" />
                     思考过程
                   </button>
-                  <p v-show="turn.thinkingOpen" class="think__bd">{{ turn.thinking }}</p>
+                  <p v-if="turn.thinkingOpen" class="think__bd">{{ turn.thinking }}</p>
                 </div>
 
                 <div v-if="turn.attachments?.length" class="bub__attachments">
@@ -821,15 +916,16 @@ function executionRunId(turn: ChatTurn): string {
                 </div>
 
                 <!--
-                  agent 的回答按 Markdown 渲染（见 features/chat/markdown.ts）。
+                  agent 的最终回答按 Markdown 渲染；流式阶段先显示轻量纯文本，
+                  避免每个增量都重新解析整段内容。
                   用户那条保持纯文本：他打什么就该看到什么，不该由渲染器替他解释星号和井号。
-                  流式期间也照常渲染（markdown-it 对半截文本不抛异常），
                   光标由 CSS 挂在最后一个块级元素上，见 .bub__md--streaming。
                 -->
                 <ChatMarkdown
                   v-if="turn.text && turn.role === 'assistant'"
                   :text="turn.text"
                   :streaming="turn.status === 'streaming'"
+                  :defer="index < turns.length - 8"
                 />
                 <p v-else-if="turn.text" class="bub__text">{{ turn.text }}</p>
 
@@ -903,7 +999,18 @@ function executionRunId(turn: ChatTurn): string {
                 </div>
               </div>
             </div>
+            </div>
           </div>
+          <button
+            v-if="showJumpToBottom"
+            type="button"
+            class="jump-latest"
+            aria-label="回到最新消息"
+            title="回到最新消息"
+            @click="jumpToLatest"
+          >
+            <el-icon aria-hidden="true"><ArrowDown /></el-icon>
+          </button>
         </div>
 
         <footer class="foot">
@@ -1335,6 +1442,12 @@ function executionRunId(turn: ChatTurn): string {
 }
 
 /* ---------- 形态二：消息 + 贴底输入 ---------- */
+.stream-wrap {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
 .stream {
   flex: 1;
   min-height: 0;
@@ -1342,11 +1455,86 @@ function executionRunId(turn: ChatTurn): string {
   padding: var(--s6) var(--s6) var(--s5);
 }
 .thread {
+  position: relative;
   max-width: 820px;
   margin: 0 auto;
 }
+.thread::before {
+  content: '';
+  position: absolute;
+  top: 15px;
+  bottom: 15px;
+  left: 14px;
+  width: 1px;
+  background: var(--bd-soft);
+  pointer-events: none;
+}
+.thread--empty::before {
+  display: none;
+}
+.history-more {
+  display: block;
+  margin: 0 auto var(--s4);
+  padding: 5px 12px;
+  color: var(--t2);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+  background: var(--panel-soft);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease),
+    background-color var(--dur) var(--ease);
+}
+.history-more:hover {
+  color: var(--pri-ink);
+  background: var(--pri-soft);
+  border-color: var(--pri-line);
+}
+.history-more:focus-visible {
+  outline: 2px solid var(--pri-line);
+  outline-offset: 2px;
+}
+.history-more--loading {
+  cursor: default;
+}
+.jump-latest {
+  position: absolute;
+  right: var(--s5);
+  bottom: var(--s4);
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  color: var(--t2);
+  background: var(--panel);
+  border: 1px solid var(--bd-strong);
+  border-radius: 999px;
+  box-shadow: var(--sh-float);
+  cursor: pointer;
+  transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease),
+    background-color var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+.jump-latest:hover {
+  color: var(--pri-ink);
+  background: var(--pri-soft);
+  border-color: var(--pri-line);
+  transform: translateY(-1px);
+}
+.jump-latest:active {
+  transform: none;
+}
+.jump-latest:focus-visible {
+  outline: 2px solid var(--pri-line);
+  outline-offset: 2px;
+}
 .msg {
+  position: relative;
   display: flex;
+  padding-left: 28px;
   margin-bottom: var(--s5);
   /*
    * 长会话的 DOM 很容易到几千个节点。让浏览器跳过视口外消息的布局与绘制，
@@ -1356,8 +1544,72 @@ function executionRunId(turn: ChatTurn): string {
   content-visibility: auto;
   contain-intrinsic-size: auto 120px;
 }
+.turn-rail {
+  position: absolute;
+  top: 3px;
+  left: 2px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--bd-strong);
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-xs);
+  cursor: pointer;
+}
+.turn-rail__line {
+  display: block;
+  width: 12px;
+  height: 2px;
+  background: currentColor;
+  border-radius: 999px;
+  transition: width var(--dur) var(--ease), background-color var(--dur) var(--ease);
+}
+.turn-rail:hover,
+.turn-rail:focus-visible {
+  color: var(--pri);
+}
+.turn-rail:hover .turn-rail__line,
+.turn-rail:focus-visible .turn-rail__line {
+  width: 18px;
+}
+.turn-rail:focus-visible {
+  outline: 2px solid var(--pri-line);
+  outline-offset: 2px;
+}
+.turn-rail__tip {
+  position: absolute;
+  top: 0;
+  left: 26px;
+  width: max-content;
+  max-width: min(320px, 58vw);
+  padding: 8px 10px;
+  visibility: hidden;
+  color: var(--t1);
+  font-size: 12.5px;
+  line-height: 1.6;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  background: var(--panel);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-sm);
+  box-shadow: var(--sh-pop);
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease);
+}
+.turn-rail:hover .turn-rail__tip,
+.turn-rail:focus-visible .turn-rail__tip {
+  visibility: visible;
+  opacity: 1;
+}
 .msg.user {
   justify-content: flex-end;
+  content-visibility: visible;
 }
 .msg.assistant {
   justify-content: flex-start;
@@ -1593,6 +1845,17 @@ function executionRunId(turn: ChatTurn): string {
   line-height: 1.75;
   overflow-wrap: anywhere;
 }
+.bub__md--plain {
+  white-space: pre-wrap;
+}
+.bub__md--deferred {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--t3);
+  white-space: pre-wrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
 .bub__md :deep(p) {
   margin: 0 0 10px;
 }
@@ -1698,6 +1961,7 @@ function executionRunId(turn: ChatTurn): string {
  * 用直接子元素选择器（> :last-child）而不是 :last-child：后者会把最后一个段落里的
  * 行内元素（比如结尾的 <strong>）也选中，于是页面上出现两个光标。
  */
+.bub__md--plain.bub__md--streaming::after,
 .bub__md--streaming :deep(> :last-child)::after {
   content: '';
   display: inline-block;
@@ -1846,5 +2110,27 @@ function executionRunId(turn: ChatTurn): string {
   margin: var(--s2) auto 0;
   color: var(--red);
   font-size: 13px;
+}
+@media (pointer: coarse) {
+  .jump-latest {
+    width: 44px;
+    height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .jump-latest,
+  .turn-rail__line,
+  .turn-rail__tip,
+  .history-more {
+    transition: none;
+  }
+  .jump-latest:hover {
+    transform: none;
+  }
+  .bub__md--streaming :deep(> :last-child)::after,
+  .bub__md--plain.bub__md--streaming::after,
+  .bub__dot {
+    animation: none;
+  }
 }
 </style>

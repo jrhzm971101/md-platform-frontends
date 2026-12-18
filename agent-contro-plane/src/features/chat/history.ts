@@ -26,9 +26,26 @@
  * 缓存只在模块里活一次会话，刷新页面即失效；表结构变了需要重进页面，这点写在
  * {@link resolveStateTable} 上。
  */
+import { shallowReactive } from 'vue';
 import { fetchStateMessages, fetchStateTables, type StateMessage } from '@/api/state';
 import { fetchChatArtifacts } from './api';
 import type { ChatArtifact, ChatTurn } from './model';
+
+export const CHAT_HISTORY_PAGE_SIZE = 40;
+
+export interface ConversationPageOptions {
+  limit?: number;
+  offset?: number;
+  beforeMessageId?: string;
+  idOffset?: number;
+}
+
+export interface ConversationPage {
+  turns: ChatTurn[];
+  hasMore: boolean;
+  oldestMessageId: string | null;
+  messageCount: number;
+}
 
 /** 一个 agent 的状态表名 → 表名（null 表示它没有状态表）。 */
 let tableByAgent: Map<string, string> | null = null;
@@ -72,15 +89,41 @@ export async function loadConversation(
   userId: string,
   sessionId: string,
 ): Promise<ChatTurn[]> {
-  if (!agentId || !userId || !sessionId) return [];
+  const page = await loadConversationPage(agentId, userId, sessionId);
+  return page.turns;
+}
+
+export async function loadConversationPage(
+  agentId: string,
+  userId: string,
+  sessionId: string,
+  options: ConversationPageOptions = {},
+): Promise<ConversationPage> {
+  if (!agentId || !userId || !sessionId) {
+    return { turns: [], hasMore: false, oldestMessageId: null, messageCount: 0 };
+  }
   const table = await resolveStateTable(agentId);
-  if (!table) return [];
+  if (!table) {
+    return { turns: [], hasMore: false, oldestMessageId: null, messageCount: 0 };
+  }
+  const offset = Math.max(0, options.offset ?? 0);
   const [messages, artifacts] = await Promise.all([
-    fetchStateMessages(table, `${userId}:${sessionId}`),
+    fetchStateMessages(
+      table,
+      `${userId}:${sessionId}`,
+      options.limit,
+      offset > 0 ? offset : undefined,
+      options.beforeMessageId || undefined,
+    ),
     // 文件查询失败不应让整段文字历史消失；文字仍可恢复，下一轮对话仍可继续。
     fetchChatArtifacts(agentId, sessionId).catch(() => []),
   ]);
-  return toChatTurns(messages, artifacts);
+  return {
+    turns: toChatTurns(messages, artifacts, options.idOffset ?? offset),
+    hasMore: options.limit !== undefined && messages.length >= options.limit,
+    oldestMessageId: messages[0]?.messageId ?? null,
+    messageCount: messages.length,
+  };
 }
 
 /**
@@ -102,13 +145,14 @@ export async function loadConversation(
 export function toChatTurns(
   messages: StateMessage[],
   artifacts: ChatArtifact[] = [],
+  idOffset = 0,
 ): ChatTurn[] {
   const turns: ChatTurn[] = [];
   for (const message of messages) {
     const role = (message.role || '').toUpperCase();
     if (role === 'USER') {
       turns.push({
-        id: `h-${turns.length}`,
+        id: `h-${idOffset + turns.length}`,
         role: 'user',
         text: message.text,
         // 用户那条没有思考过程。两个思考字段给"已收起 + 视作已被动过"，
@@ -129,7 +173,7 @@ export function toChatTurns(
     // 它带的信息已经在工具名里，而下一条 assistant 消息会连着正文一起出现。
     if (!message.text && !message.thinking && message.tools.length === 0) continue;
     turns.push({
-      id: `h-${turns.length}`,
+      id: `h-${idOffset + turns.length}`,
       role: 'assistant',
       text: message.text,
       thinking: message.thinking,
@@ -163,7 +207,7 @@ export function toChatTurns(
       }
     }
   }
-  return turns;
+  return turns.map((turn) => shallowReactive(turn));
 }
 
 /** 工具名清单 → 一行提示。超过三个只报个数，否则这一行会比正文还长。 */

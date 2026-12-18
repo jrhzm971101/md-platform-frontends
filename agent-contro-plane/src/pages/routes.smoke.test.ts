@@ -4150,14 +4150,67 @@ describe('对话页左侧的最近会话', () => {
       expect(thread).toContain('帮我看下昨天日报');
       expect(thread).toContain('任务列表');
       expect(thread).toContain('昨天的日报已经生成。');
+      expect(lastStateMessagesRequest()).toContain('limit=40');
+
+      const rails = wrapper.findAll('.turn-rail');
+      expect(rails).toHaveLength(1);
+      expect(rails[0].find('.turn-rail__tip').text()).toContain('帮我看下昨天日报');
 
       /* 工具调用留了一行提示，而思考默认是收起的（长会话全展开能滚出好几屏） */
       expect(thread).toContain('调用过 taskList');
       const think = wrapper.find('.think');
       expect(think.exists()).toBe(true);
       expect(think.find('.think__hd').attributes('aria-expanded')).toBe('false');
+      expect(think.find('.think__bd').exists()).toBe(false);
+      await think.find('.think__hd').trigger('click');
+      expect(wrapper.find('.think__bd').text()).toContain('先确认有没有可用的任务模板');
     } finally {
       wrapper.unmount();
+    }
+  });
+
+  it('向上翻看历史时出现回到底部按钮，点击后回到最新消息', async () => {
+    const wrapper = await mountRoute('/chat/test_agent');
+    try {
+      await wrapper.findAll('.rail .sc')[0].trigger('click');
+      await settle();
+
+      const stream = wrapper.find('.stream').element as HTMLElement;
+      Object.defineProperty(stream, 'scrollHeight', { configurable: true, value: 1200 });
+      Object.defineProperty(stream, 'clientHeight', { configurable: true, value: 400 });
+      stream.scrollTop = 100;
+      await wrapper.find('.stream').trigger('scroll');
+      await settle();
+
+      const jump = wrapper.find('.jump-latest');
+      expect(jump.exists()).toBe(true);
+      expect(jump.attributes('aria-label')).toBe('回到最新消息');
+
+      await jump.trigger('click');
+      expect(stream.scrollTop).toBe(1200);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('打开历史会话后默认定位到最近一条对话', async () => {
+    const scrollHeight = vi
+      .spyOn(HTMLElement.prototype, 'scrollHeight', 'get')
+      .mockReturnValue(1600);
+    const clientHeight = vi
+      .spyOn(HTMLElement.prototype, 'clientHeight', 'get')
+      .mockReturnValue(500);
+    const wrapper = await mountRoute('/chat/test_agent');
+    try {
+      await wrapper.findAll('.rail .sc')[0].trigger('click');
+      await settle();
+
+      const stream = wrapper.find('.stream').element as HTMLElement;
+      expect(stream.scrollTop).toBe(1600);
+    } finally {
+      wrapper.unmount();
+      scrollHeight.mockRestore();
+      clientHeight.mockRestore();
     }
   });
 

@@ -43,4 +43,19 @@ describe('ChatMarkdown 的解析缓存', () => {
     expect(renderMarkdown).toHaveBeenCalledTimes(2);
     expect(wrapper.find('.bub__md').html()).toContain('第二段回答');
   });
+
+  it('流式期间显示轻量文本，回答结束后只解析一次完整 Markdown', async () => {
+    const wrapper = mount(ChatMarkdown, {
+      props: { text: '正在生成 **长回答**', streaming: true },
+    });
+
+    expect(renderMarkdown).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('正在生成');
+
+    await wrapper.setProps({ text: '正在生成 **长回答**，已完成', streaming: true });
+    expect(renderMarkdown).not.toHaveBeenCalled();
+
+    await wrapper.setProps({ streaming: false });
+    expect(renderMarkdown).toHaveBeenCalledTimes(1);
+  });
 });

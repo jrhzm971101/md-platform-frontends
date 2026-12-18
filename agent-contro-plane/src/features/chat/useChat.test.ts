@@ -148,13 +148,41 @@ vi.mock('./api', () => ({
  */
 const historyHarness = vi.hoisted(() => ({
   load: null as null | ((agentId: string, userId: string, sessionId: string) => Promise<ChatTurn[]>),
+  page: null as null | ((
+    agentId: string,
+    userId: string,
+    sessionId: string,
+    options: Record<string, unknown>,
+  ) => Promise<{
+    turns: ChatTurn[];
+    hasMore: boolean;
+    oldestMessageId: string | null;
+    messageCount: number;
+  }>),
   calls: [] as Array<[string, string, string]>,
 }));
 
 vi.mock('./history', () => ({
+  CHAT_HISTORY_PAGE_SIZE: 40,
   loadConversation: (agentId: string, userId: string, sessionId: string) => {
     historyHarness.calls.push([agentId, userId, sessionId]);
     return historyHarness.load!(agentId, userId, sessionId);
+  },
+  loadConversationPage: async (
+    agentId: string,
+    userId: string,
+    sessionId: string,
+    options: Record<string, unknown>,
+  ) => {
+    historyHarness.calls.push([agentId, userId, sessionId]);
+    if (historyHarness.page) return historyHarness.page(agentId, userId, sessionId, options);
+    const turns = await historyHarness.load!(agentId, userId, sessionId);
+    return {
+      turns,
+      hasMore: false,
+      oldestMessageId: null,
+      messageCount: turns.length,
+    };
   },
 }));
 const sessionHarness = vi.hoisted(() => ({
@@ -200,6 +228,9 @@ async function startTurn(agentId: string) {
 /** 喂一帧并等 Vue 把响应式更新刷完。 */
 async function feed(f: ChatFrame): Promise<void> {
   harness.emit?.(f);
+  if (f.type === 'delta' || f.type === 'thinking') {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+  }
   await nextTick();
 }
 
@@ -220,6 +251,21 @@ describe('useChat 帧落地', () => {
     } finally {
       localStorage.removeItem('md.user');
     }
+  });
+
+  it('连续正文增量合并后再落成响应式更新', async () => {
+    const { chat, pending } = await startTurn(newAgent());
+    harness.emit?.(frame('run', { sessionId: 's', userId: 'console', runId: 'r' }));
+    harness.emit?.(frame('delta', { text: '第一段' }));
+    harness.emit?.(frame('delta', { text: '第二段' }));
+
+    expect(reply(chat).text).toBe('');
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(reply(chat).text).toBe('第一段第二段');
+
+    harness.emit?.(frame('done', { status: 'DONE' }));
+    harness.hold?.();
+    await pending;
   });
 
   it('run 帧回填会话键、生效用户与 runId', async () => {
@@ -600,6 +646,7 @@ describe('useChat 打开历史会话', () => {
   beforeEach(() => {
     historyHarness.calls.length = 0;
     historyHarness.load = null;
+    historyHarness.page = null;
   });
 
   it('会话键与生效用户换成这条会话的，并把历史铺上来', async () => {
@@ -674,5 +721,42 @@ describe('useChat 打开历史会话', () => {
 
     expect(historyHarness.calls).toEqual([]);
     expect(chat.sessionId.value).toBe('');
+  });
+
+  it('按游标加载更早消息，并保持新旧顺序', async () => {
+    const agent = newAgent();
+    const requests: Array<Record<string, unknown>> = [];
+    historyHarness.page = async (_agentId, _userId, _sessionId, options) => {
+      requests.push(options);
+      if (!options.beforeMessageId) {
+        return {
+          turns: [histTurn('h-40', 'user', '最近一条')],
+          hasMore: true,
+          oldestMessageId: 'm40',
+          messageCount: 40,
+        };
+      }
+      return {
+        turns: [histTurn('h-0', 'user', '更早一条')],
+        hasMore: false,
+        oldestMessageId: 'm1',
+        messageCount: 20,
+      };
+    };
+    const chat = useChat(() => agent);
+
+    await chat.openSession('u1', 's1');
+    expect(chat.hasMoreHistory.value).toBe(true);
+    await chat.loadEarlier();
+
+    expect(requests[1]).toMatchObject({
+      limit: 40,
+      offset: 40,
+      beforeMessageId: 'm40',
+      idOffset: 40,
+    });
+    expect(chat.turns.value.map((turn) => turn.text)).toEqual(['更早一条', '最近一条']);
+    expect(chat.hasMoreHistory.value).toBe(false);
+    expect(chat.loadingEarlier.value).toBe(false);
   });
 });

@@ -13,7 +13,7 @@ import { computed, reactive, watch } from 'vue';
 import { cancelChatRun, fetchRunExecution, parseChatArtifact, streamChat, streamConfirm } from './api';
 import { fetchSessionDetail } from '@/api/sessions';
 import type { ToolApprovalResolvedEvent } from './approvalSync';
-import { loadConversation } from './history';
+import { CHAT_HISTORY_PAGE_SIZE, loadConversationPage } from './history';
 import { CONSOLE_USER_ID } from './model';
 import { platformGovernanceApi } from '@/api/platformGovernance';
 import { isToolApprover, readCurrentUsername } from '@/lib/auth';
@@ -52,13 +52,26 @@ interface Conversation {
    * 页面就只能对着一件正在加载的事说"正在回答"。
    */
   loadingHistory: boolean;
+  loadingEarlier: boolean;
+  hasMoreHistory: boolean;
+  historyOffset: number;
+  oldestHistoryMessageId: string;
   /** 页面级错误：请求根本没发出去、agent 不存在…… 这类错不属于某一条消息。 */
   error: string;
 }
 
 /** agentId 还没确定时（列表正在加载）的兜底对象，只读不可写。 */
 const EMPTY: Conversation = {
-  sessionId: '', userId: '', turns: [], sending: false, loadingHistory: false, error: '',
+  sessionId: '',
+  userId: '',
+  turns: [],
+  sending: false,
+  loadingHistory: false,
+  loadingEarlier: false,
+  hasMoreHistory: false,
+  historyOffset: 0,
+  oldestHistoryMessageId: '',
+  error: '',
 };
 
 /*
@@ -70,7 +83,16 @@ const store = reactive<Record<string, Conversation>>({});
 function ensure(agentId: string): void {
   if (agentId && !store[agentId]) {
     store[agentId] = {
-      sessionId: '', userId: '', turns: [], sending: false, loadingHistory: false, error: '',
+      sessionId: '',
+      userId: '',
+      turns: [],
+      sending: false,
+      loadingHistory: false,
+      loadingEarlier: false,
+      hasMoreHistory: false,
+      historyOffset: 0,
+      oldestHistoryMessageId: '',
+      error: '',
     };
   }
 }
@@ -114,6 +136,8 @@ export function useChat(agentId: () => string) {
   const userId = computed(() => conversation.value.userId);
   const sending = computed(() => conversation.value.sending);
   const loadingHistory = computed(() => conversation.value.loadingHistory);
+  const loadingEarlier = computed(() => conversation.value.loadingEarlier);
+  const hasMoreHistory = computed(() => conversation.value.hasMoreHistory);
   const error = computed(() => conversation.value.error);
   /** 最后一条消息 —— 页面靠它决定要不要跟着滚动到底。 */
   const lastTurn = computed<ChatTurn | undefined>(() => turns.value[turns.value.length - 1]);
@@ -262,6 +286,62 @@ export function useChat(agentId: () => string) {
     if (!turn.thinkingTouched) turn.thinkingOpen = false;
   }
 
+  /** 把高频 token 帧合并到固定刷新节奏，避免每个 SSE 帧都触发整页响应式更新。 */
+  function createFrameSink(
+    target: Conversation,
+    turn: ChatTurn,
+    preserveRunId = false,
+  ) {
+    const STREAM_UI_FLUSH_MS = 50;
+    const pending: ChatFrame[] = [];
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    function flush(): void {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (pending.length === 0) return;
+      const frames = pending.splice(0, pending.length);
+      for (const item of frames) applyFrame(target, turn, item, preserveRunId);
+    }
+
+    function schedule(): void {
+      if (timer !== null) return;
+      timer = setTimeout(() => {
+        timer = null;
+        flush();
+      }, STREAM_UI_FLUSH_MS);
+    }
+
+    function enqueue(type: 'delta' | 'thinking', chunk: string): void {
+      if (!chunk) return;
+      const last = pending[pending.length - 1];
+      if (last?.type === type) {
+        last.data.text = `${text(last.data.text)}${chunk}`;
+      } else {
+        pending.push({ type, data: { text: chunk } });
+      }
+      schedule();
+    }
+
+    return {
+      consume(frame: ChatFrame): void {
+        if (frame.type === 'delta' || frame.type === 'thinking') {
+          enqueue(frame.type, text(frame.data.text));
+          return;
+        }
+        flush();
+        applyFrame(target, turn, frame, preserveRunId);
+      },
+      flush,
+      dispose(): void {
+        if (timer !== null) clearTimeout(timer);
+        timer = null;
+      },
+    };
+  }
+
   /** 发一轮。空文本与「这个 agent 上一条还没答完」都被静默忽略 —— 双击发送不该发出两条。 */
   async function send(rawText: string, attachments: ChatAttachment[] = []): Promise<void> {
     const agent = agentId();
@@ -294,10 +374,12 @@ export function useChat(agentId: () => string) {
     target.sending = true;
     const controller = new AbortController();
     controllers.set(agent, controller);
+    const frames = createFrameSink(target, reply);
     try {
       // 登录用户名决定会话记忆分区；服务端安全开启时仍会以 JWT 覆盖客户端值。
       await streamChat(agent, content, attachments, target.sessionId, readCurrentUsername(),
-              (frame) => applyFrame(target, reply, frame), controller.signal);
+              frames.consume, controller.signal);
+      frames.flush();
       // 后端正常收口一定会发 done；这里兜的是「流被中间层掐断」的情况
       // （代理超时、后端重启），不兜的话气泡会永远停在生成中。
       if (reply.status === 'streaming') reply.status = 'done';
@@ -306,10 +388,12 @@ export function useChat(agentId: () => string) {
         // 用户自己按的停止，不是故障：已收到的内容留在页面上
         settleAbort(reply);
       } else {
+        frames.flush();
         reply.status = 'error';
         reply.error = describe(cause);
       }
     } finally {
+      frames.dispose();
       // 只有句柄还是自己时才收口：停止后用户可能已经立刻发出下一轮，
       // 旧请求的 finally 不能把新请求的 sending 状态清掉。
       if (controllers.get(agent) === controller) {
@@ -352,6 +436,7 @@ export function useChat(agentId: () => string) {
     const controller = new AbortController();
     controllers.set(agent, controller);
     let handedOff = false;
+    const frames = createFrameSink(target, reply!, true);
     try {
       await streamConfirm(
         agent,
@@ -359,9 +444,10 @@ export function useChat(agentId: () => string) {
         target.sessionId,
         target.userId || readCurrentUsername(),
         decisions,
-        (frame) => applyFrame(target, reply!, frame, true),
+        frames.consume,
         controller.signal,
       );
+      frames.flush();
       if (reply.status === 'streaming') reply.status = 'done';
       approvalBaselines.delete(confirmation.confirmationId);
     } catch (cause) {
@@ -379,11 +465,13 @@ export function useChat(agentId: () => string) {
         handedOff = true;
         void refreshPendingConfirmation();
       } else {
+        frames.flush();
         reply.status = 'error';
         reply.error = describe(cause);
         approvalBaselines.delete(confirmation.confirmationId);
       }
     } finally {
+      frames.dispose();
       if (!handedOff) {
         target.sending = false;
         approvalBaselines.delete(confirmation.confirmationId);
@@ -528,6 +616,10 @@ export function useChat(agentId: () => string) {
     target.userId = '';
     target.error = '';
     target.loadingHistory = false;
+    target.loadingEarlier = false;
+    target.hasMoreHistory = false;
+    target.historyOffset = 0;
+    target.oldestHistoryMessageId = '';
   }
 
   /**
@@ -566,10 +658,20 @@ export function useChat(agentId: () => string) {
     target.turns = [];
     target.error = '';
     target.loadingHistory = true;
+    target.loadingEarlier = false;
+    target.hasMoreHistory = false;
+    target.historyOffset = 0;
+    target.oldestHistoryMessageId = '';
     try {
-      const loaded = await loadConversation(agent, targetUserId, targetSessionId);
+      const page = await loadConversationPage(agent, targetUserId, targetSessionId, {
+        limit: CHAT_HISTORY_PAGE_SIZE,
+        idOffset: 0,
+      });
       if (openSeq.get(agent) !== seq) return;
-      target.turns = loaded;
+      target.turns = page.turns;
+      target.hasMoreHistory = page.hasMore;
+      target.historyOffset = page.messageCount;
+      target.oldestHistoryMessageId = page.oldestMessageId ?? '';
     } catch (cause) {
       // 读历史失败不是致命错误：会话键已经切过去了，用户仍然可以直接接着聊。
       // 所以只把原因挂到页面级错误上，不把状态回滚 —— 回滚会让"接着聊"也没了。
@@ -577,6 +679,46 @@ export function useChat(agentId: () => string) {
       target.error = describe(cause);
     } finally {
       if (openSeq.get(agent) === seq) target.loadingHistory = false;
+    }
+  }
+
+  async function loadEarlier(): Promise<void> {
+    const agent = agentId();
+    if (!agent) return;
+    const target = store[agent];
+    if (!target || target.loadingHistory || target.loadingEarlier
+        || !target.hasMoreHistory || !target.sessionId || !target.userId) {
+      return;
+    }
+    const seq = openSeq.get(agent) ?? 0;
+    const session = target.sessionId;
+    target.loadingEarlier = true;
+    try {
+      const page = await loadConversationPage(agent, target.userId, session, {
+        limit: CHAT_HISTORY_PAGE_SIZE,
+        offset: target.historyOffset,
+        beforeMessageId: target.oldestHistoryMessageId || undefined,
+        idOffset: target.historyOffset,
+      });
+      if (store[agent] !== target || openSeq.get(agent) !== seq
+          || target.sessionId !== session) {
+        return;
+      }
+      const known = new Set(target.turns.map((turn) => turn.id));
+      const older = page.turns.filter((turn) => !known.has(turn.id));
+      target.turns = [...older, ...target.turns];
+      target.historyOffset += page.messageCount;
+      if (page.oldestMessageId) target.oldestHistoryMessageId = page.oldestMessageId;
+      target.hasMoreHistory = page.hasMore && older.length > 0;
+    } catch (cause) {
+      if (store[agent] === target && openSeq.get(agent) === seq) {
+        target.error = describe(cause);
+      }
+    } finally {
+      if (store[agent] === target && openSeq.get(agent) === seq
+          && target.sessionId === session) {
+        target.loadingEarlier = false;
+      }
     }
   }
 
@@ -642,9 +784,13 @@ export function useChat(agentId: () => string) {
     }
     try {
       const currentUser = target.userId || readCurrentUsername();
-      const loaded = currentUser && target.sessionId
-        ? await loadConversation(agent, currentUser, target.sessionId)
-        : [];
+      const page = currentUser && target.sessionId
+        ? await loadConversationPage(agent, currentUser, target.sessionId, {
+          limit: CHAT_HISTORY_PAGE_SIZE,
+          idOffset: 0,
+        })
+        : { turns: [], hasMore: false, oldestMessageId: null, messageCount: 0 };
+      const loaded = page.turns;
       if (loaded.length > 0) {
         const lastAssistant = [...loaded].reverse().find((item) => item.role === 'assistant');
         if (lastAssistant) {
@@ -655,6 +801,10 @@ export function useChat(agentId: () => string) {
           lastAssistant.notice = '';
         }
         target.turns = loaded;
+        target.hasMoreHistory = page.hasMore;
+        target.historyOffset = page.messageCount;
+        target.oldestHistoryMessageId = page.oldestMessageId ?? '';
+        target.loadingEarlier = false;
         return;
       }
     } catch {
@@ -823,9 +973,9 @@ export function useChat(agentId: () => string) {
   }
 
   return {
-    turns, sessionId, userId, sending, loadingHistory, error, lastTurn,
+    turns, sessionId, userId, sending, loadingHistory, loadingEarlier, hasMoreHistory, error, lastTurn,
     pendingConfirmation, externalApprovalPending,
-    send, confirm, approveAsAdministrator, stop, reset, openSession,
+    send, confirm, approveAsAdministrator, stop, reset, openSession, loadEarlier,
     refreshPendingConfirmation, applyExternalApproval,
   };
 }

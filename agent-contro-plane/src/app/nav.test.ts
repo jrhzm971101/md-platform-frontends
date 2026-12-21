@@ -28,21 +28,20 @@ describe('侧边导航分组', () => {
     expect(navGroups.map((group) => group.title)).toEqual([
       '',
       '运行状态',
-      '知识库',
-      '质量评测',
       '编排定义',
       '能力资源',
+      '业务',
       '接入',
       '运行产物',
+      '知识库',
+      '质量评测',
       '运营治理',
       '平台管理',
-      '业务',
     ]);
     expect(navGroups[1].items[0].key).toBe('chat');
-    expect(navGroups[2].items.map((item) => item.key)).toEqual([
-      'knowledge-documents',
-      'knowledge-assistant',
-    ]);
+    expect(
+      navGroups.find((group) => group.title === '知识库')?.items.map((item) => item.key),
+    ).toEqual(['knowledge-documents', 'knowledge-assistant']);
     expect(navGroups[0].items.map((item) => item.key)).toEqual(['overview']);
   });
 

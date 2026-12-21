@@ -12,8 +12,10 @@
  *   <li><b>能力资源</b> —— 上面那些定义会引用、但不属于任何单个 agent 的东西；</li>
  *   <li><b>接入</b> —— 外部渠道怎么找到这些 agent（Channels / Gateway）；</li>
  *   <li><b>运行产物</b> —— 它落下、之后只读的东西（工作区 / 状态存储）；</li>
+ *   <li><b>知识库 / 质量评测</b> —— 建立在运行产物之上的扩展能力与质量治理入口，
+ *       不属于日常编排主链路；</li>
  *   <li><b>业务</b> —— 环境。它装的是公司内部的地址与凭据，属于接入方提供的业务数据，
- *       平台自身的功能不依赖它（没有环境也能定义并跑 agent），所以单独一组放最后。</li>
+ *       平台自身的功能不依赖它（没有环境也能定义并跑 agent），因此独立成组并放在接入之前。</li>
  * </ol>
  *
  * <h2>数组里的顺序按使用频率，不按上面那套生命周期顺序</h2>
@@ -58,38 +60,6 @@ export const navGroups: NavGroup[] = [
     ],
   },
   {
-    title: '知识库',
-    /*
-     * 「管理」与「使用」分开：前者面向知识库运营者，会看到上传、同步、删除和内容片段；
-     * 后者面向业务用户，只需要提问和查看可信引用。
-     */
-    items: [
-      {
-        key: 'knowledge-documents',
-        label: '文档管理',
-        path: '/knowledge/documents',
-        permissions: ['agent:use'],
-      },
-      {
-        key: 'knowledge-assistant',
-        label: '知识问答',
-        path: '/knowledge/assistant',
-        permissions: ['agent:use'],
-      },
-    ],
-  },
-  {
-    title: '质量评测',
-    items: [
-      {
-        key: 'evaluations',
-        label: '评测',
-        path: '/evaluations',
-        permissions: ['agent:use'],
-      },
-    ],
-  },
-  {
     title: '编排定义',
     // 模型排在最前：选谁当"脑子"是定义一个 agent 的第一步，其余三项都排在它的下游。
     // 「Agents」放能力型（REACT）：给提示词、挂工具与技能。
@@ -124,6 +94,10 @@ export const navGroups: NavGroup[] = [
     ],
   },
   {
+    title: '业务',
+    items: [{ key: 'environments', label: '环境', path: '/environments' }],
+  },
+  {
     title: '接入',
     items: [
       { key: 'channels', label: '渠道', path: '/channels' },
@@ -141,6 +115,40 @@ export const navGroups: NavGroup[] = [
     items: [
       { key: 'workspace', label: '工作区', path: '/workspace' },
       { key: 'storage', label: '状态存储', path: '/storage' },
+    ],
+  },
+  {
+    title: '知识库',
+    /*
+     * 「管理」与「使用」分开：前者面向知识库运营者，会看到上传、同步、删除和内容片段；
+     * 后者面向业务用户，只需要提问和查看可信引用。
+     * 它属于运行产物之上的扩展能力，因此排在主生命周期链路之后。
+     */
+    items: [
+      {
+        key: 'knowledge-documents',
+        label: '文档管理',
+        path: '/knowledge/documents',
+        permissions: ['agent:use'],
+      },
+      {
+        key: 'knowledge-assistant',
+        label: '知识问答',
+        path: '/knowledge/assistant',
+        permissions: ['agent:use'],
+      },
+    ],
+  },
+  {
+    title: '质量评测',
+    // 评测属于对运行结果与 Agent 表现的治理，与知识库一起后置。
+    items: [
+      {
+        key: 'evaluations',
+        label: '评测',
+        path: '/evaluations',
+        permissions: ['agent:use'],
+      },
     ],
   },
   {
@@ -190,10 +198,6 @@ export const navGroups: NavGroup[] = [
         permissions: ['permission_rule:manage'],
       },
     ],
-  },
-  {
-    title: '业务',
-    items: [{ key: 'environments', label: '环境', path: '/environments' }],
   },
 ];
 

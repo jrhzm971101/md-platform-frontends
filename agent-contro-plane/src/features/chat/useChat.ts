@@ -30,8 +30,8 @@ import type {
   ChatAttachment,
   ChatFrame,
   ChatTurn,
-  HarnessActionStep,
-  HarnessActionTool,
+  ExecutionDetail,
+  ExecutionStep,
   ToolConfirmationDecision,
 } from './model';
 
@@ -65,6 +65,8 @@ interface Conversation {
    */
   loadingHistory: boolean;
   loadingEarlier: boolean;
+  /** 正在执行刷新恢复流程，避免 onMounted 与路由会话恢复并发起两次 attach。 */
+  restoring: boolean;
   hasMoreHistory: boolean;
   historyOffset: number;
   oldestHistoryMessageId: string;
@@ -81,6 +83,7 @@ const EMPTY: Conversation = {
   sending: false,
   loadingHistory: false,
   loadingEarlier: false,
+  restoring: false,
   hasMoreHistory: false,
   historyOffset: 0,
   oldestHistoryMessageId: '',
@@ -103,6 +106,7 @@ function ensure(agentId: string): void {
       sending: false,
       loadingHistory: false,
       loadingEarlier: false,
+      restoring: false,
       hasMoreHistory: false,
       historyOffset: 0,
       oldestHistoryMessageId: '',
@@ -125,6 +129,9 @@ interface PersistedActiveRun {
   sessionId: string;
   userId: string;
   userText: string;
+  turnId: string;
+  /** 创建这一轮时固化的 Agent 模式，避免刷新后 Agent 列表还没回来时错判。 */
+  harness: boolean;
 }
 
 function activeRunKey(agentId: string): string {
@@ -145,6 +152,8 @@ function readPersistedRun(agentId: string): PersistedActiveRun | null {
       sessionId: parsed.sessionId,
       userId: typeof parsed.userId === 'string' ? parsed.userId : '',
       userText: typeof parsed.userText === 'string' ? parsed.userText : '',
+      turnId: typeof parsed.turnId === 'string' ? parsed.turnId : '',
+      harness: parsed.harness === true,
     };
   } catch {
     return null;
@@ -171,117 +180,75 @@ function clearPersistedRun(agentId: string, runId?: string): void {
   }
 }
 
-/*
- * Harness 行动轨迹是实时 SSE 推导出来的公开摘要，后端历史接口只归档最终消息
- * 与工具名，不会带回“决策 / 工具状态 / 阶段结果”。切到别的会话再回来、或
- * 页面重载后，如果只依赖内存里的 turns，行动框就会消失。
- *
- * 这里按 (agent, user, session) 把轨迹存到 localStorage，并以平台稳定的 turnId
- * 关联历史消息。只存本来就允许展示的摘要，不存 thinking、工具入参或原始结果。
- */
-const HARNESS_TRACE_PREFIX = 'md-agent-harness-actions:';
-const HARNESS_TRACE_MAX_TURNS = 80;
+const EXECUTION_CACHE_PREFIX = 'md-agent-execution-steps:';
+const EXECUTION_CACHE_MAX_TURNS = 80;
 
-type StoredHarnessTraces = Record<string, HarnessActionStep[]>;
+interface StoredExecution {
+  steps: ExecutionStep[];
+  elapsedMs?: number;
+}
 
-function harnessTraceKey(agentId: string, userId: string, sessionId: string): string {
-  return `${HARNESS_TRACE_PREFIX}${encodeURIComponent(agentId)}:`
+function executionCacheKey(agentId: string, userId: string, sessionId: string): string {
+  return `${EXECUTION_CACHE_PREFIX}${encodeURIComponent(agentId)}:`
     + `${encodeURIComponent(userId)}:${encodeURIComponent(sessionId)}`;
 }
 
-function cloneStoredSteps(steps: HarnessActionStep[]): HarnessActionStep[] {
-  return steps.map((step) => ({
-    ...step,
-    tools: step.tools.map((tool) => ({ ...tool })),
-  }));
-}
-
-function isStoredHarnessStep(value: unknown): value is HarnessActionStep {
-  if (!value || typeof value !== 'object') return false;
-  const step = value as Partial<HarnessActionStep>;
-  if (typeof step.id !== 'string' || typeof step.decision !== 'string'
-      || !Array.isArray(step.tools)) {
-    return false;
-  }
-  const validStatus = ['running', 'done', 'error', 'cancelled'];
-  if (!validStatus.includes(String(step.status))) return false;
-  return step.tools.every((tool) => (
-    Boolean(tool)
-    && typeof tool === 'object'
-    && typeof tool.callId === 'string'
-    && typeof tool.name === 'string'
-    && (tool.kind === 'tool' || tool.kind === 'subagent')
-    && ['running', 'success', 'error', 'cancelled'].includes(tool.status)
-    && typeof tool.startedAtMs === 'number'
-  ));
-}
-
-function readStoredHarnessTraces(agentId: string, userId: string, sessionId: string): StoredHarnessTraces {
+function readExecutionCache(agentId: string, userId: string, sessionId: string): Record<string, StoredExecution> {
   if (!agentId || !userId || !sessionId) return {};
   try {
-    const raw = window.localStorage.getItem(harnessTraceKey(agentId, userId, sessionId));
+    const raw = window.sessionStorage.getItem(executionCacheKey(agentId, userId, sessionId));
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const result: StoredHarnessTraces = {};
-    for (const [turnId, steps] of Object.entries(parsed as Record<string, unknown>)) {
-      if (!Array.isArray(steps) || !steps.every(isStoredHarnessStep)) continue;
-      if (steps.length > 0) result[turnId] = cloneStoredSteps(steps);
-    }
-    return result;
+    return parsed as Record<string, StoredExecution>;
   } catch {
     return {};
   }
 }
 
-function persistHarnessTrace(target: Conversation, turn: ChatTurn): void {
-  if (!turn.harness || !turn.turnId || !turn.harnessSteps?.length) return;
+function persistExecutionState(target: Conversation, turn: ChatTurn): void {
+  if (!turn.harness || !turn.turnId || !turn.executionSteps?.length) return;
   if (!target.agentId || !target.userId || !target.sessionId) return;
   try {
-    const key = harnessTraceKey(target.agentId, target.userId, target.sessionId);
-    const all = readStoredHarnessTraces(target.agentId, target.userId, target.sessionId);
-    all[turn.turnId] = cloneStoredSteps(turn.harnessSteps);
+    const key = executionCacheKey(target.agentId, target.userId, target.sessionId);
+    const all = readExecutionCache(target.agentId, target.userId, target.sessionId);
+    all[turn.turnId] = {
+      steps: cloneExecutionStateSteps(turn.executionSteps),
+      ...(typeof turn.executionElapsedMs === 'number'
+        ? { elapsedMs: turn.executionElapsedMs } : {}),
+    };
     const ids = Object.keys(all);
-    if (ids.length > HARNESS_TRACE_MAX_TURNS) {
-      ids.sort((left, right) => {
-        const leftAt = Math.max(...all[left].map((step) => step.tools[0]?.startedAtMs ?? 0));
-        const rightAt = Math.max(...all[right].map((step) => step.tools[0]?.startedAtMs ?? 0));
-        return leftAt - rightAt;
-      });
-      for (const turnId of ids.slice(0, ids.length - HARNESS_TRACE_MAX_TURNS)) {
-        delete all[turnId];
-      }
+    for (const old of ids.slice(0, Math.max(0, ids.length - EXECUTION_CACHE_MAX_TURNS))) {
+      delete all[old];
     }
-    window.localStorage.setItem(key, JSON.stringify(all));
+    window.sessionStorage.setItem(key, JSON.stringify(all));
   } catch {
-    // localStorage 不可用、超额或被禁用时，不影响当前页面的实时轨迹。
+    // 缓存失败不影响当前实时过程。
   }
 }
 
-/** 历史回放只带回正文和工具名，把本机保存的公开行动步骤按 turnId 合并回来。 */
-function restoreHarnessTraces(
+function cloneExecutionStateSteps(steps: ExecutionStep[]): ExecutionStep[] {
+  return steps.map((step) => ({
+    ...step,
+    details: step.details.map((detail) => ({ ...detail })),
+  }));
+}
+
+function restoreExecutionStates(
   agentId: string,
   userId: string,
   sessionId: string,
   turns: ChatTurn[],
 ): void {
-  const stored = readStoredHarnessTraces(agentId, userId, sessionId);
-  if (Object.keys(stored).length === 0) return;
+  const stored = readExecutionCache(agentId, userId, sessionId);
   for (const turn of turns) {
     if (turn.role !== 'assistant' || !turn.turnId) continue;
-    const steps = stored[turn.turnId];
-    if (!steps?.length) continue;
+    const cached = stored[turn.turnId];
+    if (!cached || !Array.isArray(cached.steps) || cached.steps.length === 0) continue;
     turn.harness = true;
-    // 兼容旧版本已落入 localStorage 的首轮 thinking 规划：恢复时直接清掉。
-    turn.harnessSteps = cloneStoredSteps(steps).map((step) => {
-      const legacy = step as HarnessActionStep & { decisionKind?: string };
-      if (legacy.decisionKind === 'plan') {
-        legacy.decision = '';
-        delete legacy.decisionKind;
-      }
-      return legacy;
-    });
-    turn.harnessOpen = true;
+    turn.executionSteps = cloneExecutionStateSteps(cached.steps);
+    turn.executionOpen = false;
+    if (typeof cached.elapsedMs === 'number') turn.executionElapsedMs = cached.elapsedMs;
   }
 }
 
@@ -305,6 +272,8 @@ function rememberActiveRun(target: Conversation, turn: ChatTurn): void {
     sessionId: target.sessionId,
     userId: target.userId,
     userText,
+    turnId: turn.turnId ?? '',
+    harness: Boolean(turn.harness),
   });
 }
 
@@ -316,7 +285,7 @@ const openSeq = new Map<string, number>();
 
 /** 自增序号只用于生成消息 key，与后端无关，所以模块级一个计数器就够。 */
 let counter = 0;
-let harnessStepCounter = 0;
+let executionStepCounter = 0;
 
 export interface UseChatOptions {
   /** 当前 agent 是否为 HARNESS；只在实时流中启用公开行动轨迹。 */
@@ -382,7 +351,6 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
   ): void {
     // 用户点击停止后即使浏览器还缓冲着几帧旧 SSE，也不能再往已停止的正文里追加字符。
     if (turn.status === 'cancelled') return;
-    // 模式按这一轮固化：流式期间切去别的 Agent，不能把新页面的模式套到旧回答上。
     const harnessMode = turn.harness ?? harness();
     switch (frame.type) {
       case 'run': {
@@ -402,8 +370,10 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
         }
         const turnId = text(frame.data.turnId);
         if (turnId && !turn.turnId) turn.turnId = turnId;
-        // run 帧通常先于工具帧到达；这里仍补一次，兼容恢复流或乱序回放。
-        if (harnessMode && turn.harnessSteps?.length) persistHarnessTrace(target, turn);
+        if (harnessMode && turn.executionStartedAtMs === undefined) {
+          turn.executionStartedAtMs = typeof frame.data.startedAtMs === 'number'
+            ? frame.data.startedAtMs : Date.now();
+        }
         rememberActiveRun(target, turn);
         break;
       }
@@ -428,55 +398,97 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
       case 'tool': {
         const name = text(frame.data.name);
         if (!name) break;
-        const callId = text(frame.data.callId);
         const kind = text(frame.data.kind);
+        const callId = text(frame.data.callId) || name;
         if (harnessMode) {
           if (frame.data.phase === 'start') {
-            startHarnessTool(turn, callId, name, kind);
+            beginHarnessToolDetail(turn, callId, name, kind);
           } else {
-            finishHarnessTool(turn, callId, text(frame.data.state), name, kind);
+            finishHarnessToolDetail(turn, callId, text(frame.data.state));
           }
-          persistHarnessTrace(target, turn);
+          persistExecutionState(target, turn);
           break;
         }
+        const failed = isFailedState(text(frame.data.state));
         if (kind === 'subagent') {
           if (frame.data.phase === 'start') {
             demoteDraftToProcess(turn);
-            turn.activity = name === 'wait_async_results'
-              ? '等待子 Agent 返回结果…'
-              : name === 'task_output' || name === 'task_list'
-                ? '查看子 Agent 任务…'
-                : '正在调度子 Agent…';
+            turn.activity = subagentActivity(name);
           } else {
             recordProcessNote(
               turn,
-              name === 'wait_async_results'
-                ? '子 Agent 已返回结果'
-                : name === 'task_output' || name === 'task_list'
-                  ? '已查看子 Agent 任务'
-                  : '子 Agent 调度操作已完成',
+              failed
+                ? `${subagentActivity(name)}失败`
+                : name === 'wait_async_results'
+                  ? '子 Agent 已返回结果'
+                  : '子 Agent 任务已完成',
             );
             turn.activity = '';
           }
           break;
         }
         if (frame.data.phase === 'start') {
-          // 工具前的模型文字只是一段过程说明，不能继续留在“最终答案”位置。
           demoteDraftToProcess(turn);
-          turn.activity = `正在调用 ${name}…`;
+          turn.activity = toolActivity(name);
         } else {
-          const state = text(frame.data.state).toUpperCase();
-          const failed = Boolean(state) && state !== 'SUCCESS';
-          recordProcessNote(turn, failed ? `${name} 未成功` : `已完成 ${name}`);
+          if (failed) recordProcessNote(turn, `${toolActivity(name)}失败`);
           turn.activity = '';
         }
         break;
       }
-      case 'confirm': {
-        if (!harnessMode) {
-          demoteDraftToProcess(turn);
-          recordProcessNote(turn, '等待确认工具调用');
+      case 'tool_action': {
+        const summary = harnessText(text(frame.data.summary));
+        if (!summary) break;
+        if (harnessMode) {
+          updateHarnessToolSummary(turn, text(frame.data.callId), summary);
+          persistExecutionState(target, turn);
+          break;
         }
+        recordProcessNote(turn, summary);
+        turn.activity = summary;
+        break;
+      }
+      case 'subagent_progress': {
+        const child = text(frame.data.agentId);
+        if (!child) break;
+        const tool = text(frame.data.tool);
+        const summary = harnessText(text(frame.data.summary));
+        const state = (text(frame.data.state) || 'running').toUpperCase();
+        if (harnessMode) {
+          updateHarnessSubagentDetail(turn, child, tool, summary, state);
+          persistExecutionState(target, turn);
+          break;
+        }
+        if (isFailedState(state)) {
+          recordProcessNote(turn, `子 Agent ${child}：${summary || tool || '工具调用'}失败`);
+          turn.activity = `子 Agent ${child} 返回失败`;
+        } else if (state === 'RUNNING') {
+          turn.activity = summary
+            ? `子 Agent ${child} · ${summary}`
+            : tool ? `子 Agent ${child} · 正在调用 ${tool}` : `子 Agent ${child} · 思考中`;
+        } else {
+          turn.activity = `子 Agent ${child} 正在整理结果…`;
+        }
+        break;
+      }
+      case 'confirm': {
+        if (harnessMode) {
+          setCurrentExecutionActivity(turn, '等待确认工具调用');
+          turn.activity = '等待确认工具调用';
+          const confirmation = parseConfirmation(frame.data);
+          if (!confirmation) {
+            turn.status = 'error';
+            turn.error = '后端返回了无效的工具确认请求';
+            break;
+          }
+          turn.confirmation = confirmation;
+          turn.status = 'awaiting';
+          void captureApprovalBaseline(target, turn, confirmation);
+          autoCollapseThinking(turn);
+          break;
+        }
+        demoteDraftToProcess(turn);
+        recordProcessNote(turn, '等待确认工具调用');
         const confirmation = parseConfirmation(frame.data);
         if (!confirmation) {
           turn.status = 'error';
@@ -504,14 +516,19 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
         const finalText = text(frame.data.text);
         if (harnessMode) {
           if (finalText) {
+            const provisional = turn.text.trim();
+            if (provisional && provisional !== finalText.trim()) {
+              startExecutionStepFromText(turn, provisional, '整理阶段结果');
+            }
             turn.text = finalText;
             turn.finalized = true;
-            persistHarnessTrace(target, turn);
           }
+          closeExecutionSteps(turn, 'success');
           turn.activity = '';
+          turn.executionOpen = false;
           turn.thinkingTouched = true;
           turn.thinkingOpen = false;
-          turn.processOpen = false;
+          persistExecutionState(target, turn);
           break;
         }
         if (finalText) {
@@ -535,20 +552,14 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
          * streamSse 也会在 done 后主动 cancel reader；这里是 UI 层的第二道保险。
          */
         target.sending = false;
-        if (harnessMode) {
-          if (frame.data.status === 'CANCELLED') {
-            finishHarnessPending(turn, 'cancelled');
-          } else if (frame.data.status === 'ERROR') {
-            finishHarnessPending(turn, 'error');
-          } else if (frame.data.status !== 'WAITING') {
-            finishHarnessPending(turn, 'success');
-          }
-          persistHarnessTrace(target, turn);
+        if (harnessMode && typeof frame.data.elapsedMs === 'number') {
+          turn.executionElapsedMs = frame.data.elapsedMs;
         }
         if (frame.data.status === 'WAITING') {
           turn.status = 'awaiting';
           turn.activity = '等待确认工具调用';
         } else if (frame.data.status === 'CANCELLED') {
+          if (harnessMode) closeExecutionSteps(turn, 'cancelled');
           turn.status = 'cancelled';
           turn.activity = '';
           turn.error = '';
@@ -560,6 +571,10 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
           turn.processOpen = false;
         } else {
           turn.status = frame.data.status === 'ERROR' ? 'error' : 'done';
+          if (harnessMode) {
+            closeExecutionSteps(turn, frame.data.status === 'ERROR' ? 'error' : 'success');
+            turn.executionOpen = frame.data.status === 'ERROR';
+          }
           turn.activity = '';
           turn.confirmation = null;
           turn.externalApproval = false;
@@ -571,21 +586,23 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
           }
         }
         autoCollapseThinking(turn);
+        if (harnessMode) persistExecutionState(target, turn);
         clearPersistedRun(target.agentId, runIdOf(turn));
         break;
       case 'error':
         target.sending = false;
-        if (!harnessMode && !turn.finalized) demoteDraftToProcess(turn);
         if (harnessMode) {
-          finishHarnessPending(turn, 'error');
-          persistHarnessTrace(target, turn);
+          closeExecutionSteps(turn, 'error');
+          turn.executionOpen = true;
         }
+        if (!harnessMode && !turn.finalized) demoteDraftToProcess(turn);
         turn.status = 'error';
         turn.error = text(frame.data.message);
         turn.activity = '';
         turn.confirmation = null;
         turn.externalApproval = false;
         autoCollapseThinking(turn);
+        if (harnessMode) persistExecutionState(target, turn);
         clearPersistedRun(target.agentId, runIdOf(turn));
         break;
     }
@@ -638,115 +655,237 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
     return compact.length > 600 ? `${compact.slice(0, 600)}…` : compact;
   }
 
-  function cloneHarnessSteps(turn: ChatTurn): HarnessActionStep[] {
-    return (turn.harnessSteps ?? []).map((step) => ({
+  function isFailedState(state: string): boolean {
+    const normalized = state.trim().toUpperCase();
+    return Boolean(normalized)
+      && !['SUCCESS', 'SUCCEEDED', 'OK', 'DONE', 'COMPLETED', 'RUNNING'].includes(normalized);
+  }
+
+  function toolActivity(name: string): string {
+    const labels: Record<string, string> = {
+      execute: '执行命令',
+      read_file: '读取文件',
+      write_file: '写入文件',
+      edit_file: '修改文件',
+      list_files: '查看目录',
+      glob_files: '查找文件',
+      grep_files: '搜索内容',
+      web_search: '搜索网页',
+      web_fetch: '访问网页',
+      memory_search: '检索记忆',
+    };
+    return labels[name] ?? `调用 ${name}`;
+  }
+
+  function subagentActivity(name: string): string {
+    if (name === 'wait_async_results') return '等待子 Agent 返回结果';
+    if (name === 'task_output' || name === 'task_list') return '查看子 Agent 任务';
+    return '调度子 Agent';
+  }
+
+  function cloneExecutionSteps(turn: ChatTurn): ExecutionStep[] {
+    return (turn.executionSteps ?? []).map((step) => ({
       ...step,
-      tools: step.tools.map((tool) => ({ ...tool })),
+      details: step.details.map((detail) => ({ ...detail })),
     }));
   }
 
-  function stepStatusOf(tools: HarnessActionTool[]): HarnessActionStep['status'] {
-    if (tools.some((tool) => tool.status === 'running')) return 'running';
-    if (tools.some((tool) => tool.status === 'error')) return 'error';
-    if (tools.some((tool) => tool.status === 'cancelled')) return 'cancelled';
-    return 'done';
-  }
-
-  function toolStatusOf(state: string): HarnessActionTool['status'] {
+  function detailStatus(state: string): ExecutionDetail['status'] {
     const normalized = state.trim().toUpperCase();
     if (normalized === 'CANCELLED' || normalized === 'CANCELED') return 'cancelled';
-    if (normalized && !['SUCCESS', 'SUCCEEDED', 'OK', 'DONE', 'COMPLETED'].includes(normalized)) {
-      return 'error';
-    }
+    if (isFailedState(normalized)) return 'error';
+    if (normalized === 'RUNNING') return 'running';
     return 'success';
   }
 
-  function startHarnessTool(turn: ChatTurn, callId: string, name: string, kind: string): void {
-    const steps = cloneHarnessSteps(turn);
-    const last = steps[steps.length - 1];
-    // 只展示模型主动输出的公开阶段文字；thinking 属于内部推理，不进入行动框。
-    const decision = harnessText(turn.text);
-    if (decision) {
+  function refreshStepStatus(step: ExecutionStep): void {
+    if (step.details.some((detail) => detail.status === 'running')) {
+      step.status = 'running';
+    } else if (step.details.some((detail) => detail.status === 'error')) {
+      step.status = 'error';
+    } else if (step.details.some((detail) => detail.status === 'cancelled')) {
+      step.status = 'cancelled';
+    } else if (step.details.length > 0) {
+      step.status = 'done';
+    }
+  }
+
+  function appendExecutionStep(turn: ChatTurn, title: string): ExecutionStep {
+    const steps = cloneExecutionSteps(turn);
+    steps.forEach((step) => { step.open = false; });
+    const step: ExecutionStep = {
+      id: `exec-${++executionStepCounter}`,
+      title: compactProcessText(title),
+      details: [],
+      status: 'running',
+      open: true,
+    };
+    steps.push(step);
+    turn.executionSteps = steps;
+    return step;
+  }
+
+  function executionStepTitle(name: string): string {
+    if (name === 'agent_send' || name === 'agent_spawn') return '委派子 Agent 处理任务';
+    if (name === 'task_output' || name === 'task_list' || name === 'wait_async_results') {
+      return '获取子 Agent 执行结果';
+    }
+    return `准备${toolActivity(name)}`;
+  }
+
+  function firstThinkingTitle(turn: ChatTurn): string {
+    const compact = harnessText(turn.thinking);
+    if (!compact) return '';
+    return compact.length > 120 ? `${compact.slice(0, 120)}…` : compact;
+  }
+
+  function startExecutionStepFromText(
+    turn: ChatTurn,
+    explicitTitle?: string,
+    fallbackTitle = '继续执行任务',
+  ): void {
+    const fromText = explicitTitle === undefined;
+    const title = (fromText ? compactProcessText(turn.text) : compactProcessText(explicitTitle ?? ''))
+      || fallbackTitle;
+    if (fromText && turn.text.trim()) {
       turn.text = '';
       turn.finalized = false;
     }
-    const tool: HarnessActionTool = {
-      callId: callId || name,
-      name,
-      kind: kind === 'subagent' ? 'subagent' : 'tool',
-      status: 'running',
-      startedAtMs: Date.now(),
-    };
-    // 中间没有新的公开文字时，连续动作属于同一阶段；不要制造空决策的碎步骤。
-    if (!decision && last) {
-      last.tools = [...last.tools, tool];
-      last.status = 'running';
-    } else {
-      steps.push({
-        id: `hs-${++harnessStepCounter}`,
-        decision,
-        tools: [tool],
-        status: 'running',
-      });
-    }
-    turn.harnessSteps = steps;
-    if (turn.harnessOpen === undefined) turn.harnessOpen = true;
-    turn.activity = '';
+    appendExecutionStep(turn, title);
   }
 
-  function finishHarnessTool(
+  function beginHarnessToolDetail(
     turn: ChatTurn,
     callId: string,
-    state: string,
     name: string,
     kind: string,
   ): void {
-    const toolStatus = toolStatusOf(state);
-    const endedAtMs = Date.now();
-    const steps = cloneHarnessSteps(turn);
-    let matched = false;
-    for (const step of steps) {
-      const index = step.tools.findIndex((tool) => tool.callId === (callId || name));
-      if (index < 0) continue;
-      step.tools[index] = { ...step.tools[index], status: toolStatus, endedAtMs };
-      step.status = stepStatusOf(step.tools);
-      matched = true;
-      break;
-    }
-    if (!matched) {
-      const tool: HarnessActionTool = {
-        callId: callId || name,
-        name,
-        kind: kind === 'subagent' ? 'subagent' : 'tool',
-        status: toolStatus,
-        startedAtMs: endedAtMs,
-        endedAtMs,
+    const visible = compactProcessText(turn.text);
+    const steps = cloneExecutionSteps(turn);
+    let current = steps[steps.length - 1];
+    if (visible || !current || current.status !== 'running') {
+      if (visible) {
+        turn.text = '';
+        turn.finalized = false;
+      }
+      steps.forEach((step) => { step.open = false; });
+      const firstThought = steps.length === 0 ? firstThinkingTitle(turn) : '';
+      current = {
+        id: `exec-${++executionStepCounter}`,
+        title: visible || firstThought || executionStepTitle(name),
+        details: [],
+        status: 'running',
+        open: true,
       };
-      steps.push({
-        id: `hs-${++harnessStepCounter}`,
-        decision: '',
-        tools: [tool],
-        status: stepStatusOf([tool]),
-      });
+      steps.push(current);
     }
-    turn.harnessSteps = steps;
+    const initialSummary = kind === 'subagent' ? subagentActivity(name) : toolActivity(name);
+    const existing = current.details.findIndex((detail) => detail.id === callId);
+    const detail: ExecutionDetail = {
+      id: callId,
+      kind: kind === 'subagent' ? 'subagent' : 'tool',
+      summary: initialSummary,
+      status: 'running',
+    };
+    if (existing >= 0) current.details[existing] = { ...current.details[existing], ...detail };
+    else current.details.push(detail);
+    current.status = 'running';
+    current.activity = initialSummary;
+    current.open = true;
+    turn.executionSteps = steps;
+    turn.activity = initialSummary;
   }
 
-  function finishHarnessPending(
+  function updateHarnessToolSummary(turn: ChatTurn, callId: string, summary: string): void {
+    if (!callId) return;
+    const steps = cloneExecutionSteps(turn);
+    for (const step of steps) {
+      const detail = step.details.find((item) => item.id === callId);
+      if (!detail) continue;
+      detail.summary = summary;
+      if (detail.status === 'running') {
+        step.activity = summary;
+        turn.activity = summary;
+      }
+      turn.executionSteps = steps;
+      return;
+    }
+  }
+
+  function finishHarnessToolDetail(turn: ChatTurn, callId: string, state: string): void {
+    const steps = cloneExecutionSteps(turn);
+    const status = detailStatus(state);
+    for (const step of steps) {
+      const detail = step.details.find((item) => item.id === callId);
+      if (!detail) continue;
+      detail.status = status;
+      refreshStepStatus(step);
+      if (!step.details.some((item) => item.status === 'running')) step.activity = '';
+      turn.executionSteps = steps;
+      turn.activity = steps.some((item) => item.status === 'running') ? turn.activity : '';
+      return;
+    }
+  }
+
+  function updateHarnessSubagentDetail(
     turn: ChatTurn,
-    outcome: 'success' | 'error' | 'cancelled',
+    child: string,
+    tool: string,
+    summary: string,
+    state: string,
   ): void {
-    if (!turn.harnessSteps?.length) return;
-    const endedAtMs = Date.now();
-    const steps = cloneHarnessSteps(turn).map((step) => {
-      const tools = step.tools.map((tool) => (
-        tool.status === 'running'
-          ? { ...tool, status: outcome, endedAtMs: tool.endedAtMs ?? endedAtMs }
-          : tool
+    const steps = cloneExecutionSteps(turn);
+    let current = steps[steps.length - 1];
+    if (!current || current.status !== 'running') {
+      steps.forEach((step) => { step.open = false; });
+      current = {
+        id: `exec-${++executionStepCounter}`,
+        title: '执行子 Agent 任务',
+        details: [],
+        status: 'running',
+        open: true,
+      };
+      steps.push(current);
+    }
+    const id = `subagent:${child}`;
+    const status = detailStatus(state);
+    const action = summary || (tool ? `调用 ${tool}` : state === 'RUNNING' ? '思考中' : '整理结果');
+    const detail: ExecutionDetail = {
+      id,
+      kind: 'subagent',
+      summary: `子 Agent ${child} · ${action}`,
+      status,
+    };
+    const existing = current.details.findIndex((item) => item.id === id);
+    if (existing >= 0) current.details[existing] = detail;
+    else current.details.push(detail);
+    refreshStepStatus(current);
+    current.open = true;
+    turn.executionSteps = steps;
+    turn.activity = status === 'running' ? detail.summary : '';
+  }
+
+  function setCurrentExecutionActivity(turn: ChatTurn, activity: string): void {
+    const steps = cloneExecutionSteps(turn);
+    const current = steps[steps.length - 1];
+    if (!current) return;
+    current.activity = activity;
+    turn.executionSteps = steps;
+  }
+
+  function closeExecutionSteps(turn: ChatTurn, outcome: 'success' | 'error' | 'cancelled'): void {
+    const steps = cloneExecutionSteps(turn).map((step) => {
+      const details = step.details.map((detail) => (
+        detail.status === 'running'
+          ? { ...detail, status: outcome === 'success' ? 'success' as const : outcome }
+          : detail
       ));
-      return { ...step, tools, status: stepStatusOf(tools) };
+      const status = step.status === 'running'
+        ? outcome === 'success' ? 'done' as const : outcome
+        : step.status;
+      return { ...step, details, status, activity: undefined };
     });
-    turn.harnessSteps = steps;
+    turn.executionSteps = steps;
   }
 
   /** 把高频 token 帧合并到固定刷新节奏，避免每个 SSE 帧都触发整页响应式更新。 */
@@ -825,13 +964,14 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
       thinking: '', thinkingOpen: false, thinkingTouched: true,
       activity: '', runId: '', status: 'done', error: '',
     });
+    const isHarness = harness();
     target.turns.push({
       id: nextId('a'), role: 'assistant', text: '',
-      harness: harness(),
+      harness: isHarness,
       // 过程只留低亮度入口：详细思考默认折叠，不让排查文字占据主阅读区。
       thinking: '', thinkingOpen: false, thinkingTouched: false,
       activity: '', finalized: false, processNotes: [], processOpen: false,
-      harnessSteps: [], harnessOpen: true,
+      executionSteps: [], executionOpen: false,
       runId: '', status: 'streaming', error: '',
     });
     // 取出来的是响应式代理，后面所有帧都改这一个对象，不再回头按 id 找
@@ -1037,8 +1177,8 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
     const cancelRunId = reply.continuationRunId || reply.runId;
     // 立即在本地收口：不再等待服务端 interrupt / SSE done，避免页面继续滚动输出。
     if (reply.harness) {
-      finishHarnessPending(reply, 'cancelled');
-      persistHarnessTrace(target, reply);
+      closeExecutionSteps(reply, 'cancelled');
+      persistExecutionState(target, reply);
     }
     reply.status = 'cancelled';
     reply.activity = '';
@@ -1141,7 +1281,7 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
       });
       if (openSeq.get(agent) !== seq) return;
       target.turns = page.turns;
-      restoreHarnessTraces(agent, targetUserId, targetSessionId, target.turns);
+      restoreExecutionStates(agent, targetUserId, targetSessionId, target.turns);
       target.hasMoreHistory = page.hasMore;
       target.historyOffset = page.messageCount;
       target.oldestHistoryMessageId = page.oldestMessageId ?? '';
@@ -1159,29 +1299,39 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
    * 页面重载或重新进入后接回后台 run：不再向模型发一次请求，只按 runId
    * 重新订阅服务端回放并恢复未完成的回答。
    */
-  async function restoreActiveRun(): Promise<void> {
+  async function restoreActiveRun(
+    restoreTarget?: { userId: string; sessionId: string },
+  ): Promise<void> {
     const agent = agentId();
     if (!agent) return;
     ensure(agent);
     const target = store[agent];
-    if (target.sending || target.loadingHistory) return;
+    if (target.sending || target.loadingHistory || target.restoring) return;
     const saved = readPersistedRun(agent);
     if (!saved) return;
-
-    let execution;
+    const expected = restoreTarget;
+    if (expected && (saved.sessionId !== expected.sessionId || saved.userId !== expected.userId)) {
+      return;
+    }
+    target.restoring = true;
+    const restoreBaseSeq = openSeq.get(agent) ?? 0;
     try {
-      execution = await fetchRunExecution(agent, saved.runId);
-    } catch {
-      clearPersistedRun(agent, saved.runId);
-      await openSession(saved.userId, saved.sessionId);
-      return;
-    }
-    if (agentId() !== agent) return;
-    if (execution.terminal) {
-      clearPersistedRun(agent, saved.runId);
-      await openSession(saved.userId, saved.sessionId);
-      return;
-    }
+
+      let execution;
+      try {
+        execution = await fetchRunExecution(agent, saved.runId);
+      } catch {
+        clearPersistedRun(agent, saved.runId);
+        await openSession(saved.userId, saved.sessionId);
+        return;
+      }
+      if (agentId() !== agent) return;
+      if ((openSeq.get(agent) ?? 0) !== restoreBaseSeq) return;
+      if (execution.terminal) {
+        clearPersistedRun(agent, saved.runId);
+        await openSession(saved.userId, saved.sessionId);
+        return;
+      }
 
     const seq = (openSeq.get(agent) ?? 0) + 1;
     openSeq.set(agent, seq);
@@ -1201,7 +1351,6 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
       });
       if (openSeq.get(agent) !== seq || agentId() !== agent) return;
       target.turns = page.turns;
-      restoreHarnessTraces(agent, saved.userId, saved.sessionId, target.turns);
       target.hasMoreHistory = page.hasMore;
       target.historyOffset = page.messageCount;
       target.oldestHistoryMessageId = page.oldestMessageId ?? '';
@@ -1212,8 +1361,20 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
       if (openSeq.get(agent) === seq) target.loadingHistory = false;
     }
 
+    const currentTurnArchived = Boolean(saved.turnId && target.turns.some((turn) => (
+      turn.role === 'assistant' && turn.turnId === saved.turnId
+    )));
+    if (currentTurnArchived) {
+      // run 在“查状态→读历史”的窗口里刚好结束：历史已经收口，不能再补提问或重放，
+      // 否则页面看起来像自动把同一个问题又发送了一遍。
+      clearPersistedRun(agent, saved.runId);
+      return;
+    }
+    const currentUserArchived = Boolean(saved.turnId && target.turns.some((turn) => (
+      turn.role === 'user' && turn.turnId === saved.turnId
+    )));
     const last = target.turns[target.turns.length - 1];
-    if (last?.role !== 'user' && saved.userText) {
+    if (!currentUserArchived && last?.role !== 'user' && saved.userText) {
       target.turns.push({
         id: nextId('u'), role: 'user', text: saved.userText,
         thinking: '', thinkingOpen: false, thinkingTouched: true,
@@ -1222,10 +1383,10 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
     }
     const reply: ChatTurn = {
       id: nextId('a'), role: 'assistant', text: '',
-      harness: harness(),
+      harness: saved.harness || harness(),
       thinking: '', thinkingOpen: false, thinkingTouched: false,
       activity: '', finalized: false, processNotes: [], processOpen: false,
-      harnessSteps: [], harnessOpen: true,
+      executionSteps: [], executionOpen: false,
       runId: saved.runId, status: 'streaming', error: '',
     };
     target.turns.push(reply);
@@ -1249,13 +1410,16 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
           clearPersistedRun(agent, saved.runId);
         }
       }
-    } finally {
-      frames.dispose();
-      if (controllers.get(agent) === controller) {
-        target.sending = false;
-        controllers.delete(agent);
+      } finally {
+        frames.dispose();
+        if (controllers.get(agent) === controller) {
+          target.sending = false;
+          controllers.delete(agent);
+        }
+        reply.activity = '';
       }
-      reply.activity = '';
+    } finally {
+      target.restoring = false;
     }
   }
 
@@ -1283,7 +1447,7 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
       }
       const known = new Set(target.turns.map((turn) => turn.id));
       const older = page.turns.filter((turn) => !known.has(turn.id));
-      restoreHarnessTraces(agent, target.userId, session, older);
+      restoreExecutionStates(agent, target.userId, session, older);
       target.turns = [...older, ...target.turns];
       target.historyOffset += page.messageCount;
       if (page.oldestMessageId) target.oldestHistoryMessageId = page.oldestMessageId;
@@ -1370,7 +1534,7 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
         : { turns: [], hasMore: false, oldestMessageId: null, messageCount: 0 };
       const loaded = page.turns;
       if (loaded.length > 0) {
-        restoreHarnessTraces(agent, currentUser, target.sessionId, loaded);
+        restoreExecutionStates(agent, currentUser, target.sessionId, loaded);
         const lastAssistant = [...loaded].reverse().find((item) => item.role === 'assistant');
         if (lastAssistant) {
           lastAssistant.continuationRunId = runId;

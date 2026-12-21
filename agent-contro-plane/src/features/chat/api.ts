@@ -353,7 +353,9 @@ async function consumeSse(
        * 表现为回答已经结束但输入框仍禁用、停止按钮也找不到可停止的 streaming 消息。
        */
       if (frame.type === 'done') {
-        await reader.cancel().catch(() => undefined);
+        // 不等待底层连接清理：done 已经代表协议终态，立即返回让调用方释放
+        // sending/controller。流取消在后台完成，避免网络栈慢时 SSE 看起来一直不收口。
+        void reader.cancel().catch(() => undefined);
         return;
       }
     }

@@ -15,6 +15,8 @@ export type ChatFrameType =
   | 'delta'
   | 'thinking'
   | 'tool'
+  | 'tool_action'
+  | 'subagent_progress'
   | 'confirm'
   | 'artifact'
   | 'final'
@@ -74,22 +76,23 @@ export interface ChatArtifact {
   expiresAtMs?: number | null;
 }
 
-/** Harness 在页面主区域展示的一条行动轨迹。 */
-export interface HarnessActionStep {
+/** Harness 的一步公开行动：标题面向用户，详情收纳具体工具。 */
+export interface ExecutionStep {
   id: string;
-  /** Harness 对外输出的公开决策/阶段进展。 */
-  decision: string;
-  tools: HarnessActionTool[];
+  title: string;
+  details: ExecutionDetail[];
   status: 'running' | 'done' | 'error' | 'cancelled';
+  /** 当前正在发生的一句话动作，折叠时也能看到。 */
+  activity?: string;
+  /** 步骤详情下拉框是否展开。 */
+  open: boolean;
 }
 
-export interface HarnessActionTool {
-  callId: string;
-  name: string;
+export interface ExecutionDetail {
+  id: string;
   kind: 'tool' | 'subagent';
+  summary: string;
   status: 'running' | 'success' | 'error' | 'cancelled';
-  startedAtMs: number;
-  endedAtMs?: number;
 }
 
 /** 一轮对话里的一条消息。assistant 那条是「边收边长」的，所以带状态。 */
@@ -129,10 +132,14 @@ export interface ChatTurn {
   processNotes?: string[];
   /** 是否展开低亮度过程摘要；默认收起，避免和最终结论抢注意力。 */
   processOpen?: boolean;
-  /** Harness 专用：页面上实时展示的行动、阶段进展和状态。 */
-  harnessSteps?: HarnessActionStep[];
-  /** Harness 行动区是否展开；默认展开，用户可手动收起。 */
-  harnessOpen?: boolean;
+  /** Harness 的步骤化公开过程。 */
+  executionSteps?: ExecutionStep[];
+  /** 完成后总过程是否展开；默认收起为“用时”标签。 */
+  executionOpen?: boolean;
+  /** 本轮总耗时，来自 done 帧。 */
+  executionElapsedMs?: number;
+  /** run 开始时间，执行中用于实时累计总耗时。 */
+  executionStartedAtMs?: number;
   /**
    * 这次提问对应的一次执行（run）的 id；空串表示还没收到 run 帧。
    *
@@ -172,7 +179,8 @@ export interface ChatTurn {
 }
 
 const FRAME_TYPES: readonly string[] = [
-  'run', 'delta', 'thinking', 'tool', 'confirm', 'artifact', 'final', 'done', 'error',
+  'run', 'delta', 'thinking', 'tool', 'tool_action', 'subagent_progress',
+  'confirm', 'artifact', 'final', 'done', 'error',
 ];
 
 /** 词表外的帧一律丢弃：前后端版本错位时，宁可少渲染一帧，也不要渲染出乱码。 */

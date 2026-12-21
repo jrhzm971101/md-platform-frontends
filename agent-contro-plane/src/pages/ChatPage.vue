@@ -77,6 +77,8 @@ const artifactUiVersion = ref(0);
 const scroller = ref<HTMLElement | null>(null);
 const copyFeedback = ref<{ id: string; ok: boolean } | null>(null);
 let copyFeedbackTimer = 0;
+const nowTick = ref(Date.now());
+let nowTickTimer = 0;
 
 /*
  * 管理员审批后服务端会在后台恢复执行。原对话页的确认 SSE 已经在 WAITING 收口，
@@ -386,7 +388,7 @@ watch([sessionId, sessionRunning], ([value]) => {
 const stickToBottom = ref(true);
 const showJumpToBottom = computed(() => hasThread.value && !stickToBottom.value);
 const STICK_THRESHOLD = 80;
-let scrollFollowTimer: ReturnType<typeof setTimeout> | null = null;
+let scrollFollowFrame = 0;
 
 function onStreamScroll(): void {
   const el = scroller.value;
@@ -451,16 +453,16 @@ function followBottom(smooth = false): void {
  * 避免每一项都读取 scrollHeight 触发整页排版。
  */
 function scheduleFollowBottom(): void {
-  if (scrollFollowTimer !== null) return;
-  scrollFollowTimer = setTimeout(() => {
-    scrollFollowTimer = null;
+  if (scrollFollowFrame || typeof window.requestAnimationFrame !== 'function') return;
+  scrollFollowFrame = window.requestAnimationFrame(() => {
+    scrollFollowFrame = 0;
     if (!stickToBottom.value) return;
     const el = scroller.value;
-    if (el) {
-      el.scrollTop = el.scrollHeight;
-      syncActiveRailTurn();
-    }
-  }, 50);
+    if (!el) return;
+    const overflow = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (overflow > 0) el.scrollTop += overflow;
+    syncActiveRailTurn();
+  });
 }
 
 /*
@@ -476,6 +478,9 @@ watch(
     // 不看这一项就会出现「思考在涨、视线停在原地」
     lastTurn.value?.thinking.length ?? 0,
     lastTurn.value?.activity ?? '',
+    lastTurn.value?.executionSteps?.length ?? 0,
+    lastTurn.value?.executionSteps?.at(-1)?.details.length ?? 0,
+    lastTurn.value?.executionSteps?.at(-1)?.activity ?? '',
   ] as const,
   () => {
     void nextTick(scheduleFollowBottom);
@@ -559,7 +564,12 @@ onMounted(() => {
     if (applyExternalApproval(event)) syncApprovalPolling();
   });
   window.addEventListener('md-console:refresh', refreshConversationFromServer);
-  if (!route.query.sessionId) void restoreActiveRun();
+  // 无论 URL 是否带会话查询参数都尝试接管：URL 指向该会话时会由
+  // openHistoricalSession 二次确认，普通刷新则直接按 sessionStorage 恢复。
+  void restoreActiveRun();
+  nowTickTimer = window.setInterval(() => {
+    if (chatActive.value) nowTick.value = Date.now();
+  }, 1000);
 });
 
 onActivated(() => {
@@ -573,6 +583,10 @@ onDeactivated(() => {
 });
 
 onBeforeUnmount(() => {
+  if (nowTickTimer) {
+    window.clearInterval(nowTickTimer);
+    nowTickTimer = 0;
+  }
   if (approvalPollTimer) {
     window.clearInterval(approvalPollTimer);
     approvalPollTimer = 0;
@@ -580,9 +594,9 @@ onBeforeUnmount(() => {
   stopApprovalSubscription?.();
   stopApprovalSubscription = null;
   window.removeEventListener('md-console:refresh', refreshConversationFromServer);
-  if (scrollFollowTimer !== null) {
-    clearTimeout(scrollFollowTimer);
-    scrollFollowTimer = null;
+  if (scrollFollowFrame) {
+    window.cancelAnimationFrame(scrollFollowFrame);
+    scrollFollowFrame = 0;
   }
   if (copyFeedbackTimer) {
     window.clearTimeout(copyFeedbackTimer);
@@ -682,6 +696,9 @@ function newConversation(): void {
 async function openHistoricalSession(targetUserId: string, targetSessionId: string): Promise<void> {
   stickToBottom.value = true;
   await openSession(targetUserId, targetSessionId);
+  // 历史回放只包含已经归档的消息；若这条会话仍有后台 run，必须继续接管 SSE，
+  // 否则刷新后会只剩用户提问，看不到正在执行的 Agent 过程。
+  await restoreActiveRun({ userId: targetUserId, sessionId: targetSessionId });
   await nextTick();
   followBottom();
   scheduleFollowBottom();
@@ -720,7 +737,6 @@ function toggleProcess(turn: ChatTurn): void {
 }
 
 function hasProcess(turn: ChatTurn): boolean {
-  // Harness 用独立的主区域行动轨迹，不再把公开进展塞回低亮度过程区。
   if (turn.harness) return false;
   return turn.role === 'assistant' && Boolean(
     turn.thinking
@@ -739,95 +755,58 @@ function processLabel(turn: ChatTurn): string {
   return '处理过程';
 }
 
-type HarnessViewStatus = 'running' | 'done' | 'error' | 'cancelled' | 'awaiting';
-
-const HARNESS_STEP_STATUS: Record<HarnessViewStatus, string> = {
-  running: '执行中',
-  done: '已完成',
-  error: '有失败',
-  cancelled: '已停止',
-  awaiting: '等待确认',
-};
-
-const HARNESS_TOOL_STATUS: Record<
-  'running' | 'success' | 'error' | 'cancelled',
-  string
-> = {
-  running: '执行中',
-  success: '成功',
-  error: '失败',
-  cancelled: '已取消',
-};
-
-const HARNESS_SUBAGENT_LABELS: Record<string, string> = {
-  agent_spawn: '委派子 Agent',
-  wait_async_results: '等待子 Agent',
-  task_output: '读取子 Agent 结果',
-  task_list: '查看子 Agent 任务',
-};
-
 function isHarnessTurn(turn: ChatTurn): boolean {
   return turn.role === 'assistant' && Boolean(turn.harness);
 }
 
-function hasHarnessPanel(turn: ChatTurn): boolean {
+const EXECUTION_DETAIL_STATUS: Record<
+  'running' | 'success' | 'error' | 'cancelled',
+  string
+> = {
+  running: '执行中',
+  success: '完成',
+  error: '失败',
+  cancelled: '已取消',
+};
+
+function hasHarnessExecution(turn: ChatTurn): boolean {
   return isHarnessTurn(turn) && Boolean(
-    turn.harnessSteps?.length
-    || turn.status !== 'done'
-    || turn.error,
+    turn.executionSteps?.length || turn.finalized,
   );
 }
 
-function harnessExpanded(turn: ChatTurn): boolean {
-  return turn.harnessOpen !== false;
-}
-
-function toggleHarness(turn: ChatTurn): void {
-  turn.harnessOpen = !harnessExpanded(turn);
-}
-
-function harnessStatus(turn: ChatTurn): HarnessViewStatus {
-  if (turn.status === 'cancelled') return 'cancelled';
-  if (turn.status === 'error') return 'error';
-  if (turn.status === 'awaiting') return 'awaiting';
-  const steps = turn.harnessSteps ?? [];
-  if (turn.status === 'stopping' || steps.some((step) => step.status === 'running')) {
-    return 'running';
+function executionDurationMs(turn: ChatTurn): number {
+  if (typeof turn.executionElapsedMs === 'number') return Math.max(0, turn.executionElapsedMs);
+  if (typeof turn.executionStartedAtMs === 'number') {
+    return Math.max(0, nowTick.value - turn.executionStartedAtMs);
   }
-  if (steps.some((step) => step.status === 'error')) return 'error';
-  if (steps.some((step) => step.status === 'cancelled')) return 'cancelled';
-  // final 已确认时即使 done 帧还差一拍，也不要再显示“执行中/规划下一步”。
-  if (turn.status === 'streaming' && !turn.finalized) return 'running';
-  return 'done';
+  return 0;
 }
 
-function harnessToolLabel(name: string, kind: 'tool' | 'subagent'): string {
-  if (kind !== 'subagent') return name;
-  return HARNESS_SUBAGENT_LABELS[name] ?? name;
+function firstThinkingPreview(turn: ChatTurn): string {
+  const compact = turn.thinking
+    .replace(/```[\s\S]*?```/g, ' [代码片段] ')
+    .replace(/[*`~>#]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!compact) return '';
+  return compact.length > 120 ? `${compact.slice(0, 120)}…` : compact;
 }
 
-/** 折叠时头部仍说明 Harness 此刻在做什么；它不是内部思考，而是公开动作。 */
-function harnessCurrentAction(turn: ChatTurn): string {
-  if (turn.status === 'awaiting') return '等待工具调用确认';
-  if (turn.status === 'stopping') return '正在停止…';
-  const running = (turn.harnessSteps ?? [])
-    .flatMap((step) => step.tools)
-    .filter((tool) => tool.status === 'running');
-  if (running.length) {
-    return `正在${running.map((tool) => harnessToolLabel(tool.name, tool.kind)).join('、')}`;
-  }
-  if (turn.status === 'streaming') {
-    return turn.text ? '正在同步当前进展…' : '正在规划下一步…';
-  }
-  return '';
+function formatDuration(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds}秒`;
+  const minutes = Math.floor(seconds / 60);
+  const remain = seconds % 60;
+  return remain > 0 ? `${minutes}分钟${remain}秒` : `${minutes}分钟`;
 }
 
-function harnessLiveText(turn: ChatTurn): string {
-  return !turn.finalized && turn.text ? draftPreview(turn.text) : '';
+function toggleExecution(turn: ChatTurn): void {
+  turn.executionOpen = !turn.executionOpen;
 }
 
-function harnessStepIndex(index: number): string {
-  return String(index + 1).padStart(2, '0');
+function toggleExecutionStep(step: NonNullable<ChatTurn['executionSteps']>[number]): void {
+  step.open = !step.open;
 }
 
 /**
@@ -1019,8 +998,10 @@ function scrollTurnIntoView(turnId: string): void {
                 turn.processNotes,
                 turn.processOpen,
                 turn.harness,
-                turn.harnessSteps,
-                turn.harnessOpen,
+                turn.executionSteps,
+                turn.executionOpen,
+                turn.executionElapsedMs,
+                turn.executionStartedAtMs,
                 turn.status,
                 turn.error,
                 turn.notice,
@@ -1034,12 +1015,31 @@ function scrollTurnIntoView(turnId: string): void {
                 artifactError,
                 artifactUiVersion,
                 turns.length,
+                nowTick,
               ]"
               class="msg"
               :class="turn.role"
             >
               <div class="msg__wrap">
                 <div class="bub">
+                <!-- 发送后先给即时反馈；首个正文/工具步骤到达后自动隐藏。 -->
+                <div
+                  v-if="isHarnessTurn(turn)
+                    && turn.status === 'streaming'
+                    && !turn.finalized
+                    && !turn.text
+                    && !turn.executionSteps?.length"
+                  class="agent-working"
+                  role="status"
+                >
+                  <span class="agent-working__head">
+                    <span class="agent-working__spinner" aria-hidden="true" />
+                    <span>思考中…</span>
+                  </span>
+                  <span v-if="firstThinkingPreview(turn)" class="agent-working__preview">
+                    {{ firstThinkingPreview(turn) }}
+                  </span>
+                </div>
                 <!--
                   思考、工具摘要、子 Agent 关键节点和临时模型文字统一收进同一个低亮度过程区。
                   运行时头部只显示当前动作；final 到达后整体自动收起，正文只保留最终交付。
@@ -1058,7 +1058,9 @@ function scrollTurnIntoView(turnId: string): void {
                     </span>
                   </button>
                   <div v-show="processExpanded(turn)" class="process__body">
-                    <p v-if="turn.thinking" class="process__thinking">{{ turn.thinking }}</p>
+                    <p v-if="turn.thinking && !turn.harness" class="process__thinking">
+                      {{ turn.thinking }}
+                    </p>
                     <ol v-if="turn.processNotes?.length" class="work__notes">
                       <li v-for="(note, noteIndex) in turn.processNotes" :key="`${noteIndex}-${note}`">
                         {{ note }}
@@ -1076,105 +1078,79 @@ function scrollTurnIntoView(turnId: string): void {
                   </p>
                 </div>
 
-                <!--
-                  Harness 的公开行动轨迹：只展示父 Agent 的决策、工具动作与阶段结果。
-                  子 Agent 的内部控制流和原始工具报文不进入主对话区，最终回答仍在下方单独展示。
-                -->
-                <section
-                  v-if="hasHarnessPanel(turn)"
-                  class="harness-run"
-                  :class="{
-                    'harness-run--active': harnessStatus(turn) === 'running',
-                    'harness-run--collapsed': !harnessExpanded(turn),
-                  }"
-                  aria-label="Harness 行动"
-                >
+                <div v-if="hasHarnessExecution(turn)" class="execution">
                   <button
+                    v-if="turn.finalized"
                     type="button"
-                    class="harness-run__hd"
-                    :aria-expanded="harnessExpanded(turn)"
-                    @click="toggleHarness(turn)"
+                    class="execution__duration"
+                    :aria-expanded="Boolean(turn.executionOpen)"
+                    @click="toggleExecution(turn)"
                   >
-                    <span
-                      class="harness-run__caret"
-                      :class="{ 'harness-run__caret--open': harnessExpanded(turn) }"
-                    />
-                    <span class="harness-run__title">Harness 行动</span>
-                    <span v-if="turn.harnessSteps?.length" class="harness-run__count">
-                      {{ turn.harnessSteps.length }} 步
-                    </span>
-                    <span
-                      class="harness-run__state"
-                      :class="`harness-run__state--${harnessStatus(turn)}`"
-                    >
-                      <span class="harness-run__dot" />{{ HARNESS_STEP_STATUS[harnessStatus(turn)] }}
-                    </span>
-                    <span
-                      v-if="!harnessExpanded(turn) && harnessCurrentAction(turn)"
-                      class="harness-run__peek"
-                    >
-                      {{ harnessCurrentAction(turn) }}
+                    <span class="think__caret" :class="{ 'work__caret--open': turn.executionOpen }" />
+                    <span>用时 {{ formatDuration(executionDurationMs(turn)) }}</span>
+                    <span v-if="turn.executionSteps?.length" class="execution__count">
+                      · {{ turn.executionSteps.length }} 步
                     </span>
                   </button>
+                  <div v-else class="execution__live">
+                    <span class="bub__dot" />
+                    <span>执行中 · {{ formatDuration(executionDurationMs(turn)) }}</span>
+                  </div>
 
-                  <div v-show="harnessExpanded(turn)" class="harness-run__body">
-                    <ol v-if="turn.harnessSteps?.length" class="harness-steps">
-                      <li
-                        v-for="(step, stepIndex) in turn.harnessSteps"
-                        :key="step.id"
-                        class="harness-step"
-                        :class="`harness-step--${step.status}`"
-                      >
-                        <div class="harness-step__rail" aria-hidden="true">
-                          <span class="harness-step__index">{{ harnessStepIndex(stepIndex) }}</span>
-                          <span class="harness-step__line" />
-                        </div>
-                        <div class="harness-step__main">
-                          <p v-if="step.decision" class="harness-step__decision">
-                            <span class="harness-kicker">决策</span>
-                            <span>{{ step.decision }}</span>
-                          </p>
-                          <div class="harness-step__tools">
-                            <span
-                              v-for="tool in step.tools"
-                              :key="`${tool.callId}-${tool.startedAtMs}`"
-                              class="harness-tool"
-                              :class="`harness-tool--${tool.status}`"
-                              :title="tool.name"
-                            >
-                              <span class="harness-tool__mark" />
-                              {{ harnessToolLabel(tool.name, tool.kind) }}
-                              <span class="harness-tool__state">
-                                {{ HARNESS_TOOL_STATUS[tool.status] }}
-                              </span>
+                  <div
+                    v-show="!turn.finalized || turn.executionOpen"
+                    class="execution__steps"
+                  >
+                    <section
+                      v-for="(step, stepIndex) in turn.executionSteps"
+                      :key="step.id"
+                      class="execution-step"
+                      :class="`execution-step--${step.status}`"
+                    >
+                      <div class="execution-step__row">
+                        <span class="execution-step__index">{{ stepIndex + 1 }}.</span>
+                        <div class="execution-step__main">
+                          <div class="execution-step__title">
+                            <strong>{{ step.title }}</strong>
+                            <span v-if="step.status === 'error'" class="execution-step__badge">
+                              失败
                             </span>
                           </div>
+                          <p v-if="step.activity" class="execution-step__activity">
+                            {{ step.activity }}
+                          </p>
+                          <button
+                            v-if="step.details.length"
+                            type="button"
+                            class="execution-step__toggle"
+                            :aria-expanded="step.open"
+                            @click="toggleExecutionStep(step)"
+                          >
+                            <span
+                              class="think__caret"
+                              :class="{ 'work__caret--open': step.open }"
+                            />
+                            执行进展 · {{ step.details.length }} 项
+                          </button>
                         </div>
-                        <span class="harness-step__state">
-                          {{ HARNESS_STEP_STATUS[step.status] }}
-                        </span>
-                      </li>
-                    </ol>
+                      </div>
+                      <ol v-show="step.open" class="execution-details">
+                        <li
+                          v-for="detail in step.details"
+                          :key="detail.id"
+                          class="execution-detail"
+                          :class="`execution-detail--${detail.status}`"
+                        >
+                          <span class="execution-detail__dot" />
+                          <span class="execution-detail__summary">{{ detail.summary }}</span>
+                          <span class="execution-detail__state">
+                            {{ EXECUTION_DETAIL_STATUS[detail.status] }}
+                          </span>
+                        </li>
+                      </ol>
+                    </section>
 
-                    <div v-if="harnessLiveText(turn)" class="harness-run__live">
-                      <span class="harness-run__live-kicker">
-                        <span class="harness-run__dot" />当前进展
-                      </span>
-                      <p>{{ harnessLiveText(turn) }}</p>
-                    </div>
-                    <p
-                      v-else-if="harnessStatus(turn) === 'running'"
-                      class="harness-run__planning"
-                    >
-                      <span class="bub__dot" />正在规划下一步…
-                    </p>
                   </div>
-                </section>
-                <div
-                  v-if="isHarnessTurn(turn) && turn.text && turn.finalized"
-                  class="harness-final-label"
-                >
-                  最终回答
                 </div>
 
                 <div v-if="turn.attachments?.length" class="bub__attachments">
@@ -1206,9 +1182,10 @@ function scrollTurnIntoView(turnId: string): void {
                   用户消息保持纯文本：他打什么就该看到什么。
                 -->
                 <ChatMarkdown
-                  v-if="turn.text && turn.role === 'assistant' && turn.finalized"
+                  v-if="turn.text && turn.role === 'assistant' && (turn.finalized || turn.harness)"
                   class="bub__md--final"
                   :text="turn.text"
+                  :streaming="!turn.finalized"
                   :defer="index < turns.length - 8"
                 />
                 <p v-else-if="turn.text && turn.role === 'user'" class="bub__text">{{ turn.text }}</p>
@@ -1765,6 +1742,8 @@ function scrollTurnIntoView(turnId: string): void {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* 跟随逻辑自己按帧维持底部位置，关闭浏览器滚动锚定避免两套修正互相打架。 */
+  overflow-anchor: none;
   padding: var(--s6) var(--s6) var(--s5);
 }
 .thread {
@@ -1928,6 +1907,8 @@ function scrollTurnIntoView(turnId: string): void {
 }
 .msg.assistant {
   justify-content: flex-start;
+  /* 助手消息高度持续增长，不参与离屏高度估算，避免流式输出时滚动条与内容跳动。 */
+  content-visibility: visible;
 }
 /*
  * 气泡与复制按钮一起收进这一层：用户消息的底色只包住正文，
@@ -2684,6 +2665,137 @@ function scrollTurnIntoView(turnId: string): void {
   font-size: 12px;
 }
 
+.harness-child {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 13px;
+  padding: 10px 11px;
+  border: 1px solid var(--pri-line);
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--pri-soft) 58%, var(--panel));
+}
+
+.harness-child__body {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.harness-child__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--t2);
+  font-size: 12px;
+}
+
+.harness-child__head strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--t1);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.harness-child__dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--pri);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.harness-child__label {
+  color: var(--pri-ink);
+  font-size: 10.5px;
+  font-weight: 650;
+}
+
+.harness-child__step {
+  flex: 0 0 auto;
+  color: var(--t3);
+  font-size: 10.5px;
+}
+
+.harness-child__action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--t1);
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.harness-child__retry {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--amb-bg);
+  color: var(--amb);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.harness-child__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  color: var(--t3);
+  font-size: 10.5px;
+}
+
+.harness-child__warning {
+  color: var(--amb);
+  font-weight: 600;
+}
+
+.harness-child__stop {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-xs);
+  background: var(--panel);
+  color: var(--t2);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease),
+    background-color var(--dur) var(--ease);
+}
+
+.harness-child__stop:hover {
+  border-color: var(--red-line);
+  background: var(--red-bg);
+  color: var(--red);
+}
+
+.harness-child--failed {
+  border-color: var(--red-line);
+  background: color-mix(in srgb, var(--red-bg) 55%, var(--panel));
+}
+
+.harness-child--failed .harness-child__dot {
+  background: var(--dot-err);
+  animation: none;
+}
+
+.harness-child--stale {
+  border-color: var(--amb-line);
+}
+
+.harness-child--stale .harness-child__dot {
+  background: var(--dot-run);
+}
+
 .harness-steps + .harness-run__planning {
   margin-top: 12px;
   padding-top: 10px;
@@ -2706,6 +2818,197 @@ function scrollTurnIntoView(turnId: string): void {
   height: 1px;
   flex: 1;
   background: linear-gradient(90deg, var(--bd), transparent);
+}
+
+/* ---------- Harness 步骤化执行过程 ---------- */
+.agent-working {
+  display: grid;
+  gap: 5px;
+  justify-items: start;
+  padding: 3px 0;
+  color: var(--t3);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.agent-working__head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.agent-working__preview {
+  max-width: min(680px, 100%);
+  padding-left: 21px;
+  overflow: hidden;
+  color: var(--t3);
+  font-size: 12.5px;
+  line-height: 1.6;
+  opacity: 0.82;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-working__spinner {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+  border: 2px solid var(--bd);
+  border-top-color: var(--pri);
+  border-radius: 50%;
+  animation: agent-working-spin 0.8s linear infinite;
+}
+@keyframes agent-working-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.execution {
+  margin: 2px 0 12px;
+  color: var(--t3);
+  font-size: 13px;
+}
+.execution__live,
+.execution__duration {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--t3);
+  font-size: 12.5px;
+}
+.execution__duration {
+  padding: 3px 7px 3px 3px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+.execution__duration:hover {
+  color: var(--t2);
+  background: var(--panel-tint);
+}
+.execution__count {
+  color: var(--t3);
+  opacity: 0.8;
+}
+.execution__steps {
+  display: grid;
+  gap: 12px;
+  margin-top: 8px;
+}
+.execution-step__row {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 6px;
+  align-items: start;
+}
+.execution-step__index {
+  padding-top: 1px;
+  color: var(--t3);
+  font: 12px/1.65 var(--mono);
+  opacity: 0.72;
+}
+.execution-step__main {
+  min-width: 0;
+}
+.execution-step__title {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  color: var(--t2);
+  line-height: 1.65;
+}
+.execution-step__title strong {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.execution-step__badge {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--red-bg);
+  color: var(--red);
+  font-size: 10px;
+  font-weight: 600;
+}
+.execution-step__activity {
+  margin: 2px 0 0;
+  color: var(--t3);
+  font-size: 12px;
+  line-height: 1.55;
+  opacity: 0.82;
+  overflow-wrap: anywhere;
+}
+.execution-step__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+  padding: 2px 5px 2px 2px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
+  color: var(--t3);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.execution-step__toggle:hover {
+  color: var(--t2);
+  background: var(--panel-tint);
+}
+.execution-details {
+  display: grid;
+  gap: 5px;
+  margin: 6px 0 0 28px;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--bd-soft);
+  list-style: none;
+}
+.execution-detail {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  color: var(--t3);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.execution-detail__dot {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--dot-ok);
+  transform: translateY(-1px);
+}
+.execution-detail__summary {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.execution-detail__state {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  opacity: 0.78;
+}
+.execution-detail--running .execution-detail__dot {
+  background: var(--dot-run);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+.execution-detail--error {
+  color: var(--red);
+}
+.execution-detail--error .execution-detail__dot {
+  background: var(--dot-err);
+}
+.execution-detail--cancelled {
+  opacity: 0.7;
+}
+.execution-detail--cancelled .execution-detail__dot {
+  background: var(--dot-wait);
+}
+.execution-step--draft .execution-step__index {
+  font-size: 12px;
 }
 
 .process {
@@ -2955,6 +3258,13 @@ function scrollTurnIntoView(turnId: string): void {
     flex-basis: 100%;
     padding-left: 13px;
   }
+  .harness-child {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .harness-child__stop {
+    align-self: flex-end;
+  }
   .harness-step {
     grid-template-columns: 27px minmax(0, 1fr);
   }
@@ -2978,7 +3288,8 @@ function scrollTurnIntoView(turnId: string): void {
   .bub__md--plain.bub__md--streaming::after,
   .bub__dot,
   .harness-run__dot,
-  .harness-tool__mark {
+  .harness-tool__mark,
+  .agent-working__spinner {
     animation: none;
   }
 }

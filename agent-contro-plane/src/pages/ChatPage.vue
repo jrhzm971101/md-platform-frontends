@@ -53,6 +53,7 @@ const agentId = computed(() => {
   const raw = route.params.agentId;
   return typeof raw === 'string' ? raw : '';
 });
+const agentList = computed(() => agents.value ?? []);
 
 const {
   turns, sessionId, userId, sending, loadingHistory, loadingEarlier, hasMoreHistory,
@@ -60,7 +61,11 @@ const {
   pendingConfirmation, externalApprovalPending,
   send, confirm, approveAsAdministrator, stop, reset, openSession, restoreActiveRun, loadEarlier,
   refreshPendingConfirmation, applyExternalApproval,
-} = useChat(() => agentId.value);
+} = useChat(() => agentId.value, {
+  harness: () => agentList.value.some(
+    (item) => item.name === agentId.value && item.type.toUpperCase() === 'HARNESS',
+  ),
+});
 
 const draft = ref('');
 const pendingAttachments = ref<ChatAttachment[]>([]);
@@ -83,7 +88,6 @@ const chatActive = ref(true);
 let approvalPollTimer = 0;
 let approvalPollInFlight = false;
 let stopApprovalSubscription: (() => void) | null = null;
-const agentList = computed(() => agents.value ?? []);
 
 /*
  * 有没有"已经进到一个会话里"。
@@ -716,6 +720,8 @@ function toggleProcess(turn: ChatTurn): void {
 }
 
 function hasProcess(turn: ChatTurn): boolean {
+  // Harness 用独立的主区域行动轨迹，不再把公开进展塞回低亮度过程区。
+  if (turn.harness) return false;
   return turn.role === 'assistant' && Boolean(
     turn.thinking
     || turn.processNotes?.length
@@ -731,6 +737,97 @@ function processLabel(turn: ChatTurn): string {
   if (turn.thinking) return '思考过程';
   if (steps > 0) return `执行过程 · ${steps} 步`;
   return '处理过程';
+}
+
+type HarnessViewStatus = 'running' | 'done' | 'error' | 'cancelled' | 'awaiting';
+
+const HARNESS_STEP_STATUS: Record<HarnessViewStatus, string> = {
+  running: '执行中',
+  done: '已完成',
+  error: '有失败',
+  cancelled: '已停止',
+  awaiting: '等待确认',
+};
+
+const HARNESS_TOOL_STATUS: Record<
+  'running' | 'success' | 'error' | 'cancelled',
+  string
+> = {
+  running: '执行中',
+  success: '成功',
+  error: '失败',
+  cancelled: '已取消',
+};
+
+const HARNESS_SUBAGENT_LABELS: Record<string, string> = {
+  agent_spawn: '委派子 Agent',
+  wait_async_results: '等待子 Agent',
+  task_output: '读取子 Agent 结果',
+  task_list: '查看子 Agent 任务',
+};
+
+function isHarnessTurn(turn: ChatTurn): boolean {
+  return turn.role === 'assistant' && Boolean(turn.harness);
+}
+
+function hasHarnessPanel(turn: ChatTurn): boolean {
+  return isHarnessTurn(turn) && Boolean(
+    turn.harnessSteps?.length
+    || turn.status !== 'done'
+    || turn.error,
+  );
+}
+
+function harnessExpanded(turn: ChatTurn): boolean {
+  return turn.harnessOpen !== false;
+}
+
+function toggleHarness(turn: ChatTurn): void {
+  turn.harnessOpen = !harnessExpanded(turn);
+}
+
+function harnessStatus(turn: ChatTurn): HarnessViewStatus {
+  if (turn.status === 'cancelled') return 'cancelled';
+  if (turn.status === 'error') return 'error';
+  if (turn.status === 'awaiting') return 'awaiting';
+  const steps = turn.harnessSteps ?? [];
+  if (turn.status === 'stopping' || steps.some((step) => step.status === 'running')) {
+    return 'running';
+  }
+  if (steps.some((step) => step.status === 'error')) return 'error';
+  if (steps.some((step) => step.status === 'cancelled')) return 'cancelled';
+  // final 已确认时即使 done 帧还差一拍，也不要再显示“执行中/规划下一步”。
+  if (turn.status === 'streaming' && !turn.finalized) return 'running';
+  return 'done';
+}
+
+function harnessToolLabel(name: string, kind: 'tool' | 'subagent'): string {
+  if (kind !== 'subagent') return name;
+  return HARNESS_SUBAGENT_LABELS[name] ?? name;
+}
+
+/** 折叠时头部仍说明 Harness 此刻在做什么；它不是内部思考，而是公开动作。 */
+function harnessCurrentAction(turn: ChatTurn): string {
+  if (turn.status === 'awaiting') return '等待工具调用确认';
+  if (turn.status === 'stopping') return '正在停止…';
+  const running = (turn.harnessSteps ?? [])
+    .flatMap((step) => step.tools)
+    .filter((tool) => tool.status === 'running');
+  if (running.length) {
+    return `正在${running.map((tool) => harnessToolLabel(tool.name, tool.kind)).join('、')}`;
+  }
+  if (turn.status === 'streaming') {
+    return turn.text ? '正在同步当前进展…' : '正在规划下一步…';
+  }
+  return '';
+}
+
+function harnessLiveText(turn: ChatTurn): string {
+  return !turn.finalized && turn.text ? draftPreview(turn.text) : '';
+}
+
+function harnessStepIndex(index: number): string {
+  return String(index + 1).padStart(2, '0');
 }
 
 /**
@@ -921,6 +1018,9 @@ function scrollTurnIntoView(turnId: string): void {
                 turn.finalized,
                 turn.processNotes,
                 turn.processOpen,
+                turn.harness,
+                turn.harnessSteps,
+                turn.harnessOpen,
                 turn.status,
                 turn.error,
                 turn.notice,
@@ -974,6 +1074,107 @@ function scrollTurnIntoView(turnId: string): void {
                   >
                     {{ draftPreview(turn.text) }}
                   </p>
+                </div>
+
+                <!--
+                  Harness 的公开行动轨迹：只展示父 Agent 的决策、工具动作与阶段结果。
+                  子 Agent 的内部控制流和原始工具报文不进入主对话区，最终回答仍在下方单独展示。
+                -->
+                <section
+                  v-if="hasHarnessPanel(turn)"
+                  class="harness-run"
+                  :class="{
+                    'harness-run--active': harnessStatus(turn) === 'running',
+                    'harness-run--collapsed': !harnessExpanded(turn),
+                  }"
+                  aria-label="Harness 行动"
+                >
+                  <button
+                    type="button"
+                    class="harness-run__hd"
+                    :aria-expanded="harnessExpanded(turn)"
+                    @click="toggleHarness(turn)"
+                  >
+                    <span
+                      class="harness-run__caret"
+                      :class="{ 'harness-run__caret--open': harnessExpanded(turn) }"
+                    />
+                    <span class="harness-run__title">Harness 行动</span>
+                    <span v-if="turn.harnessSteps?.length" class="harness-run__count">
+                      {{ turn.harnessSteps.length }} 步
+                    </span>
+                    <span
+                      class="harness-run__state"
+                      :class="`harness-run__state--${harnessStatus(turn)}`"
+                    >
+                      <span class="harness-run__dot" />{{ HARNESS_STEP_STATUS[harnessStatus(turn)] }}
+                    </span>
+                    <span
+                      v-if="!harnessExpanded(turn) && harnessCurrentAction(turn)"
+                      class="harness-run__peek"
+                    >
+                      {{ harnessCurrentAction(turn) }}
+                    </span>
+                  </button>
+
+                  <div v-show="harnessExpanded(turn)" class="harness-run__body">
+                    <ol v-if="turn.harnessSteps?.length" class="harness-steps">
+                      <li
+                        v-for="(step, stepIndex) in turn.harnessSteps"
+                        :key="step.id"
+                        class="harness-step"
+                        :class="`harness-step--${step.status}`"
+                      >
+                        <div class="harness-step__rail" aria-hidden="true">
+                          <span class="harness-step__index">{{ harnessStepIndex(stepIndex) }}</span>
+                          <span class="harness-step__line" />
+                        </div>
+                        <div class="harness-step__main">
+                          <p v-if="step.decision" class="harness-step__decision">
+                            <span class="harness-kicker">决策</span>
+                            <span>{{ step.decision }}</span>
+                          </p>
+                          <div class="harness-step__tools">
+                            <span
+                              v-for="tool in step.tools"
+                              :key="`${tool.callId}-${tool.startedAtMs}`"
+                              class="harness-tool"
+                              :class="`harness-tool--${tool.status}`"
+                              :title="tool.name"
+                            >
+                              <span class="harness-tool__mark" />
+                              {{ harnessToolLabel(tool.name, tool.kind) }}
+                              <span class="harness-tool__state">
+                                {{ HARNESS_TOOL_STATUS[tool.status] }}
+                              </span>
+                            </span>
+                          </div>
+                        </div>
+                        <span class="harness-step__state">
+                          {{ HARNESS_STEP_STATUS[step.status] }}
+                        </span>
+                      </li>
+                    </ol>
+
+                    <div v-if="harnessLiveText(turn)" class="harness-run__live">
+                      <span class="harness-run__live-kicker">
+                        <span class="harness-run__dot" />当前进展
+                      </span>
+                      <p>{{ harnessLiveText(turn) }}</p>
+                    </div>
+                    <p
+                      v-else-if="harnessStatus(turn) === 'running'"
+                      class="harness-run__planning"
+                    >
+                      <span class="bub__dot" />正在规划下一步…
+                    </p>
+                  </div>
+                </section>
+                <div
+                  v-if="isHarnessTurn(turn) && turn.text && turn.finalized"
+                  class="harness-final-label"
+                >
+                  最终回答
                 </div>
 
                 <div v-if="turn.attachments?.length" class="bub__attachments">
@@ -2107,6 +2308,406 @@ function scrollTurnIntoView(turnId: string): void {
   color: var(--t3);
   font-size: 12.5px;
 }
+
+/* ---------- Harness 公开行动轨迹 ---------- */
+.harness-run {
+  margin: 0 0 14px;
+  overflow: hidden;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-md);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--panel-soft) 72%, var(--panel)) 0%, var(--panel) 74%);
+  box-shadow: 0 1px 2px rgb(11 11 15 / 4%);
+  color: var(--t2);
+}
+
+.harness-run--active {
+  border-color: var(--pri-line);
+  box-shadow:
+    0 1px 2px rgb(11 11 15 / 4%),
+    0 0 0 1px color-mix(in srgb, var(--pri-line) 45%, transparent);
+}
+
+.harness-run__hd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--t2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur) var(--ease);
+}
+
+.harness-run__hd:hover {
+  background: color-mix(in srgb, var(--panel-tint) 48%, transparent);
+}
+
+.harness-run__hd:focus-visible {
+  outline: 2px solid var(--pri-line);
+  outline-offset: -2px;
+}
+
+.harness-run__caret {
+  flex: 0 0 auto;
+  width: 0;
+  height: 0;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-left: 5px solid var(--t3);
+  transition: transform var(--dur) var(--ease);
+}
+
+.harness-run__caret--open {
+  transform: rotate(90deg);
+}
+
+.harness-run__title {
+  flex: 0 0 auto;
+  color: var(--t1);
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.harness-run__count {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border: 1px solid var(--bd);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--t3);
+  font: 10.5px/1.3 var(--mono);
+}
+
+.harness-run__state {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--panel-soft);
+  color: var(--t3);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.harness-run__state--running {
+  background: var(--amb-bg);
+  color: var(--amb);
+}
+
+.harness-run__state--done {
+  background: var(--grn-bg);
+  color: var(--grn);
+}
+
+.harness-run__state--error {
+  background: var(--red-bg);
+  color: var(--red);
+}
+
+.harness-run__state--cancelled,
+.harness-run__state--awaiting {
+  background: var(--panel-sunken);
+  color: var(--t3);
+}
+
+.harness-run__dot {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.harness-run--active .harness-run__state .harness-run__dot {
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.harness-run__peek {
+  min-width: 0;
+  margin-left: 2px;
+  overflow: hidden;
+  color: var(--t3);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.harness-run__body {
+  padding: 12px 13px 14px;
+  border-top: 1px solid var(--bd-soft);
+}
+
+.harness-steps {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.harness-step {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  gap: 9px;
+  align-items: start;
+  padding-bottom: 15px;
+}
+
+.harness-step:last-child {
+  padding-bottom: 0;
+}
+
+.harness-step__rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  align-self: stretch;
+}
+
+.harness-step__index {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 24px;
+  flex: 0 0 auto;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-xs);
+  background: var(--panel-soft);
+  color: var(--t3);
+  font: 10px/1 var(--mono);
+}
+
+.harness-step--running .harness-step__index {
+  border-color: var(--pri-line);
+  background: var(--pri-soft);
+  color: var(--pri-ink);
+}
+
+.harness-step--error .harness-step__index {
+  border-color: var(--red-line);
+  background: var(--red-bg);
+  color: var(--red);
+}
+
+.harness-step__line {
+  width: 1px;
+  min-height: 10px;
+  flex: 1;
+  margin-top: 5px;
+  background: linear-gradient(var(--bd), color-mix(in srgb, var(--bd) 25%, transparent));
+}
+
+.harness-step:last-child .harness-step__line {
+  display: none;
+}
+
+.harness-step__main {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding-top: 2px;
+}
+
+.harness-step__decision {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.harness-step__decision {
+  color: var(--t1);
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+
+.harness-kicker {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  margin-top: 2px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--pri-soft);
+  color: var(--pri-ink);
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 1.55;
+}
+
+.harness-step__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.harness-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 2px 7px;
+  border: 1px solid var(--bd);
+  border-radius: var(--r-xs);
+  background: var(--panel);
+  color: var(--t2);
+  font: 11.5px/1.35 var(--mono);
+  transition: border-color var(--dur) var(--ease), background-color var(--dur) var(--ease);
+}
+
+.harness-tool__mark {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--dot-ok);
+}
+
+.harness-tool__state {
+  padding-left: 6px;
+  border-left: 1px solid var(--bd-soft);
+  color: var(--t3);
+  font-family: var(--sans);
+  font-size: 10.5px;
+}
+
+.harness-tool--running {
+  border-color: var(--amb-line);
+  background: var(--amb-bg);
+  color: var(--amb);
+}
+
+.harness-tool--running .harness-tool__mark {
+  background: var(--dot-run);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.harness-tool--running .harness-tool__state {
+  border-left-color: var(--amb-line);
+  color: var(--amb);
+}
+
+.harness-tool--error {
+  border-color: var(--red-line);
+  background: var(--red-bg);
+  color: var(--red);
+}
+
+.harness-tool--error .harness-tool__mark {
+  background: var(--dot-err);
+}
+
+.harness-tool--error .harness-tool__state {
+  border-left-color: var(--red-line);
+  color: var(--red);
+}
+
+.harness-tool--cancelled {
+  background: var(--panel-sunken);
+  color: var(--t3);
+}
+
+.harness-tool--cancelled .harness-tool__mark {
+  background: var(--dot-wait);
+}
+
+.harness-step__state {
+  margin-top: 2px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--panel-soft);
+  color: var(--t3);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.harness-step--running .harness-step__state {
+  background: var(--amb-bg);
+  color: var(--amb);
+}
+
+.harness-step--done .harness-step__state {
+  background: var(--grn-bg);
+  color: var(--grn);
+}
+
+.harness-step--error .harness-step__state {
+  background: var(--red-bg);
+  color: var(--red);
+}
+
+.harness-run__live {
+  margin-top: 13px;
+  padding: 9px 11px;
+  border: 1px dashed var(--pri-line);
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--pri-soft) 62%, var(--panel));
+}
+
+.harness-run__live-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--pri-ink);
+  font-size: 10.5px;
+  font-weight: 650;
+}
+
+.harness-run__live p {
+  margin: 5px 0 0;
+  color: var(--t2);
+  font-size: 12.5px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.harness-run__planning {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  color: var(--t3);
+  font-size: 12px;
+}
+
+.harness-steps + .harness-run__planning {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--bd-soft);
+}
+
+.harness-final-label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 3px 0 8px;
+  color: var(--t2);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+.harness-final-label::after {
+  content: '';
+  height: 1px;
+  flex: 1;
+  background: linear-gradient(90deg, var(--bd), transparent);
+}
+
 .process {
   margin: 2px 0 10px;
   color: var(--t3);
@@ -2346,6 +2947,23 @@ function scrollTurnIntoView(turnId: string): void {
     height: 44px;
   }
 }
+@media (max-width: 560px) {
+  .harness-run__hd {
+    flex-wrap: wrap;
+  }
+  .harness-run__peek {
+    flex-basis: 100%;
+    padding-left: 13px;
+  }
+  .harness-step {
+    grid-template-columns: 27px minmax(0, 1fr);
+  }
+  .harness-step__state {
+    grid-column: 2;
+    justify-self: start;
+    margin-top: -5px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .jump-latest,
   .turn-rail__line,
@@ -2358,7 +2976,9 @@ function scrollTurnIntoView(turnId: string): void {
   }
   .bub__md--streaming :deep(> :last-child)::after,
   .bub__md--plain.bub__md--streaming::after,
-  .bub__dot {
+  .bub__dot,
+  .harness-run__dot,
+  .harness-tool__mark {
     animation: none;
   }
 }

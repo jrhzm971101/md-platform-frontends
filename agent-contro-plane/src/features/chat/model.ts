@@ -74,10 +74,30 @@ export interface ChatArtifact {
   expiresAtMs?: number | null;
 }
 
+/** Harness 在页面主区域展示的一条行动轨迹。 */
+export interface HarnessActionStep {
+  id: string;
+  /** Harness 对外输出的公开决策/阶段进展。 */
+  decision: string;
+  tools: HarnessActionTool[];
+  status: 'running' | 'done' | 'error' | 'cancelled';
+}
+
+export interface HarnessActionTool {
+  callId: string;
+  name: string;
+  kind: 'tool' | 'subagent';
+  status: 'running' | 'success' | 'error' | 'cancelled';
+  startedAtMs: number;
+  endedAtMs?: number;
+}
+
 /** 一轮对话里的一条消息。assistant 那条是「边收边长」的，所以带状态。 */
 export interface ChatTurn {
   id: string;
   role: 'user' | 'assistant';
+  /** 这一轮是否按 Harness 公开行动轨迹展示；创建时固化，避免流式期间切换 Agent 串模式。 */
+  harness?: boolean;
   /** 已经到达的正文：由 delta 帧顺序拼接而成，不做任何重排或去重。 */
   text: string;
   /** 思考增量，与正文分开存。页面默认不展示，但留着便于以后折叠显示。 */
@@ -109,6 +129,10 @@ export interface ChatTurn {
   processNotes?: string[];
   /** 是否展开低亮度过程摘要；默认收起，避免和最终结论抢注意力。 */
   processOpen?: boolean;
+  /** Harness 专用：页面上实时展示的行动、阶段进展和状态。 */
+  harnessSteps?: HarnessActionStep[];
+  /** Harness 行动区是否展开；默认展开，用户可手动收起。 */
+  harnessOpen?: boolean;
   /**
    * 这次提问对应的一次执行（run）的 id；空串表示还没收到 run 帧。
    *

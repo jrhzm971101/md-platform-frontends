@@ -253,6 +253,13 @@ async function startTurn(agentId: string) {
   return { chat, pending };
 }
 
+async function startHarnessTurn(agentId: string) {
+  const chat = useChat(() => agentId, { harness: () => true });
+  const pending = chat.send('你好');
+  await nextTick();
+  return { chat, pending };
+}
+
 /** 喂一帧并等 Vue 把响应式更新刷完。 */
 async function feed(f: ChatFrame): Promise<void> {
   harness.emit?.(f);
@@ -401,6 +408,146 @@ describe('useChat 帧落地', () => {
 
     harness.hold?.();
     await pending;
+  });
+
+  it('Harness 把公开进展和工具动作串成主区域轨迹，不截断步骤数也不追加末尾长总结', async () => {
+    const { chat, pending } = await startHarnessTurn(newAgent());
+    for (let index = 0; index < 8; index += 1) {
+      harness.emit?.(frame('delta', { text: `第 ${index + 1} 步：处理数据` }));
+      harness.emit?.(frame('tool', {
+        name: `tool_${index + 1}`,
+        callId: `call-${index + 1}`,
+        phase: 'start',
+        kind: 'tool',
+      }));
+      harness.emit?.(frame('tool', {
+        name: `tool_${index + 1}`,
+        callId: `call-${index + 1}`,
+        phase: 'end',
+        state: 'SUCCESS',
+        kind: 'tool',
+      }));
+    }
+    harness.emit?.(frame('delta', { text: '已完成全部数据检查' }));
+    harness.emit?.(frame('final', { text: '最终结论' }));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    const turn = reply(chat);
+    expect(turn.harness).toBe(true);
+    expect(turn.processNotes).toEqual([]);
+    expect(turn.harnessSteps).toHaveLength(8);
+    expect(turn.harnessSteps?.[7].decision).toBe('第 8 步：处理数据');
+    expect(turn.harnessSteps?.[7].tools[0]).toMatchObject({
+      name: 'tool_8',
+      status: 'success',
+    });
+    expect(turn.harnessSteps?.[7].status).toBe('done');
+    expect('result' in (turn.harnessSteps?.[7] ?? {})).toBe(false);
+    expect(turn.text).toBe('最终结论');
+    expect(turn.finalized).toBe(true);
+
+    harness.hold?.();
+    await pending;
+  });
+
+  it('Harness 在两次工具之间没有新公开文字时归并为同一阶段', async () => {
+    const { chat, pending } = await startHarnessTurn(newAgent());
+    harness.emit?.(frame('delta', { text: '先读取接口定义' }));
+    harness.emit?.(frame('tool', {
+      name: 'listEndpoints', callId: 'c1', phase: 'start', kind: 'tool',
+    }));
+    harness.emit?.(frame('tool', {
+      name: 'listEndpoints', callId: 'c1', phase: 'end', state: 'SUCCESS', kind: 'tool',
+    }));
+    harness.emit?.(frame('tool', {
+      name: 'getDataModel', callId: 'c2', phase: 'start', kind: 'tool',
+    }));
+    harness.emit?.(frame('tool', {
+      name: 'getDataModel', callId: 'c2', phase: 'end', state: 'ERROR', kind: 'tool',
+    }));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    const steps = reply(chat).harnessSteps ?? [];
+    expect(steps).toHaveLength(1);
+    expect(steps[0].decision).toBe('先读取接口定义');
+    expect(steps[0].tools.map((tool) => [tool.name, tool.status])).toEqual([
+      ['listEndpoints', 'success'],
+      ['getDataModel', 'error'],
+    ]);
+    expect(steps[0].status).toBe('error');
+
+    harness.emit?.(frame('done', { status: 'ERROR' }));
+    harness.hold?.();
+    await pending;
+  });
+
+  it('Harness 不把内部规划 thinking 展示到行动轨迹里', async () => {
+    const { chat, pending } = await startHarnessTurn(newAgent());
+    harness.emit?.(frame('thinking', {
+      text: '先核对两边环境的任务清单，确认差异后再汇总。',
+    }));
+    harness.emit?.(frame('tool', {
+      name: 'agent_spawn', callId: 'plan-1', phase: 'start', kind: 'subagent',
+    }));
+    harness.emit?.(frame('tool', {
+      name: 'agent_spawn', callId: 'plan-1', phase: 'end', state: 'SUCCESS', kind: 'subagent',
+    }));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    const step = reply(chat).harnessSteps?.[0];
+    expect(step?.decision).toBe('');
+    expect(step?.tools[0]).toMatchObject({ name: 'agent_spawn', status: 'success' });
+
+    harness.emit?.(frame('done', { status: 'DONE' }));
+    harness.hold?.();
+    await pending;
+  });
+
+  it('Harness 只展示父级子 Agent 调度动作，不把子 Agent 内部输出写进轨迹', async () => {
+    const { chat, pending } = await startHarnessTurn(newAgent());
+    harness.emit?.(frame('delta', { text: '委派子 Agent 检查部署状态' }));
+    harness.emit?.(frame('tool', {
+      name: 'agent_spawn', callId: 'sub-1', phase: 'start', kind: 'subagent',
+    }));
+    harness.emit?.(frame('tool', {
+      name: 'agent_spawn', callId: 'sub-1', phase: 'end', state: 'SUCCESS', kind: 'subagent',
+    }));
+    harness.emit?.(frame('final', { text: '主 Agent 汇总后的结论' }));
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    const turn = reply(chat);
+    expect(turn.processNotes).toEqual([]);
+    expect(turn.harnessSteps).toHaveLength(1);
+    expect(turn.harnessSteps?.[0].tools[0]).toMatchObject({
+      name: 'agent_spawn',
+      kind: 'subagent',
+      status: 'success',
+    });
+    expect(JSON.stringify(turn.harnessSteps)).not.toContain('子 Agent 内部全文');
+    expect(turn.text).toBe('主 Agent 汇总后的结论');
+
+    harness.hold?.();
+    await pending;
+  });
+
+  it('Harness 点击停止时立即把仍在执行的行动标记为已取消', async () => {
+    const { chat, pending } = await startHarnessTurn(newAgent());
+    harness.emit?.(frame('run', {
+      sessionId: 'console-stop', userId: 'console', runId: 'run-stop',
+    }));
+    harness.emit?.(frame('delta', { text: '准备写入一批数据' }));
+    harness.emit?.(frame('tool', {
+      name: 'createEndpoint', callId: 'c-stop', phase: 'start', kind: 'tool',
+    }));
+    await nextTick();
+
+    await chat.stop();
+    await pending;
+
+    const turn = reply(chat);
+    expect(turn.status).toBe('cancelled');
+    expect(turn.harnessSteps?.[0].status).toBe('cancelled');
+    expect(turn.harnessSteps?.[0].tools[0].status).toBe('cancelled');
   });
 
   it('思考增量累加到 thinking，但过程默认折叠为低亮度旁注', async () => {
@@ -802,6 +949,54 @@ describe('useChat 打开历史会话', () => {
     expect(chat.userId.value).toBe('wo7U1');
     expect(chat.turns.value.map((t) => t.text)).toEqual(['帮我查工时', '好的']);
     expect(chat.loadingHistory.value).toBe(false);
+  });
+
+  it('切回历史会话时按 turnId 恢复 Harness 公开行动轨迹，行动框不会消失', async () => {
+    const agent = newAgent();
+    const sessionId = 'harness-history';
+    const storageKey = `md-agent-harness-actions:${agent}:admin:${sessionId}`;
+    try {
+      const { chat, pending } = await startHarnessTurn(agent);
+      harness.emit?.(frame('run', {
+        sessionId, userId: 'admin', runId: 'run-harness-history', turnId: 'turn-harness-history',
+      }));
+      harness.emit?.(frame('delta', { text: '先查询目标接口和数据结构' }));
+      harness.emit?.(frame('tool', {
+        name: 'listEndpoints', callId: 'c-1', phase: 'start', kind: 'tool',
+      }));
+      harness.emit?.(frame('tool', {
+        name: 'listEndpoints', callId: 'c-1', phase: 'end', state: 'SUCCESS', kind: 'tool',
+      }));
+      harness.emit?.(frame('delta', { text: '已找到两个候选接口' }));
+      harness.emit?.(frame('final', { text: '查询完成' }));
+      harness.emit?.(frame('done', { status: 'DONE' }));
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      harness.hold?.();
+      await pending;
+
+      expect(reply(chat).harnessSteps?.[0]).toMatchObject({
+        decision: '先查询目标接口和数据结构',
+        status: 'done',
+      });
+      expect(window.localStorage.getItem(storageKey)).toBeTruthy();
+
+      // 历史接口只回最终正文与 turnId；切回会话时由持久化轨迹补回行动框。
+      historyHarness.load = async () => {
+        const archived = histTurn('h-1', 'assistant', '查询完成');
+        archived.turnId = 'turn-harness-history';
+        return [histTurn('h-0', 'user', '查询接口'), archived];
+      };
+      await chat.openSession('admin', sessionId);
+
+      const restored = chat.turns.value.find((turn) => turn.role === 'assistant');
+      expect(restored?.harness).toBe(true);
+      expect(restored?.harnessSteps?.[0]).toMatchObject({
+        decision: '先查询目标接口和数据结构',
+        tools: [{ name: 'listEndpoints', status: 'success' }],
+      });
+    } finally {
+      window.localStorage.removeItem(storageKey);
+    }
   });
 
   it('读历史失败时保留会话键，只把原因挂到页面级 error 上', async () => {

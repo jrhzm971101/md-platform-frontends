@@ -23,7 +23,7 @@ import type {
   PermissionRuleView,
   PermissionTargetType,
 } from '@/api/controlplane/types';
-import { confirmDeleteAction, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmDeleteAction, messageOf, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
 import { formatRelative } from '@/lib/format';
 import { queryKeys } from '@/lib/queryKeys';
 import PageHeader from '@/components/ui/PageHeader.vue';
@@ -286,7 +286,7 @@ const saveMutation = useMutation({
     notifySuccess(editingKey.value ? '权限规则已保存' : '权限规则已创建');
   },
   onError: (err) => {
-    formError.value = err instanceof Error ? err.message : String(err);
+    formError.value = messageOf(err);
     notifyFailure(err, '保存权限规则失败');
   },
 });

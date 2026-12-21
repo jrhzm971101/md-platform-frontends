@@ -17,7 +17,7 @@ import {
   saveToolGroup,
 } from '@/api/controlplane';
 import type { PermissionRuleView, ToolGroupUpsert, ToolGroupView } from '@/api/controlplane/types';
-import { confirmDeleteAction, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmDeleteAction, messageOf, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
 import { formatRelative } from '@/lib/format';
 import { queryKeys } from '@/lib/queryKeys';
 import PageHeader from '@/components/ui/PageHeader.vue';
@@ -207,7 +207,7 @@ const saveMutation = useMutation({
     notifySuccess(editingKey.value ? '工具组已保存' : '工具组已创建', '重载已绑定该组的 Agent 后生效');
   },
   onError: (err) => {
-    formError.value = err instanceof Error ? err.message : String(err);
+    formError.value = messageOf(err);
     notifyFailure(err, '保存工具组失败');
   },
 });

@@ -86,4 +86,16 @@ describe('权限错误兜底文案', () => {
     await expect(readApiError(new Response(null, { status: 401 })))
       .resolves.toBe('未登录或登录已过期，请重新登录');
   });
+
+  it('能读出被 SSE data 行包装的 403 JSON，而不是把协议文本显示给用户', async () => {
+    const response = new Response(
+      'data:{"error":"没有资源访问权限: AGENT/nine_data_agent",'
+      + '"code":"RESOURCE_ACCESS_DENIED",'
+      + '"detail":{"resourceKey":"nine_data_agent","resourceType":"AGENT"}}',
+      { status: 403, headers: { 'Content-Type': 'text/event-stream' } },
+    );
+
+    await expect(readApiError(response))
+      .resolves.toBe('没有资源访问权限: AGENT/nine_data_agent');
+  });
 });

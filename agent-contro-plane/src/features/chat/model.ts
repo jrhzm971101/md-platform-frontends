@@ -166,6 +166,8 @@ export interface ChatTurn {
   status: 'streaming' | 'stopping' | 'awaiting' | 'cancelled' | 'done' | 'error';
   /** 失败摘要；status 不是 error 时为空串。 */
   error: string;
+  /** 结构化失败信息，供页面按错误类型选择更友好的展示方式。 */
+  failure?: import('./failure').ChatFailure;
   /** 当前待确认批次；确认提交或恢复后清空。 */
   confirmation?: ChatConfirmation | null;
   /** 服务端稳定 Turn；旧历史消息可能没有。 */

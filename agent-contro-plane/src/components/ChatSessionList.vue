@@ -26,6 +26,7 @@ import { fetchSessions, renameSession, type SessionRow } from '@/api/sessions';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { queryKeys } from '@/lib/queryKeys';
 import { ellipsizeMiddle, formatRelative } from '@/lib/format';
+import { userFacingErrorMessage } from '@/lib/userFacingError';
 import {
   baselineSeenAt,
   isRunningStatus,
@@ -199,7 +200,7 @@ async function rename(row: SessionRow): Promise<void> {
     await refetch();
     ElMessage.success('会话已重命名');
   } catch (cause) {
-    ElMessage.error(cause instanceof Error ? cause.message : '重命名失败');
+    ElMessage.error(userFacingErrorMessage(cause));
   }
 }
 

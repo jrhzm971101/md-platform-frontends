@@ -20,11 +20,13 @@ import {
 } from './api';
 import { fetchSessionDetail } from '@/api/sessions';
 import type { ToolApprovalResolvedEvent } from './approvalSync';
+import { chatFailureFromCause, chatFailureFromFrame } from './failure';
 import { CHAT_HISTORY_PAGE_SIZE, loadConversationPage } from './history';
 import { CONSOLE_USER_ID } from './model';
 import { platformGovernanceApi } from '@/api/platformGovernance';
 import { isToolApprover, readCurrentUsername } from '@/lib/auth';
 import { ApiError } from '@/lib/apiClient';
+import { userFacingErrorMessage } from '@/lib/userFacingError';
 import type {
   ChatConfirmation,
   ChatAttachment,
@@ -563,6 +565,7 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
           turn.status = 'cancelled';
           turn.activity = '';
           turn.error = '';
+          turn.failure = undefined;
           turn.confirmation = null;
           // 用户主动停止时保留已经收到的最后一段，并把旧后端未发 final 的部分视为最终交付。
           if (turn.text) turn.finalized = true;
@@ -576,6 +579,7 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
             turn.executionOpen = frame.data.status === 'ERROR';
           }
           turn.activity = '';
+          if (frame.data.status !== 'ERROR') turn.failure = undefined;
           turn.confirmation = null;
           turn.externalApproval = false;
           if (frame.data.status !== 'ERROR' && turn.text) turn.finalized = true;
@@ -597,7 +601,7 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
         }
         if (!harnessMode && !turn.finalized) demoteDraftToProcess(turn);
         turn.status = 'error';
-        turn.error = text(frame.data.message);
+        applyFailure(turn, chatFailureFromFrame(frame.data));
         turn.activity = '';
         turn.confirmation = null;
         turn.externalApproval = false;
@@ -996,7 +1000,7 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
       } else {
         frames.flush();
         reply.status = 'error';
-        reply.error = describe(cause);
+        applyFailure(reply, chatFailureFromCause(cause));
       }
     } finally {
       frames.dispose();
@@ -1073,7 +1077,7 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
       } else {
         frames.flush();
         reply.status = 'error';
-        reply.error = describe(cause);
+        applyFailure(reply, chatFailureFromCause(cause));
         approvalBaselines.delete(confirmation.confirmationId);
       }
     } finally {
@@ -1405,7 +1409,7 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
         settleAbort(reply);
       } else {
         reply.status = 'error';
-        reply.error = describe(cause);
+        applyFailure(reply, chatFailureFromCause(cause));
         if (cause instanceof ApiError && cause.status === 404) {
           clearPersistedRun(agent, saved.runId);
         }
@@ -1799,6 +1803,14 @@ function compactProcessText(raw: string): string {
  * 看着像请求发错了地方）。ApiError 继承自 Error，所以一个分支就够。
  */
 function describe(cause: unknown): string {
-  if (cause instanceof Error) return cause.message;
-  return String(cause);
+  return userFacingErrorMessage(cause);
+}
+
+function applyFailure(
+  turn: ChatTurn,
+  failure: ReturnType<typeof chatFailureFromCause>,
+): void {
+  turn.error = failure.message;
+  // 普通错误仍走原有的一行摘录；权限拒绝交给页面渲染专门的引导卡片。
+  turn.failure = failure.kind === 'permission_denied' ? failure : undefined;
 }

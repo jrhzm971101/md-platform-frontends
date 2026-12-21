@@ -30,7 +30,8 @@ import FilterField from '@/components/ui/FilterField.vue';
 import MetricCard from '@/components/ui/MetricCard.vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import TableCard from '@/components/ui/TableCard.vue';
-import { confirmDeleteAction, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmDeleteAction, messageOf, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { friendlyIngestionTaskError } from '@/features/knowledge/ingestionError';
 import {
   AUTH_DISABLED,
   PLATFORM_PERMISSION_WILDCARD,
@@ -349,7 +350,7 @@ async function submitFiles() {
     } catch (error) {
       updateItem(item.name, {
         state: 'error',
-        message: error instanceof Error ? error.message : String(error),
+        message: messageOf(error),
       });
     }
   }
@@ -384,7 +385,7 @@ async function submitLocation() {
   } catch (error) {
     updateItem(location, {
       state: 'error',
-      message: error instanceof Error ? error.message : String(error),
+      message: messageOf(error),
     });
   } finally {
     importing.value = false;
@@ -460,7 +461,7 @@ function taskStatusTone(status: RagIngestionTaskStatus): 'wait' | 'react' | 'ok'
 
 function taskDetail(task: RagIngestionTask): string {
   if (task.status === 'FAILED') {
-    return task.errorMessage || task.message || '文档处理失败';
+    return friendlyIngestionTaskError(task);
   }
   if (task.status === 'SUCCEEDED') {
     return `已生成 ${task.chunksIndexed} 个内容片段`;

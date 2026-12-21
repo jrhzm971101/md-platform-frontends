@@ -20,6 +20,11 @@ import PageHeader from '@/components/ui/PageHeader.vue';
 import { readCurrentUsername } from '@/lib/auth';
 import { formatRelative } from '@/lib/format';
 import { queryKeys } from '@/lib/queryKeys';
+import {
+  permissionErrorMessage,
+  userFacingErrorFromFrame,
+  userFacingErrorMessage,
+} from '@/lib/userFacingError';
 
 interface KnowledgeAnswer {
   id: string;
@@ -608,7 +613,10 @@ async function runQuestion(
         return;
       }
       if (frame.type === 'error' && !streamError) {
-        streamError = valueText(frame.data.message) || '知识问答失败';
+        const failure = userFacingErrorFromFrame(frame.data);
+        streamError = failure.kind === 'permission_denied'
+          ? permissionErrorMessage(failure)
+          : failure.message || '知识问答失败';
         return;
       }
       if (frame.type === 'done' && valueText(frame.data.status) === 'CANCELLED') {
@@ -639,7 +647,7 @@ async function runQuestion(
       response: null,
       streamText: '',
       streamResources: [],
-      error: error instanceof Error ? error.message : String(error),
+      error: userFacingErrorMessage(error),
     });
   } finally {
     if (activeRequest === controller) {

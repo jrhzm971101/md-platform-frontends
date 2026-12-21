@@ -172,7 +172,15 @@ async function readFailure(response: Response): Promise<string> {
     const body = await response.json() as {
       error?: unknown;
       message?: unknown;
+      code?: unknown;
     };
+    if (
+      body.code === 'RESOURCE_ACCESS_DENIED'
+      || body.code === 'PLATFORM_PERMISSION_DENIED'
+      || (typeof body.error === 'string' && body.error.includes('没有资源访问权限'))
+    ) {
+      return '当前账号没有访问该知识库或智能体的权限，请联系管理员开通后再试。';
+    }
     if (typeof body.error === 'string' && body.error) return body.error;
     if (typeof body.message === 'string' && body.message) return body.message;
   } catch {

@@ -139,18 +139,48 @@ export async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
 async function readApiFailure(response: Response): Promise<{ message: string; detail: unknown }> {
   const text = await response.text().catch(() => '');
   if (text) {
-    try {
-      const body = JSON.parse(text) as { error?: unknown; message?: unknown };
+    const body = parseFailureBody(text) as { error?: unknown; message?: unknown } | null;
+    if (body) {
       if (typeof body.error === 'string' && body.error) return { message: body.error, detail: body };
       if (typeof body.message === 'string' && body.message) {
         return { message: body.message, detail: body };
       }
       return { message: statusFallback(response.status), detail: body };
-    } catch {
-      if (text.length < 400) return { message: text, detail: null };
     }
+    if (text.length < 400) return { message: text, detail: null };
   }
   return { message: statusFallback(response.status), detail: null };
+}
+
+/**
+ * 解析普通 JSON 与 SSE 包装的 JSON。
+ *
+ * 某些接口声明 produces=text/event-stream，鉴权在进入流之前失败时，全局异常
+ * 处理器仍可能把 403 body 写成 `data:{"error":...}`。如果只 JSON.parse(text)，
+ * 页面就会把整段协议文本当成错误消息展示。
+ */
+function parseFailureBody(text: string): unknown {
+  const raw = text.trim();
+  if (!raw) return null;
+  const candidates: string[] = [];
+  if (raw.startsWith('data:')) {
+    const data = raw
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).trimStart())
+      .join('\n')
+      .trim();
+    if (data) candidates.push(data);
+  }
+  candidates.push(raw);
+  for (const candidate of candidates) {
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      // 继续尝试下一种形态，全部失败时由调用方按普通文本兜底。
+    }
+  }
+  return null;
 }
 
 function statusFallback(status: number): string {

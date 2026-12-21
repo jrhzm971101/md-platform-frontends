@@ -17,11 +17,12 @@
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
-import { ArrowDown, Check, CopyDocument } from '@element-plus/icons-vue';
+import { ArrowDown, Check, CopyDocument, Lock } from '@element-plus/icons-vue';
 import { queryKeys } from '@/lib/queryKeys';
 import { formatBytes, formatDateTime } from '@/lib/format';
 import { queryString } from '@/lib/links';
 import { isToolApprover } from '@/lib/auth';
+import { userFacingErrorMessage } from '@/lib/userFacingError';
 import { downloadChatArtifact, fetchChatAgents } from '@/features/chat/api';
 import { useChat } from '@/features/chat/useChat';
 import { subscribeToolApprovalResolved } from '@/features/chat/approvalSync';
@@ -208,7 +209,7 @@ async function addFiles(files: File[]): Promise<void> {
       });
     }
   } catch (error) {
-    attachmentError.value = error instanceof Error ? error.message : '读取附件失败';
+    attachmentError.value = userFacingErrorMessage(error);
   } finally {
     preparingAttachments.value = false;
   }
@@ -232,7 +233,7 @@ async function saveArtifact(artifact: ChatArtifact): Promise<void> {
     await downloadChatArtifact(artifact);
   } catch (cause) {
     artifactError.value[artifact.artifactId] =
-      cause instanceof Error ? cause.message : '文件下载失败';
+      userFacingErrorMessage(cause);
   } finally {
     artifactBusy.value[artifact.artifactId] = false;
     artifactUiVersion.value += 1;
@@ -334,6 +335,55 @@ const historyEmpty = computed(() =>
 const agentLabel = computed(
   () => agentList.value.find((item) => item.name === agentId.value)?.displayName ?? agentId.value,
 );
+
+const RESOURCE_TYPE_LABELS: Record<string, string> = {
+  AGENT: '智能体',
+  SKILL: '技能',
+  PROMPT: 'Prompt',
+  MODEL: '模型',
+  WORKFLOW: '工作流',
+  TOOL: '工具',
+  TOOL_GROUP: '工具组',
+  MCP: 'MCP',
+  MIDDLEWARE: '中间件',
+  CHANNEL: '渠道',
+  ENVIRONMENT: '环境',
+  SCHEDULE: '定时任务',
+};
+
+function permissionResourceType(turn: ChatTurn): string {
+  return (turn.failure?.resourceType ?? 'AGENT').toUpperCase();
+}
+
+function permissionResourceName(turn: ChatTurn): string {
+  const key = turn.failure?.resourceKey;
+  if (permissionResourceType(turn) === 'AGENT' && (!key || key === agentId.value)) {
+    return agentLabel.value || key || '当前智能体';
+  }
+  return key || '当前资源';
+}
+
+function permissionTitle(turn: ChatTurn): string {
+  return permissionResourceType(turn) === 'AGENT'
+    ? '暂时无法使用该智能体'
+    : '暂时没有访问权限';
+}
+
+function permissionDescription(turn: ChatTurn): string {
+  const type = permissionResourceType(turn);
+  const name = permissionResourceName(turn);
+  const typeLabel = RESOURCE_TYPE_LABELS[type] ?? '资源';
+  if (type === 'AGENT') {
+    return `当前账号未开通「${name}」的访问权限。请联系管理员为账号分配该智能体权限，或切换到其他智能体后再试。`;
+  }
+  return `当前账号没有访问「${name}」的${typeLabel}权限。请联系管理员开通后再试。`;
+}
+
+function permissionReference(turn: ChatTurn): string {
+  const key = turn.failure?.resourceKey;
+  if (!key || key === permissionResourceName(turn)) return '';
+  return key;
+}
 
 /* 列表拉回来之后替用户选第一个：只有一个 agent 时这是最省事的默认值，
    「什么都不选就发送」是这一页最没意义的错误。 */
@@ -1220,7 +1270,25 @@ function scrollTurnIntoView(turnId: string): void {
                   </div>
                 </div>
 
-                <p v-if="turn.status === 'error'" class="bub__err">{{ turn.error || '调用失败' }}</p>
+                <div
+                  v-if="turn.status === 'error' && turn.failure?.kind === 'permission_denied'"
+                  class="bub__permission"
+                  role="alert"
+                >
+                  <span class="bub__permission-icon" aria-hidden="true">
+                    <el-icon><Lock /></el-icon>
+                  </span>
+                  <div class="bub__permission-body">
+                    <strong class="bub__permission-title">{{ permissionTitle(turn) }}</strong>
+                    <p class="bub__permission-text">{{ permissionDescription(turn) }}</p>
+                    <p v-if="permissionReference(turn)" class="bub__permission-ref">
+                      资源标识：<code>{{ permissionReference(turn) }}</code>
+                    </p>
+                  </div>
+                </div>
+                <p v-else-if="turn.status === 'error'" class="bub__err">
+                  {{ turn.error || '调用失败' }}
+                </p>
                 <p v-if="turn.status === 'cancelled'" class="bub__cancelled">已停止</p>
                 <!--
                   链路入口：拿到 runId 才出现（见 features/chat/model.ts 的 ChatTurn.runId）。
@@ -3198,6 +3266,52 @@ function scrollTurnIntoView(turnId: string): void {
   color: var(--red);
   font-size: 13px;
   overflow-wrap: anywhere;
+}
+.bub__permission {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 12px 14px;
+  max-width: 640px;
+  border: 1px solid var(--amb-line);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--amb-bg) 72%, var(--panel));
+}
+.bub__permission-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--amb-line);
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--amb);
+  font-size: 15px;
+}
+.bub__permission-body {
+  min-width: 0;
+}
+.bub__permission-title {
+  display: block;
+  color: var(--t1);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.bub__permission-text {
+  margin: 4px 0 0;
+  color: var(--t2);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.bub__permission-ref {
+  margin: 6px 0 0;
+  color: var(--t3);
+  font-size: 12px;
+}
+.bub__permission-ref code {
+  font-family: var(--mono);
 }
 .bub__notice {
   margin: 8px 0 0;

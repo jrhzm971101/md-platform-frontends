@@ -11,6 +11,7 @@
  */
 import { onBeforeUnmount, ref, shallowRef, watch, type Ref } from 'vue';
 import { highestSequence, mergeContiguousEvents } from '@/features/conversation/eventCursor';
+import { userFacingErrorMessage } from '@/lib/userFacingError';
 import { fetchRunEvents, streamRunEvents } from './api';
 import type { TraceEvent } from './model';
 
@@ -122,7 +123,7 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
       if (current === generation) {
         terminalError.value = terminalStatus(cause);
         if (terminalError.value) streamReady.value = false;
-        error.value = cause instanceof Error ? cause.message : String(cause);
+        error.value = userFacingErrorMessage(cause);
       }
     } finally {
       if (current === generation) loading.value = false;
@@ -189,7 +190,7 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
         error.value = null;
       } catch (cause) {
         if (current !== generation) return;
-        error.value = cause instanceof Error ? cause.message : String(cause);
+        error.value = userFacingErrorMessage(cause);
         terminalError.value = terminalStatus(cause);
         retry = !terminalError.value;
       } finally {
@@ -240,7 +241,7 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
       (cause) => {
         terminalError.value = terminalStatus(cause);
         if (terminalError.value) streamReady.value = false;
-        error.value = cause.message;
+        error.value = userFacingErrorMessage(cause);
       },
       { getAfter: () => cursor, onOpen: () => (error.value = null) },
     );

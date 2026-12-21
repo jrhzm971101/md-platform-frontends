@@ -807,6 +807,27 @@ describe('useChat 错误文案', () => {
 
     expect(reply(chat).error).toBe('Failed to fetch');
   });
+
+  it('403 被 SSE data 包装时提取权限资源，而不是把协议文本挂到错误上', async () => {
+    const { chat, pending } = await startTurn(newAgent());
+    const raw = 'data:{"error":"没有资源访问权限: AGENT/nine_data_agent",'
+      + '"code":"RESOURCE_ACCESS_DENIED",'
+      + '"detail":{"resourceKey":"nine_data_agent","resourceType":"AGENT"}}';
+
+    harness.fail?.(new ApiError(raw, 403, null));
+    await pending;
+
+    const turn = reply(chat);
+    expect(turn.status).toBe('error');
+    expect(turn.error).toBe('没有资源访问权限: AGENT/nine_data_agent');
+    expect(turn.failure).toEqual({
+      kind: 'permission_denied',
+      message: '没有资源访问权限: AGENT/nine_data_agent',
+      code: 'RESOURCE_ACCESS_DENIED',
+      resourceType: 'AGENT',
+      resourceKey: 'nine_data_agent',
+    });
+  });
 });
 
 describe('useChat 停止', () => {

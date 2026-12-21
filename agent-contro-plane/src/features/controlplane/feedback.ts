@@ -15,11 +15,16 @@
 import { h } from 'vue';
 import { ElMessageBox, ElNotification } from 'element-plus';
 import { referencingAgentsOf, violationsOf } from '@/api/controlplane';
+import {
+  permissionErrorMessage,
+  userFacingErrorFromCause,
+  userFacingErrorMessage,
+} from '@/lib/userFacingError';
 
 const LIST_STYLE = 'margin: 0; padding-left: 18px; line-height: 1.8;';
 
 export function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return userFacingErrorMessage(error);
 }
 
 export function notifyFailure(error: unknown, title = '操作失败'): void {
@@ -48,6 +53,17 @@ export function notifyFailure(error: unknown, title = '操作失败'): void {
         h('div', '先在这些 agent 上解绑，再回来删除：'),
         h('div', { style: 'font-family: var(--mono); font-size: 12.5px; margin-top: 4px' }, references.join('、')),
       ]),
+    });
+    return;
+  }
+
+  const failure = userFacingErrorFromCause(error);
+  if (failure.kind === 'permission_denied') {
+    ElNotification({
+      title: '暂无访问权限',
+      type: 'warning',
+      duration: 0,
+      message: permissionErrorMessage(failure),
     });
     return;
   }

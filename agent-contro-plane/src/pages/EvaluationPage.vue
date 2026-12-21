@@ -9,7 +9,7 @@ import { computed, reactive, ref } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { confirmDeleteAction } from '@/features/controlplane/feedback';
+import { confirmDeleteAction, messageOf } from '@/features/controlplane/feedback';
 import {
   cancelEvaluationRun,
   compareEvaluationRuns,
@@ -890,7 +890,7 @@ function checkText(check: Record<string, unknown>): string {
 }
 
 function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return messageOf(error);
 }
 
 function durationDelta(value: number): string {

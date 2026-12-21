@@ -4157,9 +4157,12 @@ describe('对话页左侧的最近会话', () => {
       expect(thread).toContain('昨天的日报已经生成。');
       expect(lastStateMessagesRequest()).toContain('limit=40');
 
-      const rails = wrapper.findAll('.turn-rail');
+      const navigation = wrapper.find('.turn-nav');
+      expect(navigation.exists()).toBe(true);
+      const rails = navigation.findAll('.turn-rail');
       expect(rails).toHaveLength(1);
-      expect(rails[0].find('.turn-rail__tip').text()).toContain('帮我看下昨天日报');
+      await rails[0].trigger('mouseenter');
+      expect(wrapper.find('.turn-rail__tip').text()).toContain('帮我看下昨天日报');
 
       /* 工具调用留了一行提示，而思考默认是收起的（长会话全展开能滚出好几屏） */
       expect(thread).toContain('调用过 taskList');
@@ -4174,6 +4177,30 @@ describe('对话页左侧的最近会话', () => {
       expect(processBody.text()).toContain('先确认有没有可用的任务模板');
     } finally {
       wrapper.unmount();
+    }
+  });
+
+  it('左侧定位横杆点击后平滑滚动到对应提问', async () => {
+    const original = HTMLElement.prototype.scrollIntoView;
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    const wrapper = await mountRoute('/chat/test_agent');
+    try {
+      await wrapper.findAll('.rail .sc')[0].trigger('click');
+      await settle();
+
+      const rail = wrapper.find('.turn-nav .turn-rail');
+      expect(rail.exists()).toBe(true);
+      await rail.trigger('click');
+
+      expect(scrollIntoView).toHaveBeenCalledWith({
+        block: 'center',
+        behavior: 'smooth',
+      });
+      expect(rail.classes()).toContain('turn-rail--active');
+    } finally {
+      wrapper.unmount();
+      HTMLElement.prototype.scrollIntoView = original;
     }
   });
 

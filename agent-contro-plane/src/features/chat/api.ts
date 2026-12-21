@@ -149,6 +149,24 @@ export async function streamConfirm(
   );
 }
 
+/** 切页或网络断开后，按 runId 重新订阅同一份后台执行流。 */
+export async function streamRun(
+  agentId: string,
+  runId: string,
+  onFrame: (frame: ChatFrame) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await apiResponse(
+    buildUrl(`/api/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(runId)}/stream`),
+    {
+      method: 'GET',
+      headers: { Accept: 'text/event-stream' },
+      signal,
+    },
+  );
+  await consumeSse(response, onFrame);
+}
+
 /** 恢复当前会话的平台文件；后端按 JWT/操作者身份校验归属。 */
 export async function fetchChatArtifacts(
   agentId: string,
@@ -307,6 +325,13 @@ async function streamSse(
     headers: { Accept: 'text/event-stream' },
     signal,
   });
+  await consumeSse(response, onFrame);
+}
+
+async function consumeSse(
+  response: Response,
+  onFrame: (frame: ChatFrame) => void,
+): Promise<void> {
   if (!response.body) throw new Error('对话流没有响应体');
 
   const reader = response.body.getReader();

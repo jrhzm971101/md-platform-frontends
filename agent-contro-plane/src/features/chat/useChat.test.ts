@@ -35,6 +35,18 @@ const confirmHarness = vi.hoisted(() => ({
   confirmationId: '',
 }));
 
+const runHarness = vi.hoisted(() => ({
+  emit: null as null | ((frame: unknown) => void),
+  hold: null as null | (() => void),
+  fail: null as null | ((cause: unknown) => void),
+  calls: [] as Array<[string, string]>,
+}));
+
+const executionHarness = vi.hoisted(() => ({
+  status: 'DONE',
+  terminal: true,
+}));
+
 const cancelHarness = vi.hoisted(() => ({
   calls: [] as Array<[string, string, string]>,
   status: 'CANCEL_REQUESTED',
@@ -109,17 +121,33 @@ vi.mock('./api', () => ({
       reject(aborted);
     });
   }),
+  streamRun: (
+    agentId: string,
+    runId: string,
+    onFrame: (frame: unknown) => void,
+    signal?: AbortSignal,
+  ) => new Promise<void>((resolve, reject) => {
+    runHarness.calls.push([agentId, runId]);
+    runHarness.emit = onFrame;
+    runHarness.hold = resolve;
+    runHarness.fail = reject;
+    signal?.addEventListener('abort', () => {
+      const aborted = new Error('aborted');
+      aborted.name = 'AbortError';
+      reject(aborted);
+    });
+  }),
   fetchRunExecution: (agentId: string, runId: string) => Promise.resolve({
     runId,
     agentId,
     userId: 'console',
     sessionId: 's',
-    status: 'DONE',
+    status: executionHarness.status,
     statusReason: null,
     ownerInstance: 'owner',
     cancelRequestedAtMs: null,
     leaseExpiresAtMs: null,
-    terminal: true,
+    terminal: executionHarness.terminal,
     cancellable: false,
   }),
   cancelChatRun: (agentId: string, runId: string, userId: string) => {
@@ -706,6 +734,50 @@ function histTurn(id: string, role: 'user' | 'assistant', text: string): ChatTur
     activity: '', runId: '', status: 'done', error: '',
   };
 }
+
+describe('useChat 恢复后台运行', () => {
+  it('按会话存储中的 runId 重新订阅，不重复发起模型请求', async () => {
+    const agent = newAgent();
+    const key = `md-agent-active-run:${agent}`;
+    executionHarness.status = 'RUNNING';
+    executionHarness.terminal = false;
+    runHarness.calls.length = 0;
+    historyHarness.load = async () => [];
+    window.sessionStorage.setItem(key, JSON.stringify({
+      runId: 'run-bg',
+      sessionId: 's-bg',
+      userId: 'admin',
+      userText: '后台继续',
+    }));
+    try {
+      const chat = useChat(() => agent);
+      const restoring = chat.restoreActiveRun();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(runHarness.calls).toEqual([[agent, 'run-bg']]);
+      expect(chat.sessionId.value).toBe('s-bg');
+      expect(chat.turns.value[0]).toMatchObject({ role: 'user', text: '后台继续' });
+
+      runHarness.emit?.(frame('run', {
+        sessionId: 's-bg', userId: 'admin', runId: 'run-bg', turnId: 'turn-bg',
+      }));
+      runHarness.emit?.(frame('delta', { text: '恢复输出' }));
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      runHarness.emit?.(frame('final', { text: '恢复完成' }));
+      runHarness.emit?.(frame('done', { status: 'DONE' }));
+      runHarness.hold?.();
+      await restoring;
+
+      expect(chat.turns.value.map((turn) => turn.text)).toEqual(['后台继续', '恢复完成']);
+      expect(chat.sending.value).toBe(false);
+      expect(window.sessionStorage.getItem(key)).toBeNull();
+    } finally {
+      window.sessionStorage.removeItem(key);
+      executionHarness.status = 'DONE';
+      executionHarness.terminal = true;
+    }
+  });
+});
 
 describe('useChat 打开历史会话', () => {
   beforeEach(() => {

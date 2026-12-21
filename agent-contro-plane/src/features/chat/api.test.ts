@@ -16,7 +16,7 @@ vi.mock('@/lib/apiClient', () => ({
 }));
 
 import { apiResponse } from '@/lib/apiClient';
-import { fileNameFromDisposition, streamChat } from './api';
+import { fileNameFromDisposition, streamChat, streamRun } from './api';
 
 describe('streamChat', () => {
   it('优先解析 RFC 5987 中文文件名', () => {
@@ -98,5 +98,22 @@ describe('streamChat', () => {
       ['DOCUMENT', 'a.pdf'],
       ['DOCUMENT', 'b.txt'],
     ]);
+  });
+
+  it('streamRun 按 runId 重新订阅已有后台执行', async () => {
+    const encoder = new TextEncoder();
+    streamHarness.read.mockReset();
+    streamHarness.read.mockResolvedValueOnce({
+      done: false,
+      value: encoder.encode('data: {"type":"done","data":{"status":"DONE"}}\n\n'),
+    });
+    const frames: string[] = [];
+
+    await streamRun('demo', 'run/1', (frame) => frames.push(frame.type));
+
+    const [url, init] = vi.mocked(apiResponse).mock.calls.at(-1) ?? [];
+    expect(url).toBe('/api/agents/demo/runs/run%2F1/stream');
+    expect(init?.method).toBe('GET');
+    expect(frames).toEqual(['done']);
   });
 });

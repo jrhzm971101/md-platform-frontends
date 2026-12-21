@@ -58,7 +58,7 @@ const {
   turns, sessionId, userId, sending, loadingHistory, loadingEarlier, hasMoreHistory,
   error: chatError, lastTurn,
   pendingConfirmation, externalApprovalPending,
-  send, confirm, approveAsAdministrator, stop, reset, openSession, loadEarlier,
+  send, confirm, approveAsAdministrator, stop, reset, openSession, restoreActiveRun, loadEarlier,
   refreshPendingConfirmation, applyExternalApproval,
 } = useChat(() => agentId.value);
 
@@ -93,6 +93,12 @@ const agentList = computed(() => agents.value ?? []);
  * 一次点击看起来像跳了两下。带上 sessionId 之后，点下去就立刻是对话形态。
  */
 const hasThread = computed(() => turns.value.length > 0 || Boolean(sessionId.value));
+const userTurns = computed(() => turns.value.filter((turn) => turn.role === 'user'));
+const activeRailTurnId = ref('');
+const hoveredRailTurnId = ref('');
+const hoveredRailTurn = computed(() =>
+  userTurns.value.find((turn) => turn.id === hoveredRailTurnId.value) ?? null,
+);
 
 const canSend = computed(() =>
   (Boolean(draft.value.trim()) || pendingAttachments.value.length > 0)
@@ -382,6 +388,30 @@ function onStreamScroll(): void {
   const el = scroller.value;
   if (!el) return;
   stickToBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_THRESHOLD;
+  syncActiveRailTurn();
+}
+
+/** 让左侧定位条上的当前横杆跟着滚动位置走；未附着到可视区时退回最后一轮。 */
+function syncActiveRailTurn(): void {
+  const list = userTurns.value;
+  if (list.length === 0) {
+    activeRailTurnId.value = '';
+    return;
+  }
+  const el = scroller.value;
+  if (!el || el.clientHeight <= 0) {
+    activeRailTurnId.value = list[list.length - 1].id;
+    return;
+  }
+  const anchor = el.getBoundingClientRect().top + el.clientHeight * 0.4;
+  let active = list[0].id;
+  for (const turn of list) {
+    const node = document.getElementById(`msg-${turn.id}`);
+    if (!node) continue;
+    if (node.getBoundingClientRect().top <= anchor) active = turn.id;
+    else break;
+  }
+  activeRailTurnId.value = active;
 }
 
 watch(pendingConfirmation, (value) => {
@@ -399,6 +429,7 @@ watch(pendingConfirmation, (value) => {
 /** 用户主动发送或点击回到底部：意图明确，直接恢复跟随。 */
 function followBottom(smooth = false): void {
   stickToBottom.value = true;
+  activeRailTurnId.value = userTurns.value[userTurns.value.length - 1]?.id ?? '';
   const el = scroller.value;
   if (!el) return;
   const top = el.scrollHeight;
@@ -421,7 +452,10 @@ function scheduleFollowBottom(): void {
     scrollFollowTimer = null;
     if (!stickToBottom.value) return;
     const el = scroller.value;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+      syncActiveRailTurn();
+    }
   }, 50);
 }
 
@@ -457,6 +491,7 @@ watch([sessionId, loadingHistory], ([session, loading], [previousSession, previo
   void nextTick(() => {
     followBottom();
     scheduleFollowBottom();
+    syncActiveRailTurn();
   });
 });
 
@@ -520,6 +555,7 @@ onMounted(() => {
     if (applyExternalApproval(event)) syncApprovalPolling();
   });
   window.addEventListener('md-console:refresh', refreshConversationFromServer);
+  if (!route.query.sessionId) void restoreActiveRun();
 });
 
 onActivated(() => {
@@ -739,7 +775,11 @@ function railPrompt(turn: ChatTurn): string {
 }
 
 function scrollTurnIntoView(turnId: string): void {
-  const target = document.getElementById(`msg-${turnId}`);
+  stickToBottom.value = false;
+  activeRailTurnId.value = turnId;
+  // 先用本页 scroller 内的节点，测试或嵌入态下也能稳定定位；再兜底全局 id。
+  const target = scroller.value?.querySelector<HTMLElement>(`[id="msg-${turnId}"]`)
+    ?? document.getElementById(`msg-${turnId}`);
   if (!target) return;
   const reduceMotion = typeof window.matchMedia === 'function'
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -898,16 +938,6 @@ function scrollTurnIntoView(turnId: string): void {
               class="msg"
               :class="turn.role"
             >
-              <button
-                v-if="turn.role === 'user'"
-                type="button"
-                class="turn-rail"
-                :aria-label="`定位到提问：${railPrompt(turn)}`"
-                @click="scrollTurnIntoView(turn.id)"
-              >
-                <span class="turn-rail__line" aria-hidden="true" />
-                <span class="turn-rail__tip" role="tooltip">{{ railPrompt(turn) }}</span>
-              </button>
               <div class="msg__wrap">
                 <div class="bub">
                 <!--
@@ -1053,6 +1083,35 @@ function scrollTurnIntoView(turnId: string): void {
               </div>
             </div>
             </div>
+          </div>
+          <nav
+            v-if="userTurns.length"
+            class="turn-nav"
+            aria-label="对话定位"
+            @mouseleave="hoveredRailTurnId = ''"
+          >
+            <button
+              v-for="turn in userTurns"
+              :key="turn.id"
+              type="button"
+              class="turn-rail"
+              :class="{ 'turn-rail--active': activeRailTurnId === turn.id }"
+              :aria-label="`定位到提问：${railPrompt(turn)}`"
+              :aria-current="activeRailTurnId === turn.id ? 'location' : undefined"
+              @mouseenter="hoveredRailTurnId = turn.id"
+              @focus="hoveredRailTurnId = turn.id"
+              @blur="hoveredRailTurnId = ''"
+              @click="scrollTurnIntoView(turn.id)"
+            >
+              <span class="turn-rail__line" aria-hidden="true" />
+            </button>
+          </nav>
+          <div
+            v-if="hoveredRailTurn"
+            class="turn-rail__tip"
+            role="tooltip"
+          >
+            {{ railPrompt(hoveredRailTurn) }}
           </div>
           <button
             v-if="showJumpToBottom"
@@ -1512,19 +1571,6 @@ function scrollTurnIntoView(turnId: string): void {
   max-width: 820px;
   margin: 0 auto;
 }
-.thread::before {
-  content: '';
-  position: absolute;
-  top: 15px;
-  bottom: 15px;
-  left: 14px;
-  width: 1px;
-  background: var(--bd-soft);
-  pointer-events: none;
-}
-.thread--empty::before {
-  display: none;
-}
 .history-more {
   display: block;
   margin: 0 auto var(--s4);
@@ -1587,7 +1633,6 @@ function scrollTurnIntoView(turnId: string): void {
 .msg {
   position: relative;
   display: flex;
-  padding-left: 28px;
   margin-bottom: var(--s5);
   /*
    * 长会话的 DOM 很容易到几千个节点。让浏览器跳过视口外消息的布局与绘制，
@@ -1597,15 +1642,35 @@ function scrollTurnIntoView(turnId: string): void {
   content-visibility: auto;
   contain-intrinsic-size: auto 120px;
 }
-.turn-rail {
+.turn-nav {
   position: absolute;
-  top: 3px;
-  left: 2px;
-  z-index: 3;
+  top: 50%;
+  left: 12px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  max-height: calc(100% - 96px);
+  padding: 8px 5px;
+  overflow-y: auto;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--bd-soft) 65%, transparent);
+  scrollbar-width: none;
+  transform: translateY(-50%);
+  backdrop-filter: blur(8px);
+}
+.turn-nav::-webkit-scrollbar {
+  display: none;
+}
+.turn-rail {
+  position: relative;
   display: grid;
   place-items: center;
+  flex: 0 0 auto;
   width: 24px;
-  height: 24px;
+  height: 14px;
   padding: 0;
   color: var(--bd-strong);
   background: transparent;
@@ -1615,18 +1680,20 @@ function scrollTurnIntoView(turnId: string): void {
 }
 .turn-rail__line {
   display: block;
-  width: 12px;
+  width: 10px;
   height: 2px;
   background: currentColor;
   border-radius: 999px;
   transition: width var(--dur) var(--ease), background-color var(--dur) var(--ease);
 }
 .turn-rail:hover,
-.turn-rail:focus-visible {
+.turn-rail:focus-visible,
+.turn-rail--active {
   color: var(--pri);
 }
 .turn-rail:hover .turn-rail__line,
-.turn-rail:focus-visible .turn-rail__line {
+.turn-rail:focus-visible .turn-rail__line,
+.turn-rail--active .turn-rail__line {
   width: 18px;
 }
 .turn-rail:focus-visible {
@@ -1635,12 +1702,13 @@ function scrollTurnIntoView(turnId: string): void {
 }
 .turn-rail__tip {
   position: absolute;
-  top: 0;
-  left: 26px;
+  top: 50%;
+  left: 46px;
+  z-index: 6;
   width: max-content;
   max-width: min(320px, 58vw);
   padding: 8px 10px;
-  visibility: hidden;
+  transform: translateY(-50%);
   color: var(--t1);
   font-size: 12.5px;
   line-height: 1.6;
@@ -1652,13 +1720,6 @@ function scrollTurnIntoView(turnId: string): void {
   border: 1px solid var(--bd);
   border-radius: var(--r-sm);
   box-shadow: var(--sh-pop);
-  opacity: 0;
-  transition: opacity var(--dur) var(--ease);
-}
-.turn-rail:hover .turn-rail__tip,
-.turn-rail:focus-visible .turn-rail__tip {
-  visibility: visible;
-  opacity: 1;
 }
 .msg.user {
   justify-content: flex-end;

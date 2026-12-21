@@ -10,13 +10,21 @@
  * docs/develop/2026-09-21_chat-page-and-sse.md 的缺口表）。
  */
 import { computed, reactive, watch } from 'vue';
-import { cancelChatRun, fetchRunExecution, parseChatArtifact, streamChat, streamConfirm } from './api';
+import {
+  cancelChatRun,
+  fetchRunExecution,
+  parseChatArtifact,
+  streamChat,
+  streamConfirm,
+  streamRun,
+} from './api';
 import { fetchSessionDetail } from '@/api/sessions';
 import type { ToolApprovalResolvedEvent } from './approvalSync';
 import { CHAT_HISTORY_PAGE_SIZE, loadConversationPage } from './history';
 import { CONSOLE_USER_ID } from './model';
 import { platformGovernanceApi } from '@/api/platformGovernance';
 import { isToolApprover, readCurrentUsername } from '@/lib/auth';
+import { ApiError } from '@/lib/apiClient';
 import type {
   ChatConfirmation,
   ChatAttachment,
@@ -27,6 +35,8 @@ import type {
 
 /** 一个 agent 的会话。 */
 interface Conversation {
+  /** 所属 agent；后台 run 恢复时用它定位 sessionStorage 与接口路径。 */
+  agentId: string;
   /** 后端回执的会话键；空串 = 这个 agent 还没发过第一条。 */
   sessionId: string;
   /**
@@ -62,6 +72,7 @@ interface Conversation {
 
 /** agentId 还没确定时（列表正在加载）的兜底对象，只读不可写。 */
 const EMPTY: Conversation = {
+  agentId: '',
   sessionId: '',
   userId: '',
   turns: [],
@@ -83,6 +94,7 @@ const store = reactive<Record<string, Conversation>>({});
 function ensure(agentId: string): void {
   if (agentId && !store[agentId]) {
     store[agentId] = {
+      agentId,
       sessionId: '',
       userId: '',
       turns: [],
@@ -103,6 +115,82 @@ function ensure(agentId: string): void {
  * 全局只留一个句柄的话，第二个请求会把第一个的句柄覆盖掉，先发的那条就再也停不下来了。
  */
 const controllers = new Map<string, AbortController>();
+
+const ACTIVE_RUN_PREFIX = 'md-agent-active-run:';
+
+interface PersistedActiveRun {
+  runId: string;
+  sessionId: string;
+  userId: string;
+  userText: string;
+}
+
+function activeRunKey(agentId: string): string {
+  return `${ACTIVE_RUN_PREFIX}${agentId}`;
+}
+
+function readPersistedRun(agentId: string): PersistedActiveRun | null {
+  try {
+    const raw = window.sessionStorage.getItem(activeRunKey(agentId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedActiveRun>;
+    if (typeof parsed.runId !== 'string' || !parsed.runId
+        || typeof parsed.sessionId !== 'string' || !parsed.sessionId) {
+      return null;
+    }
+    return {
+      runId: parsed.runId,
+      sessionId: parsed.sessionId,
+      userId: typeof parsed.userId === 'string' ? parsed.userId : '',
+      userText: typeof parsed.userText === 'string' ? parsed.userText : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedRun(agentId: string, state: PersistedActiveRun): void {
+  try {
+    window.sessionStorage.setItem(activeRunKey(agentId), JSON.stringify(state));
+  } catch {
+    // sessionStorage 不可用时不影响当前页面内的对话。
+  }
+}
+
+function clearPersistedRun(agentId: string, runId?: string): void {
+  try {
+    if (runId) {
+      const current = readPersistedRun(agentId);
+      if (current && current.runId !== runId) return;
+    }
+    window.sessionStorage.removeItem(activeRunKey(agentId));
+  } catch {
+    // 存储被禁用时没有可清理的数据。
+  }
+}
+
+function runIdOf(turn: ChatTurn): string {
+  return turn.continuationRunId || turn.runId;
+}
+
+function rememberActiveRun(target: Conversation, turn: ChatTurn): void {
+  const runId = runIdOf(turn);
+  if (!runId || !target.agentId || !target.sessionId) return;
+  const at = target.turns.indexOf(turn);
+  let userText = '';
+  for (let i = at - 1; i >= 0; i -= 1) {
+    if (target.turns[i].role === 'user') {
+      userText = target.turns[i].text;
+      break;
+    }
+  }
+  writePersistedRun(target.agentId, {
+    runId,
+    sessionId: target.sessionId,
+    userId: target.userId,
+    userText,
+  });
+}
 
 /*
  * 每个 agent 的"取历史"序号，见 openSession。
@@ -189,6 +277,7 @@ export function useChat(agentId: () => string) {
         }
         const turnId = text(frame.data.turnId);
         if (turnId && !turn.turnId) turn.turnId = turnId;
+        rememberActiveRun(target, turn);
         break;
       }
       case 'delta':
@@ -321,6 +410,7 @@ export function useChat(agentId: () => string) {
           }
         }
         autoCollapseThinking(turn);
+        clearPersistedRun(target.agentId, runIdOf(turn));
         break;
       case 'error':
         target.sending = false;
@@ -331,6 +421,7 @@ export function useChat(agentId: () => string) {
         turn.confirmation = null;
         turn.externalApproval = false;
         autoCollapseThinking(turn);
+        clearPersistedRun(target.agentId, runIdOf(turn));
         break;
     }
   }
@@ -664,6 +755,7 @@ export function useChat(agentId: () => string) {
     target.sending = false;
     controllers.delete(agent);
     controller?.abort();
+    clearPersistedRun(agent, cancelRunId || undefined);
 
     // 极早期停止：run 帧尚未回来，服务端还没有可定位的 run，断开连接即可。
     if (!cancelRunId) return;
@@ -695,6 +787,7 @@ export function useChat(agentId: () => string) {
     // 作废在途的那次回放：新对话开始了，它不该再往空列表里铺上一个会话的内容
     openSeq.set(agentId(), (openSeq.get(agentId()) ?? 0) + 1);
     clearApprovalTracking(target);
+    clearPersistedRun(agentId());
     target.turns = [];
     target.sessionId = '';
     target.userId = '';
@@ -763,6 +856,107 @@ export function useChat(agentId: () => string) {
       target.error = describe(cause);
     } finally {
       if (openSeq.get(agent) === seq) target.loadingHistory = false;
+    }
+  }
+
+  /**
+   * 页面重载或重新进入后接回后台 run：不再向模型发一次请求，只按 runId
+   * 重新订阅服务端回放并恢复未完成的回答。
+   */
+  async function restoreActiveRun(): Promise<void> {
+    const agent = agentId();
+    if (!agent) return;
+    ensure(agent);
+    const target = store[agent];
+    if (target.sending || target.loadingHistory) return;
+    const saved = readPersistedRun(agent);
+    if (!saved) return;
+
+    let execution;
+    try {
+      execution = await fetchRunExecution(agent, saved.runId);
+    } catch {
+      clearPersistedRun(agent, saved.runId);
+      await openSession(saved.userId, saved.sessionId);
+      return;
+    }
+    if (agentId() !== agent) return;
+    if (execution.terminal) {
+      clearPersistedRun(agent, saved.runId);
+      await openSession(saved.userId, saved.sessionId);
+      return;
+    }
+
+    const seq = (openSeq.get(agent) ?? 0) + 1;
+    openSeq.set(agent, seq);
+    clearApprovalTracking(target);
+    target.sessionId = saved.sessionId;
+    target.userId = saved.userId;
+    target.turns = [];
+    target.error = '';
+    target.loadingHistory = true;
+    target.hasMoreHistory = false;
+    target.historyOffset = 0;
+    target.oldestHistoryMessageId = '';
+    try {
+      const page = await loadConversationPage(agent, saved.userId, saved.sessionId, {
+        limit: CHAT_HISTORY_PAGE_SIZE,
+        idOffset: 0,
+      });
+      if (openSeq.get(agent) !== seq || agentId() !== agent) return;
+      target.turns = page.turns;
+      target.hasMoreHistory = page.hasMore;
+      target.historyOffset = page.messageCount;
+      target.oldestHistoryMessageId = page.oldestMessageId ?? '';
+    } catch {
+      if (openSeq.get(agent) !== seq || agentId() !== agent) return;
+      // 归档尚未写入时仍可用本机保存的提问恢复出页面骨架。
+    } finally {
+      if (openSeq.get(agent) === seq) target.loadingHistory = false;
+    }
+
+    const last = target.turns[target.turns.length - 1];
+    if (last?.role !== 'user' && saved.userText) {
+      target.turns.push({
+        id: nextId('u'), role: 'user', text: saved.userText,
+        thinking: '', thinkingOpen: false, thinkingTouched: true,
+        activity: '', runId: '', status: 'done', error: '',
+      });
+    }
+    const reply: ChatTurn = {
+      id: nextId('a'), role: 'assistant', text: '',
+      thinking: '', thinkingOpen: false, thinkingTouched: false,
+      activity: '', finalized: false, processNotes: [], processOpen: false,
+      runId: saved.runId, status: 'streaming', error: '',
+    };
+    target.turns.push(reply);
+    target.sending = true;
+
+    const controller = new AbortController();
+    controllers.set(agent, controller);
+    const frames = createFrameSink(target, reply, true);
+    try {
+      await streamRun(agent, saved.runId, frames.consume, controller.signal);
+      frames.flush();
+      if (reply.status === 'streaming') reply.status = 'done';
+    } catch (cause) {
+      frames.flush();
+      if (cause instanceof Error && cause.name === 'AbortError') {
+        settleAbort(reply);
+      } else {
+        reply.status = 'error';
+        reply.error = describe(cause);
+        if (cause instanceof ApiError && cause.status === 404) {
+          clearPersistedRun(agent, saved.runId);
+        }
+      }
+    } finally {
+      frames.dispose();
+      if (controllers.get(agent) === controller) {
+        target.sending = false;
+        controllers.delete(agent);
+      }
+      reply.activity = '';
     }
   }
 
@@ -1059,7 +1253,7 @@ export function useChat(agentId: () => string) {
   return {
     turns, sessionId, userId, sending, loadingHistory, loadingEarlier, hasMoreHistory, error, lastTurn,
     pendingConfirmation, externalApprovalPending,
-    send, confirm, approveAsAdministrator, stop, reset, openSession, loadEarlier,
+    send, confirm, approveAsAdministrator, stop, reset, openSession, restoreActiveRun, loadEarlier,
     refreshPendingConfirmation, applyExternalApproval,
   };
 }

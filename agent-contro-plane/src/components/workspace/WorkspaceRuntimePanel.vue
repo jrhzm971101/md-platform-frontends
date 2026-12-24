@@ -2,8 +2,8 @@
 /**
  * 工作区运行态文件。
  *
- * 这里只读：可见范围由 Nacos 的 runtime-visible-paths 控制。代码等工作区文件来自
- * TOS 会话快照；MEMORY.md / memory/ 仍从框架路由的工作区 PVC 读取。
+ * 这里只读：可见范围由 Nacos 的 runtime-visible-paths 控制。优先读取存活沙箱，
+ * claim 不存在时回退 TOS 冷快照；MEMORY.md / memory/ 独立从 PVC 读取。
  */
 import { computed, ref, watch } from 'vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
@@ -115,6 +115,8 @@ const {
 const entries = computed(() => dir.value?.entries ?? []);
 const sourceLabel = computed(() => {
   const source = file.value?.source ?? dir.value?.source;
+  if (source === 'LIVE_SANDBOX') return '实时沙箱';
+  if (source === 'LIVE_MIXED') return '实时沙箱 + 本地记忆';
   if (source === 'TOS_SNAPSHOT') return 'TOS 会话快照';
   if (source === 'MIXED') return 'TOS 快照 + 本地记忆';
   return source === 'LOCAL' ? '本地工作区' : '—';
@@ -155,9 +157,9 @@ function timeOf(value: number | null | undefined): string {
 <template>
   <PaneCard title="运行态文件" right="只读">
     <AppNote>
-      这里展示指定会话实际留下的只读文件。代码等工作区内容来自 TOS 会话快照，
-      <b>MEMORY.md</b> 与 <b>memory/</b> 来自框架维护的工作区。可浏览目录由 Nacos 配置控制，
-      不提供保存、删除、版本或回滚操作。
+      优先展示存活 Sandbox 中的实时文件；沙箱销毁后才从 TOS 冷快照读取。快照在 SandboxClaim
+      销毁前保存，不再每轮对话上传。<b>MEMORY.md</b> 与 <b>memory/</b> 独立来自工作区 PVC。
+      可浏览目录由 Nacos 配置控制，不提供保存、删除、版本或回滚操作。
     </AppNote>
 
     <div class="scope">
@@ -259,7 +261,7 @@ function timeOf(value: number | null | undefined): string {
     <EmptyState
       v-else-if="entries.length === 0"
       title="这个会话还没有运行态文件"
-      hint="请确认该路径已写入 TOS 会话快照，并检查 Nacos 的运行态可见目录配置。"
+      hint="请确认文件位于实时沙箱或已保存的 TOS 冷快照，并检查 Nacos 的运行态可见目录配置。"
     />
     <el-table v-else :data="entries">
       <el-table-column label="名称" min-width="280" show-overflow-tooltip>

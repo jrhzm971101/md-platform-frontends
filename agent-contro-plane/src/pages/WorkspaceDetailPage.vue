@@ -43,13 +43,14 @@ import AppNote from '@/components/ui/AppNote.vue';
 import MetadataTable from '@/components/ui/MetadataTable.vue';
 import WorkspaceLocalPanel from '@/components/workspace/WorkspaceLocalPanel.vue';
 import WorkspaceRuntimePanel from '@/components/workspace/WorkspaceRuntimePanel.vue';
+import WorkspaceCodeChangesPanel from '@/components/workspace/WorkspaceCodeChangesPanel.vue';
 import type { KVItem } from '@/components/ui/types';
 
 const props = defineProps<{ agentName: string }>();
 const router = useRouter();
 const queryClient = useQueryClient();
 
-const viewMode = ref<'CONFIG' | 'RUNTIME'>('CONFIG');
+const viewMode = ref<'CONFIG' | 'RUNTIME' | 'CHANGES'>('CONFIG');
 const scopeType = ref<WorkspaceConfigScope>('AGENT');
 const scopeUserId = ref('');
 const currentDir = ref('');
@@ -348,16 +349,24 @@ const scopeOptions = computed(() => workspaceUsers.value ?? []);
       <el-radio-group v-model="viewMode">
         <el-radio-button value="CONFIG">可维护配置</el-radio-button>
         <el-radio-button value="RUNTIME">运行态文件</el-radio-button>
+        <el-radio-button value="CHANGES">改动记录</el-radio-button>
       </el-radio-group>
       <span class="hint">
         {{ viewMode === 'CONFIG'
           ? 'AGENTS.md、tools.json、subagents/、knowledge/、skills/ 可维护'
-          : '会话沙箱快照与运行态记忆，仅供查看' }}
+          : viewMode === 'RUNTIME'
+            ? '会话沙箱快照与运行态记忆，仅供查看'
+            : 'Harness Agent 每一轮修改过的代码，按文件查看修改前后对照' }}
       </span>
     </div>
 
     <WorkspaceRuntimePanel
       v-if="viewMode === 'RUNTIME'"
+      :agent-name="agentName"
+    />
+
+    <WorkspaceCodeChangesPanel
+      v-else-if="viewMode === 'CHANGES'"
       :agent-name="agentName"
     />
 

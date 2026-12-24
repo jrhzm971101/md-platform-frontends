@@ -1120,6 +1120,85 @@ export interface WorkspaceRuntimeFileView {
 }
 
 // ==================================================================================
+// 代码改动审查（/api/workspace/runtime/changes）
+// ==================================================================================
+
+export type CodeChangeStatus =
+  | 'added'
+  | 'modified'
+  | 'deleted'
+  | 'renamed'
+  | 'copied'
+  | 'type_changed'
+  | 'unchanged';
+
+export interface CodeChangeFile {
+  path: string;
+  oldPath: string | null;
+  status: CodeChangeStatus;
+  additions: number;
+  deletions: number;
+  binary: boolean;
+}
+
+export interface CodeChangeCommit {
+  sha: string;
+  shortSha: string;
+  message: string;
+  authorTime: string;
+}
+
+export interface CodeChangeRepo {
+  name: string;
+  path: string;
+  branch: string;
+  baseSha: string;
+  headSha: string;
+  ahead: number;
+  pushed: boolean;
+  dirty: boolean;
+  files: CodeChangeFile[];
+  commits: CodeChangeCommit[];
+}
+
+export interface WorkspaceCodeChangesView {
+  agentName: string;
+  userId: string;
+  sessionId: string;
+  runId: string | null;
+  source: 'LIVE_SANDBOX' | 'TOS_CACHE' | 'EMPTY';
+  truncated: boolean;
+  message: string | null;
+  repos: CodeChangeRepo[];
+}
+
+export interface WorkspaceCodeFileDiffView {
+  agentName: string;
+  userId: string;
+  sessionId: string;
+  runId: string | null;
+  source: 'LIVE_SANDBOX' | 'TOS_CACHE';
+  repo: string;
+  path: string;
+  oldPath: string | null;
+  status: CodeChangeStatus;
+  oldContent: string;
+  newContent: string;
+  patch: string;
+  additions: number;
+  deletions: number;
+  binary: boolean;
+  truncated: boolean;
+  message: string | null;
+}
+
+export interface WorkspaceCodeRunBaseline {
+  runId: string;
+  capturedAtMs: number;
+  repoCount: number;
+}
+
+// ==================================================================================
 // TOS 工作区配置（/api/workspace/config）
 // ==================================================================================
 

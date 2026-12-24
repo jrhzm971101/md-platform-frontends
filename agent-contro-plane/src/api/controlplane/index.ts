@@ -75,6 +75,9 @@ import type {
   WorkspaceRuntimeDirView,
   WorkspaceRuntimeFileView,
   WorkspaceRuntimeSessionRow,
+  WorkspaceCodeChangesView,
+  WorkspaceCodeFileDiffView,
+  WorkspaceCodeRunBaseline,
   WorkspaceUserRow,
 } from './types';
 
@@ -641,6 +644,42 @@ export const readWorkspaceRuntimeFile = (
 ) => request<WorkspaceRuntimeFileView>(
   'GET',
   buildUrl('/api/workspace/runtime/file', { agentName, userId, sessionId, path }),
+);
+
+/** 本轮 / 指定 run 的代码改动摘要。runId 不传时后端返回最近一条基线。 */
+export const getWorkspaceCodeChanges = (
+  agentName: string,
+  userId: string,
+  sessionId: string,
+  runId?: string,
+) => request<WorkspaceCodeChangesView>(
+  'GET',
+  buildUrl('/api/workspace/runtime/changes', { agentName, userId, sessionId, runId }),
+);
+
+/** 单文件修改前后对照与 unified patch。 */
+export const getWorkspaceCodeFileDiff = (
+  agentName: string,
+  userId: string,
+  sessionId: string,
+  runId: string | undefined,
+  repo: string,
+  path: string,
+) => request<WorkspaceCodeFileDiffView>(
+  'GET',
+  buildUrl('/api/workspace/runtime/changes/file', {
+    agentName, userId, sessionId, runId, repo, path,
+  }),
+);
+
+/** 会话内已记录基线的 run 列表。 */
+export const listWorkspaceCodeChangeRuns = (
+  agentName: string,
+  userId: string,
+  sessionId: string,
+) => request<WorkspaceCodeRunBaseline[]>(
+  'GET',
+  buildUrl('/api/workspace/runtime/changes/runs', { agentName, userId, sessionId }),
 );
 
 // ==================================================================================

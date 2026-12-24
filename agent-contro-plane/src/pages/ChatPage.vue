@@ -36,6 +36,7 @@ import type {
 import ChatComposer from '@/components/ChatComposer.vue';
 import ChatMarkdown from '@/components/ChatMarkdown.vue';
 import ChatSessionList from '@/components/ChatSessionList.vue';
+import TurnChangesEntry from '@/components/workspace/TurnChangesEntry.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -1278,6 +1279,15 @@ function scrollTurnIntoView(turnId: string): void {
                     </button>
                   </div>
                 </div>
+
+                <TurnChangesEntry
+                  v-if="isHarnessTurn(turn) && executionRunId(turn) && sessionId && userId"
+                  :agent-name="agentId"
+                  :user-id="userId"
+                  :session-id="sessionId"
+                  :run-id="executionRunId(turn)"
+                  :enabled="Boolean(turn.finalized)"
+                />
 
                 <div
                   v-if="turn.status === 'error' && turn.failure?.kind === 'permission_denied'"

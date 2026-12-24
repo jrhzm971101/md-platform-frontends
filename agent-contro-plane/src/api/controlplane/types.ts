@@ -1098,7 +1098,7 @@ export interface WorkspaceRuntimeDirView {
   userId: string;
   sessionId: string;
   path: string;
-  source: 'TOS_SNAPSHOT' | 'LOCAL';
+  source: 'TOS_SNAPSHOT' | 'LOCAL' | 'MIXED';
   snapshotId: string | null;
   entries: WorkspaceRuntimeEntry[];
 }

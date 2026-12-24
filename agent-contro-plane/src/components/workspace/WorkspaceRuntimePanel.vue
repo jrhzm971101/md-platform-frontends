@@ -2,8 +2,8 @@
 /**
  * 工作区运行态文件。
  *
- * 这里只读：MEMORY.md 和 memory/ 由 Agent 框架维护。Sandbox 模式下正文来自
- * TOS 会话快照，快照指针来自框架写入 MySQL 的 SandboxState；页面不提供保存和删除。
+ * 这里只读：可见范围由 Nacos 的 runtime-visible-paths 控制。代码等工作区文件来自
+ * TOS 会话快照；MEMORY.md / memory/ 仍从框架路由的工作区 PVC 读取。
  */
 import { computed, ref, watch } from 'vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
@@ -116,6 +116,7 @@ const entries = computed(() => dir.value?.entries ?? []);
 const sourceLabel = computed(() => {
   const source = file.value?.source ?? dir.value?.source;
   if (source === 'TOS_SNAPSHOT') return 'TOS 会话快照';
+  if (source === 'MIXED') return 'TOS 快照 + 本地记忆';
   return source === 'LOCAL' ? '本地工作区' : '—';
 });
 
@@ -154,8 +155,9 @@ function timeOf(value: number | null | undefined): string {
 <template>
   <PaneCard title="运行态文件" right="只读">
     <AppNote>
-      <b>MEMORY.md</b> 与 <b>memory/</b> 由 Agent 框架维护。这里展示的是指定会话实际留下的内容，
-      不提供保存、删除、版本或回滚操作。Sandbox 内容来自会话结束后的 TOS 快照。
+      这里展示指定会话实际留下的只读文件。代码等工作区内容来自 TOS 会话快照，
+      <b>MEMORY.md</b> 与 <b>memory/</b> 来自框架维护的工作区。可浏览目录由 Nacos 配置控制，
+      不提供保存、删除、版本或回滚操作。
     </AppNote>
 
     <div class="scope">
@@ -240,7 +242,7 @@ function timeOf(value: number | null | undefined): string {
         </button>
       </template>
     </nav>
-    <span class="hint">仅展示 MEMORY.md 与 memory/</span>
+    <span class="hint">可浏览目录由 Nacos 控制；隐藏文件和缓存目录不会展示</span>
   </section>
 
   <TableCard
@@ -257,7 +259,7 @@ function timeOf(value: number | null | undefined): string {
     <EmptyState
       v-else-if="entries.length === 0"
       title="这个会话还没有运行态文件"
-      hint="MEMORY.md 会在框架完成记忆更新后出现。"
+      hint="请确认该路径已写入 TOS 会话快照，并检查 Nacos 的运行态可见目录配置。"
     />
     <el-table v-else :data="entries">
       <el-table-column label="名称" min-width="280" show-overflow-tooltip>

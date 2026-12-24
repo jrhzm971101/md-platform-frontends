@@ -352,7 +352,7 @@ const scopeOptions = computed(() => workspaceUsers.value ?? []);
       <span class="hint">
         {{ viewMode === 'CONFIG'
           ? 'AGENTS.md、tools.json、subagents/、knowledge/、skills/ 可维护'
-          : 'MEMORY.md、memory/ 由框架维护，仅供查看' }}
+          : '会话沙箱快照与运行态记忆，仅供查看' }}
       </span>
     </div>
 

@@ -1934,6 +1934,25 @@ async function confirmRollback(version: number) {
                 <el-form-item>
                   <template #label>
                     <FieldLabel
+                      label="Sandbox 隔离范围"
+                      help="空值跟随平台全局配置。SESSION 每会话独立；USER 同用户顺序复用；AGENT 同 Agent 跨用户复用；GLOBAL 全局复用。共享工作区子 Agent 始终复用父调用的当前沙箱。"
+                    />
+                  </template>
+                  <el-select
+                    v-model="ws.isolationScope"
+                    clearable
+                    placeholder="跟随全局配置"
+                    style="width: 100%"
+                  >
+                    <el-option label="SESSION · 每会话独立（推荐）" value="SESSION" />
+                    <el-option label="USER · 同用户顺序复用" value="USER" />
+                    <el-option label="AGENT · 同 Agent 顺序复用" value="AGENT" />
+                    <el-option label="GLOBAL · 全局共享（谨慎）" value="GLOBAL" />
+                  </el-select>
+                </el-form-item>
+                <el-form-item>
+                  <template #label>
+                    <FieldLabel
                       label="计划文件目录"
                       help="计划模式生成和执行计划文件时使用的相对目录。"
                     />

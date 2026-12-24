@@ -478,6 +478,8 @@ export interface AgentWorkspaceEntity {
   agentName: string;
   harnessAgentId: string | null;
   workspacePath: string | null;
+  /** Sandbox 隔离范围；空值使用全局 agent-platform.sandbox.isolation-scope。 */
+  isolationScope?: 'SESSION' | 'USER' | 'AGENT' | 'GLOBAL' | null;
   /** 工作区文件后端：LOCAL(默认，本地磁盘+shell) | REMOTE(进 md_agent_workspace KV，无 shell)。 */
   fsBackend: string | null;
   environment: string | null;

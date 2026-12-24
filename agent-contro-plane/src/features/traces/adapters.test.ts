@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { describeTraceNode, findTraceNode, projectRunMeta, projectTrace, traceSpanMs } from './adapters';
+import {
+  describeTraceNode,
+  findTraceNode,
+  flattenTrace,
+  projectRunMeta,
+  projectTrace,
+  selectKeyTrace,
+  traceSpanMs,
+} from './adapters';
 import { mockRunFallback, mockTraceEvents, mockTraceHistory } from './mockEvents';
 import type { TraceEvent, TraceEventType } from './model';
 
@@ -73,6 +81,20 @@ describe('projectTrace', () => {
 
     // 不抛错，而且这条事件在树里真的占了个位置 —— 悄悄吞掉它比显示成未知更糟
     expect(findTraceNode(roots, '1.9')).not.toBeNull();
+  });
+});
+
+describe('selectKeyTrace', () => {
+  it('关键视图保留错误/子 Agent/运行中/慢节点及其祖先，其余折叠计数', () => {
+    const roots = projectTrace(mockTraceEvents);
+    const selection = selectKeyTrace(roots, 1);
+
+    expect(findTraceNode(selection.nodes, '1')).not.toBeNull();
+    expect(findTraceNode(selection.nodes, '1.4')).not.toBeNull();
+    expect(findTraceNode(selection.nodes, '1.5')).not.toBeNull();
+    expect(selection.shownCount + selection.hiddenCount)
+      .toBe(flattenTrace(roots).length);
+    expect(selection.hiddenCount).toBeGreaterThan(0);
   });
 });
 

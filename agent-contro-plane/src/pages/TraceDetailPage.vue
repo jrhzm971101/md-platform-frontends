@@ -27,6 +27,7 @@ import {
   flattenTrace,
   projectRunMeta,
   projectTrace,
+  selectKeyTrace,
   traceSpanMs,
 } from '@/features/traces/adapters';
 import { fetchRunInfo } from '@/features/traces/api';
@@ -48,18 +49,21 @@ const toneVariant = (tone: Tone | undefined): BadgeVariant =>
 const props = defineProps<{ runId: string }>();
 const router = useRouter();
 
-const live = ref(true);
+const live = ref(false);
+const viewMode = ref<'key' | 'all'>('key');
 const pageActive = usePageActive();
 const runId = computed(() => props.runId);
 
 /*
- * loadingMore / hasMore / loadMore 是一组：首屏只取最早一页（保证树根在），
- * 剩下的由组合式函数在后台按游标补齐到「此刻为止」；只有 run 长到一次补齐的
- * 轮数上限时 hasMore 才会为 true，页面据此给出「继续加载」的入口。
+ * loadingMore / hasMore / loadMore 是一组：首屏只取最早 300 条（保证树根在），
+ * 后续不自动拉满，由用户按游标点击“加载更多”；实时 SSE 也改为显式开关。
  */
 const { events, loading, loadingMore, hasMore, error, streamReady, loadMore } = useRunEvents(
   runId,
-  { enabled: computed(() => live.value && pageActive.value) },
+  {
+    enabled: computed(() => pageActive.value),
+    streamEnabled: computed(() => live.value && pageActive.value),
+  },
 );
 
 const { data: runInfo } = useQuery({
@@ -70,8 +74,12 @@ const { data: runInfo } = useQuery({
 const { data: agents } = useQuery({ queryKey: queryKeys.agents, queryFn: listAgents });
 const displayNameOf = computed(() => agentDisplayName(agents.value));
 
-const nodes = computed(() => projectTrace(events.value));
-const spanMs = computed(() => traceSpanMs(nodes.value));
+const allNodes = computed(() => projectTrace(events.value));
+const keySelection = computed(() => selectKeyTrace(allNodes.value));
+const nodes = computed(() => (
+  viewMode.value === 'key' ? keySelection.value.nodes : allNodes.value
+));
+const spanMs = computed(() => traceSpanMs(allNodes.value));
 
 /**
  * 整棵树的节点总数（含所有层）。
@@ -86,6 +94,8 @@ function countNodes(list: TraceNode[]): number {
 }
 
 const nodeCount = computed(() => countNodes(nodes.value));
+const allNodeCount = computed(() => countNodes(allNodes.value));
+const hiddenNodeCount = computed(() => Math.max(0, allNodeCount.value - nodeCount.value));
 
 const meta = computed(() => {
   const fallback = {
@@ -137,7 +147,7 @@ const agentLink = computed(() =>
  * 常驻的话，一次全同步的调用里会出现一个永远对不上的图例。
  */
 const hasBackgroundDispatch = computed(() =>
-  flattenTrace(nodes.value).some((node) => node.kind === 'subagent' && node.status === 'wait'),
+  flattenTrace(allNodes.value).some((node) => node.kind === 'subagent' && node.status === 'wait'),
 );
 
 /*
@@ -199,6 +209,7 @@ watch(runId, () => {
   selectedPath.value = '1';
   dialogOpen.value = false;
   expandedSections.value = [];
+  viewMode.value = 'key';
 });
 
 watch(selectedPath, () => {
@@ -265,15 +276,25 @@ function exportJson() {
     </template>
     <span class="spacer" />
     <span class="hint">
-      已加载 {{ events.length }} 条事件 · {{ nodeCount }} 个节点 ·
-      {{ streamReady && !error ? '增量推送中' : error ? '加载已停止' : '加载中…' }}
+      已加载 {{ events.length }} 条事件 · 全部 {{ allNodeCount }} 个节点 · 当前显示 {{ nodeCount }} 个 ·
+      {{
+        error
+          ? '加载已停止'
+          : live
+            ? (streamReady ? '实时跟随中' : '准备实时跟随…')
+            : (loading || loadingMore ? '加载中…' : '按需加载')
+      }}
     </span>
   </div>
 
   <PageHeader title="链路详情">
     <template #actions>
       <el-button @click="exportJson">导出 JSON</el-button>
-      <el-switch v-model="live" active-text="实时刷新" />
+      <el-radio-group v-model="viewMode" size="small">
+        <el-radio-button value="key">关键节点</el-radio-button>
+        <el-radio-button value="all">全部节点</el-radio-button>
+      </el-radio-group>
+      <el-switch v-model="live" active-text="实时跟随" />
     </template>
   </PageHeader>
 
@@ -303,25 +324,24 @@ function exportJson() {
       以前这里是 v-else-if="error"，结果推送一断（哪怕是后端没实现这个端点）整页只剩一行错误文案，
       看起来像"链路功能坏了"，其实历史数据是好的，只是增量那一半掉了。
     -->
-    <!--
-      补齐提示：首屏只画最早一页，其余由 pullForward 在后台一轮轮续拉。
-      链路不长时这一行根本不出现；只有 run 长到一次补齐的轮数上限才出现 ——
-      此时页面是「前 N 条已渲染、后面还有」，按钮把决定权交回给人，
-      而不是继续静默地拉（旧实现既不提示也没有入口，页面就停在被截断的那一段）。
-      它必须放在这一串 v-if / v-else 的外面：v-else 要求紧邻上一个分支，
-      中间塞一个元素会直接把分支链打断（只在编译期报错，跑起来才发现整棵树没了）。
-    -->
+    <!-- 分页提示：页面按需加载，后续事件由用户明确点击“加载更多”再取。 -->
     <div v-if="events.length > 0 && (hasMore || loadingMore)" class="more">
       <span class="hint">
         {{
           loadingMore
-            ? `正在向后加载链路事件…（已加载 ${events.length} 条）`
-            : `链路尚未加载完，当前只渲染了前 ${events.length} 条事件`
+            ? `正在加载更多链路事件…（已加载 ${events.length} 条）`
+            : `当前按需加载了前 ${events.length} 条事件，后续事件尚未拉取`
         }}
       </span>
       <el-button v-if="hasMore && !loadingMore" size="small" @click="loadMore">
-        继续加载
+        加载更多（+500）
       </el-button>
+    </div>
+    <div v-if="viewMode === 'key' && hiddenNodeCount > 0" class="more">
+      <span class="hint">
+        关键节点视图已折叠 {{ hiddenNodeCount }} 个常规节点，只保留错误、子 Agent、运行中与耗时最高节点
+      </span>
+      <el-button size="small" @click="viewMode = 'all'">查看全部节点</el-button>
     </div>
     <div v-if="loading && events.length === 0" class="loading">加载中…</div>
     <div v-else-if="events.length === 0 && error" class="loading">事件流异常：{{ error }}</div>
@@ -330,6 +350,7 @@ function exportJson() {
       :nodes="nodes"
       :span-ms="spanMs"
       :selected-path="selectedPath"
+      :auto-expand="viewMode === 'key' || allNodeCount <= 40"
       @select="onSelectNode"
     />
     <div v-if="error && events.length > 0" class="notice">

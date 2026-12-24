@@ -15,22 +15,13 @@ import { userFacingErrorMessage } from '@/lib/userFacingError';
 import { fetchRunEvents, streamRunEvents } from './api';
 import type { TraceEvent } from './model';
 
-const PAGE_SIZE = 100;
-/**
- * 补齐时每批的条数。取 500 而不是 PAGE_SIZE：
- * 首屏那一页是给人看的，要小（先画出来）；补齐是机器在拉，批量越大往返次数越少。
- * 后端单页上限是 1000（AgentTraceController.MAX_EVENTS_PER_PAGE），500 留了一半余量。
- */
-const CATCH_UP_PAGE = 500;
-/**
- * 一次补齐最多跑几轮，也就是「打开一个页面」最多主动拉回 20 × 500 = 10000 条事件。
- *
- * 事件数没有天花板（一条跑了半小时的 harness run 轻易上万条），不设限的话
- * 打开一个病态 run 会把浏览器和后端一起拖住。撞上限不是错误 —— 置 hasMore 之后
- * 由页面上的「继续加载」按钮把决定权交回给人。
- */
-const CATCH_UP_MAX_ROUNDS = 20;
+/** 首屏只加载最早一段，保证树根存在，但不把长任务一次拉满。 */
+const INITIAL_PAGE_SIZE = 300;
+/** 用户点“加载更多”时按游标再取一段；后端单页上限 1000，500 留一半余量。 */
+const LOAD_MORE_PAGE = 500;
 const STREAM_READY_DELAY_MS = 600;
+/** SSE 高频帧先攒到这个小窗口再统一投影，避免每条事件都重建整棵树。 */
+const STREAM_FLUSH_MS = 200;
 
 function keyOf(event: TraceEvent, index: number): string {
   return event.id != null ? `id:${event.id}` : `seq:${event.seq ?? index}`;
@@ -51,17 +42,22 @@ export function mergeTraceEvents(older: TraceEvent[], newer: TraceEvent[]): Trac
 
 export interface UseRunEventsOptions {
   enabled?: Ref<boolean> | boolean;
+  /** 是否启动 SSE 实时跟随；关闭时只走按需游标分页。 */
+  streamEnabled?: Ref<boolean> | boolean;
 }
 
 export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = {}) {
   const enabled = options.enabled ?? true;
   const isEnabled = () => (typeof enabled === 'boolean' ? enabled : enabled.value);
+  const streamEnabled = options.streamEnabled ?? true;
+  const isStreamEnabled = () =>
+    (typeof streamEnabled === 'boolean' ? streamEnabled : streamEnabled.value);
 
   const events = shallowRef<TraceEvent[]>([]);
   const loading = ref(false);
   /** 补齐 / 继续加载进行中。与 loading 分开：首屏那次和后台补那次要能分别提示。 */
   const loadingMore = ref(false);
-  /** 后面还有没拿回来的事件（只会在补齐撞上轮数上限时为 true）。 */
+  /** 后面还有没拿回来的事件；用户可通过 loadMore 按游标继续取。 */
   const hasMore = ref(false);
   const streamReady = ref(false);
   const error = ref<string | null>(null);
@@ -77,6 +73,8 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
   let generation = 0;
   let streamHandle: { close: () => void } | null = null;
   let streamTimer: number | null = null;
+  const liveBatch: TraceEvent[] = [];
+  let liveFlushTimer: number | null = null;
 
   function setEvents(updater: (current: TraceEvent[]) => TraceEvent[]) {
     events.value = updater(events.value);
@@ -110,7 +108,7 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
     const current = generation;
     loading.value = events.value.length === 0;
     try {
-      const result = await fetchRunEvents(id, { limit: PAGE_SIZE, after: 0 });
+      const result = await fetchRunEvents(id, { limit: INITIAL_PAGE_SIZE, after: 0 });
       if (current !== generation) return;
       const incoming = result.events ?? [];
       if (incoming.length > 0) {
@@ -118,6 +116,7 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
         cursor = Math.max(cursor, highestSequence(incoming, (event) => event.seq ?? 0));
         setEvents((existing) => mergeTraceEvents(existing, incoming));
       }
+      hasMore.value = incoming.length >= INITIAL_PAGE_SIZE;
       error.value = null;
     } catch (cause) {
       if (current === generation) {
@@ -131,24 +130,10 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
   }
 
   /**
-   * 向后补齐：从当前游标开始按 {@code after} 连续拉，直到追到尾部或撞上轮数上限。
+   * 按游标向后取一页。
    *
-   * <p>三处调用它，语义完全一样，所以只留一个实现：
-   * <ol>
-   *   <li>首屏拿到第 1 页之后 —— 把链路从 100 条铺到「此刻为止」；</li>
-   *   <li>直播期间出现缺口（先接到 seq 22、21 还没到）—— 前向读是权威的，
-   *       补完再看缓冲里还有没有东西，有就隔 1s 再来一轮；</li>
-   *   <li>用户点页面上的「继续加载」—— 补齐撞过上限之后的人工续拉。</li>
-   * </ol>
-   *
-   * <p>为什么必须用 {@link mergeContiguousEvents} 落状态，而不是直接求并集：
-   * 只有补齐回来的区间和已有游标严丝合缝（22 紧跟在 21 后面）时才允许落，
-   * 否则中间会留一个洞 —— 洞会把后面所有事件永久卡在 pending 里，
-   * 表现是「页面停在某一轮不再更新」。
-   *
-   * <p>轮数上限不能省：事件数没有天花板（跑半小时的 harness run 轻易上万条），
-   * 不设限的话打开一个病态 run 会把浏览器和后端一起拖住。撞上限不是错误 ——
-   * 置 hasMore 之后由页面上的按钮把决定权交回给人。
+   * <p>长任务不再打开页面就自动补到 1 万条：首屏只取第一段，后续由用户点
+   * “加载更多”推进。SSE 出现缺口时仍复用本方法补一页，避免树因缺号停止更新。
    */
   function pullForward(): Promise<void> {
     if (pulling) return pulling;
@@ -158,34 +143,25 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
     pulling = (async () => {
       /** 补齐中途失败（网络抖动）时置位，隔 1s 重来一轮，避免页面永远停在半截。 */
       let retry = false;
-      /** 是不是「没拉完」退出的：只有这一种情况才需要在页面上给按钮。 */
-      let truncated = false;
       try {
         if (!id || !isEnabled()) return;
         loadingMore.value = true;
-        for (let round = 0; round < CATCH_UP_MAX_ROUNDS; round += 1) {
-          const after = cursor;
-          const result = await fetchRunEvents(id, { limit: CATCH_UP_PAGE, after });
-          if (current !== generation) return;
-          const incoming = result.events ?? [];
-          // 空页 = 后端说「这个游标之后没有了」，追到尾部。
-          if (incoming.length === 0) break;
+        const after = cursor;
+        const result = await fetchRunEvents(id, { limit: LOAD_MORE_PAGE, after });
+        if (current !== generation) return;
+        const incoming = result.events ?? [];
+        if (incoming.length === 0) {
+          hasMore.value = false;
+        } else {
           const merged = mergeContiguousEvents(cursor, bufferedLive, incoming, (event) => event.seq ?? 0);
           cursor = merged.cursor;
           if (merged.accepted.length > 0) {
             setEvents((existing) => mergeTraceEvents(existing, merged.accepted));
           }
-          // 一轮下来游标没动 = 卡在缺号上，不该继续空转，等那一号到了再补。
-          if (cursor === after) {
-            retry = bufferedLive.size > 0;
-            break;
-          }
-          // 不足一整页 = 后端把尾部给完了，收工。
-          if (incoming.length < CATCH_UP_PAGE) break;
-          // 一整页一整页拿到底 = 这个 run 比一次补齐的上限更长，交给按钮。
-          truncated = round === CATCH_UP_MAX_ROUNDS - 1;
+          // 拿满一页 = 后面可能还有；不足一页 = 已到尾部。
+          hasMore.value = incoming.length >= LOAD_MORE_PAGE;
+          if (cursor === after) retry = bufferedLive.size > 0;
         }
-        hasMore.value = truncated;
         retry ||= bufferedLive.size > 0;
         error.value = null;
       } catch (cause) {
@@ -209,14 +185,43 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
     return pulling;
   }
 
-  /**
-   * 页面按钮入口：人来决定要不要接着往后拉。
-   *
-   * <p>刻意不做成「loadMore 之外的第二种补齐逻辑」—— 和自动补齐走同一个函数，
-   * 才不会有「手动拉的路径没做连续性校验」这种只在长链路上才暴露的分叉。
-   */
+  /** 页面按钮入口：用户明确点击“加载更多”时，按当前游标再拉一页。 */
   async function loadMore(): Promise<void> {
     await pullForward();
+  }
+
+  function flushLiveBatch(): void {
+    if (liveFlushTimer !== null) {
+      window.clearTimeout(liveFlushTimer);
+      liveFlushTimer = null;
+    }
+    if (liveBatch.length === 0) return;
+    const batch = liveBatch.splice(0, liveBatch.length);
+    const accepted: TraceEvent[] = [];
+    for (const event of batch) {
+      const seq = event.seq ?? 0;
+      if (seq <= 0) {
+        accepted.push(event);
+        continue;
+      }
+      const merged = mergeContiguousEvents(cursor, bufferedLive, [event], (item) => item.seq ?? 0);
+      cursor = merged.cursor;
+      accepted.push(...merged.accepted);
+    }
+    if (accepted.length > 0) {
+      setEvents((existing) => mergeTraceEvents(existing, accepted));
+    }
+    if (bufferedLive.size > 0 && hasMore.value) void pullForward();
+    error.value = null;
+  }
+
+  function queueLiveEvent(event: TraceEvent): void {
+    liveBatch.push(event);
+    if (liveFlushTimer !== null) return;
+    liveFlushTimer = window.setTimeout(() => {
+      liveFlushTimer = null;
+      flushLiveBatch();
+    }, STREAM_FLUSH_MS);
   }
 
   function startStream(): void {
@@ -224,20 +229,7 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
     const id = runId.value;
     streamHandle = streamRunEvents(
       id,
-      (event) => {
-        const seq = event.seq ?? 0;
-        if (seq <= 0) {
-          setEvents((existing) => mergeTraceEvents(existing, [event]));
-          return;
-        }
-        const merged = mergeContiguousEvents(cursor, bufferedLive, [event], (item) => item.seq ?? 0);
-        cursor = merged.cursor;
-        if (merged.accepted.length > 0) {
-          setEvents((existing) => mergeTraceEvents(existing, merged.accepted));
-        }
-        if (bufferedLive.size > 0) void pullForward();
-        error.value = null;
-      },
+      queueLiveEvent,
       (cause) => {
         terminalError.value = terminalStatus(cause);
         if (terminalError.value) streamReady.value = false;
@@ -247,7 +239,12 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
     );
   }
 
-  function stopStream(): void {
+  function stopStream(flushPending = true): void {
+    if (flushPending) flushLiveBatch();
+    if (liveFlushTimer !== null) {
+      window.clearTimeout(liveFlushTimer);
+      liveFlushTimer = null;
+    }
     streamHandle?.close();
     streamHandle = null;
     if (streamTimer !== null) {
@@ -256,9 +253,21 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
     }
   }
 
+  function scheduleStream(): void {
+    if (streamTimer !== null || streamHandle || streamReady.value) return;
+    if (!isEnabled() || !isStreamEnabled() || terminalError.value) return;
+    // 历史数据先渲染，再挂直播，避免直播事件早于历史到达造成不必要的补洞。
+    streamTimer = window.setTimeout(() => {
+      streamTimer = null;
+      if (!isEnabled() || !isStreamEnabled() || terminalError.value) return;
+      streamReady.value = true;
+    }, STREAM_READY_DELAY_MS);
+  }
+
   function reset(): void {
     generation += 1;
-    stopStream();
+    stopStream(false);
+    liveBatch.length = 0;
     events.value = [];
     cursor = 0;
     bufferedLive.clear();
@@ -277,33 +286,38 @@ export function useRunEvents(runId: Ref<string>, options: UseRunEventsOptions = 
     () => {
       reset();
       if (runId.value && isEnabled()) {
-        // 首屏只画最早 100 条（先让用户看到链路的开头），剩下的在后台往后补齐。
-        // 必须等 refresh 落地再补：补要是先跑，它会从游标 0 开始拉，
-        // 把首屏那一页重新取一遍（幂等，但白跑一趟，也让请求序列不再可预测）。
-        // refresh 内部自己吞异常，所以 .then 一定执行 —— 它失败时游标还是 0，
-        // 补齐正好从 0 开始，是那条兜底的路。
+        // 首屏只取前 300 条；后续由用户点“加载更多”按游标推进，不再自动补满。
+        // 实时流等首屏落地后再建立，避免直播事件早于历史到达造成不必要的补洞。
         void refresh().then(() => {
-          if (runId.value && isEnabled() && !terminalError.value) void pullForward();
+          if (runId.value && isEnabled() && !terminalError.value) scheduleStream();
         });
-        // 历史先渲染，再挂直播，避免直播事件早于历史到达造成不必要的补洞。
-        streamTimer = window.setTimeout(() => {
-          streamTimer = null;
-          if (terminalError.value) return;
-          streamReady.value = true;
-        }, STREAM_READY_DELAY_MS);
       }
     },
     { immediate: true },
   );
 
+  watch(
+    () => (typeof streamEnabled === 'boolean' ? streamEnabled : streamEnabled.value),
+    () => {
+      if (!isEnabled() || terminalError.value) return;
+      if (isStreamEnabled()) {
+        scheduleStream();
+      } else {
+        stopStream();
+        streamReady.value = false;
+      }
+    },
+  );
+
   watch(streamReady, (ready) => {
-    if (ready && !terminalError.value) startStream();
+    if (ready && isStreamEnabled() && !terminalError.value) startStream();
     else stopStream();
   });
 
   onBeforeUnmount(() => {
     generation += 1;
-    stopStream();
+    stopStream(false);
+    liveBatch.length = 0;
     if (pullTimer !== null) window.clearTimeout(pullTimer);
     pullTimer = null;
   });

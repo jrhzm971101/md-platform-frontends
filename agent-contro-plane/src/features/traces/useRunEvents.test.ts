@@ -153,16 +153,14 @@ afterEach(() => {
 });
 
 describe('useRunEvents 的取数方向', () => {
-  it('首屏取最早一页，再从第 100 条之后补齐到尾部', async () => {
+  it('首屏只取最早 300 条，不自动把长链路补齐到尾部', async () => {
     mountRun(series(250));
     await until(() => api!.events.value.length === 250);
 
     // 第一次请求必须是「从头开始」。少了 after=0，后端给的是最新一页 ——
     // 也就是这次事故的成因，根节点不在窗口里，整棵树散成孤儿。
-    expect(sink.calls[0]).toEqual({ limit: 100, after: 0 });
-    // 补齐接着首屏的尾部走，而且是 500 的大页（不是又拉一次 100）。
-    expect(sink.calls[1]).toEqual({ limit: 500, after: 100 });
-    // 拿到的是 seq 1..250 的连续前缀，不是 151..250 这种半截窗口。
+    expect(sink.calls).toEqual([{ limit: 300, after: 0 }]);
+    // 不足一页说明已经读到尾部；拿到的是 seq 1..250 的连续前缀。
     expect(api!.events.value.map((event) => event.seq)).toEqual(
       Array.from({ length: 250 }, (_unused, index) => index + 1),
     );
@@ -171,19 +169,44 @@ describe('useRunEvents 的取数方向', () => {
     expect(api!.loadingMore.value).toBe(false);
   });
 
-  it('补齐撞上轮数上限时置 hasMore，点「继续加载」能接着拉', async () => {
+  it('超过首屏上限时置 hasMore，每次「加载更多」按游标推进 500 条', async () => {
     mountRun(series(12_000));
     await until(() => api!.hasMore.value);
 
-    // 首屏 100 + 20 轮 × 500 = 10100：补满是「有上限的后台动作」，不是无限拉。
-    expect(api!.events.value.length).toBe(10_100);
-    expect(sink.calls.length).toBe(21);
-    // 撞上限要停，但不能把已经拿到的链路丢掉 —— 页面照样能渲染前 10100 条。
+    expect(api!.events.value.length).toBe(300);
+    expect(sink.calls).toEqual([{ limit: 300, after: 0 }]);
     expect(api!.events.value[0].seq).toBe(1);
 
     await api!.loadMore();
+    expect(sink.calls[1]).toEqual({ limit: 500, after: 300 });
+    expect(api!.events.value.length).toBe(800);
+    expect(api!.hasMore.value).toBe(true);
+
+    while (api!.hasMore.value) await api!.loadMore();
     expect(api!.events.value.length).toBe(12_000);
     expect(api!.hasMore.value).toBe(false);
+  });
+
+  it('关闭实时跟随时不建立 SSE，只按需游标加载', async () => {
+    sink.calls.length = 0;
+    sink.all = series(650);
+    sink.emit = null;
+    sink.getAfter = null;
+    sink.failStatus = null;
+    runSeq += 1;
+    const Host = defineComponent({
+      setup() {
+        api = useRunEvents(ref(`run-${runSeq}`), { streamEnabled: false });
+        return () => null;
+      },
+    });
+    wrapper = mount(Host);
+
+    await until(() => api!.events.value.length === 300);
+    await new Promise((resolve) => window.setTimeout(resolve, 700));
+    expect(sink.emit).toBeNull();
+    expect(sink.calls).toEqual([{ limit: 300, after: 0 }]);
+    expect(api!.hasMore.value).toBe(true);
   });
 
   it('直播断号时先缓冲，补齐后一起放出来；续传游标跟着已拿到的位置走', async () => {
@@ -209,7 +232,7 @@ describe('useRunEvents 的取数方向', () => {
     await until(() => api!.error.value !== null);
     await new Promise((resolve) => window.setTimeout(resolve, 1_100));
 
-    expect(sink.calls).toEqual([{ limit: 100, after: 0 }]);
+    expect(sink.calls).toEqual([{ limit: 300, after: 0 }]);
     expect(api!.error.value).toContain('404');
     expect(sink.emit).toBeNull();
   });

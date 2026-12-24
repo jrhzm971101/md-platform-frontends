@@ -120,6 +120,60 @@ export function traceSpanMs(nodes: TraceNode[]): number {
   return Math.max(1, ...all.map((node) => node.durationMs ?? 0));
 }
 
+export interface KeyTraceSelection {
+  nodes: TraceNode[];
+  shownCount: number;
+  hiddenCount: number;
+}
+
+/**
+ * 长链路默认展示的关键节点视图。
+ *
+ * <p>保留根、失败/取消/运行中节点、子 Agent 和耗时最高的少量节点，并补齐它们的祖先，
+ * 让树结构完整。其余节点不删除，只折叠为 hiddenCount；用户切到“全部节点”即可恢复。
+ */
+export function selectKeyTrace(nodes: TraceNode[], slowLimit = 8): KeyTraceSelection {
+  const all = flattenTrace(nodes);
+  if (all.length === 0) {
+    return { nodes: [], shownCount: 0, hiddenCount: 0 };
+  }
+  const keep = new Set<string>();
+  for (const node of all) {
+    if (node.depth === 0) keep.add(node.path);
+    if (node.kind === 'error'
+        || node.kind === 'subagent'
+        || node.status === 'err'
+        || node.status === 'wait'
+        || node.open) {
+      keep.add(node.path);
+    }
+  }
+  const slowest = all
+    .filter((node) => node.depth > 0 && node.kind !== 'agent')
+    .sort((left, right) => (right.durationMs ?? 0) - (left.durationMs ?? 0))
+    .slice(0, Math.max(0, slowLimit));
+  for (const node of slowest) keep.add(node.path);
+
+  // 关键节点必须带着祖先一起保留，否则剪枝后会变成脱离根节点的孤儿。
+  for (const path of [...keep]) {
+    const segments = path.split('.');
+    for (let i = 1; i < segments.length; i += 1) {
+      keep.add(segments.slice(0, i).join('.'));
+    }
+  }
+
+  const prune = (list: TraceNode[]): TraceNode[] => list
+    .filter((node) => keep.has(node.path))
+    .map((node) => ({ ...node, children: prune(node.children) }));
+  const selected = prune(nodes);
+  const shownCount = flattenTrace(selected).length;
+  return {
+    nodes: selected,
+    shownCount,
+    hiddenCount: Math.max(0, all.length - shownCount),
+  };
+}
+
 function eventsOf(node: TraceNode, events: TraceEvent[]): TraceEvent[] {
   return events.filter((event) => event.path === node.path).sort((a, b) => a.seq - b.seq);
 }

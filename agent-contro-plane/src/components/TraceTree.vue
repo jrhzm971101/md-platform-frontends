@@ -3,20 +3,80 @@
  * 调用树。用 el-table 的树形数据能力承载（官方用自绘组件，
  * 这里换成 Element Plus 原生能力，交互与键盘可达性由组件库保证）。
  */
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import StatusDot from './ui/StatusDot.vue';
 import { formatDuration, formatTokens } from '@/lib/format';
 import type { TraceNode } from '@/features/traces/model';
+import { flattenTrace } from '@/features/traces/adapters';
 
 const props = defineProps<{
   nodes: TraceNode[];
   spanMs: number;
   selectedPath?: string;
+  autoExpand?: boolean;
 }>();
 
 const emit = defineEmits<{ select: [path: string] }>();
 
 const rows = computed(() => props.nodes);
+const expandedKeys = ref<string[]>([]);
+let activeRoot = '';
+const autoExpanded = new Set<string>();
+
+/** 默认只展开根节点，以及错误/等待/运行中节点的祖先链。 */
+function autoExpandPaths(list: TraceNode[]): string[] {
+  const paths = new Set<string>();
+  if (props.autoExpand !== false && list[0]) paths.add(list[0].path);
+  for (const node of flattenTrace(list)) {
+    if (node.kind !== 'error'
+        && node.kind !== 'subagent'
+        && node.status !== 'err'
+        && node.status !== 'wait'
+        && !node.open) {
+      continue;
+    }
+    const segments = node.path.split('.');
+    for (let i = 1; i < segments.length; i += 1) {
+      paths.add(segments.slice(0, i).join('.'));
+    }
+  }
+  return [...paths];
+}
+
+watch(() => props.nodes, (list) => {
+  const root = list[0]?.path ?? '';
+  const auto = autoExpandPaths(list);
+  if (root !== activeRoot) {
+    activeRoot = root;
+    autoExpanded.clear();
+    auto.forEach((path) => autoExpanded.add(path));
+    expandedKeys.value = auto;
+    return;
+  }
+  const additions = auto.filter((path) => !autoExpanded.has(path));
+  if (additions.length > 0) {
+    additions.forEach((path) => autoExpanded.add(path));
+    expandedKeys.value = [...new Set([...expandedKeys.value, ...additions])];
+  }
+}, { immediate: true });
+
+watch(() => props.autoExpand, () => {
+  const auto = autoExpandPaths(props.nodes);
+  autoExpanded.clear();
+  auto.forEach((path) => autoExpanded.add(path));
+  expandedKeys.value = auto;
+});
+
+function onExpandChange(row: TraceNode, expanded: boolean | TraceNode[]): void {
+  if (Array.isArray(expanded)) {
+    expandedKeys.value = expanded.map((item) => item.path);
+    return;
+  }
+  const next = new Set(expandedKeys.value);
+  if (expanded) next.add(row.path);
+  else next.delete(row.path);
+  expandedKeys.value = [...next];
+}
 
 function barWidth(node: TraceNode): string {
   if (node.durationMs === null) return '0%';
@@ -34,7 +94,9 @@ function rowClass({ row }: { row: TraceNode }): string {
     :data="rows"
     row-key="path"
     :tree-props="{ children: 'children' }"
-    default-expand-all
+    :default-expand-all="false"
+    :expand-row-keys="expandedKeys"
+    @expand-change="onExpandChange"
     @row-click="(row: TraceNode) => emit('select', row.path)"
     :row-class-name="rowClass"
   >

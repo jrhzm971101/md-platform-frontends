@@ -442,7 +442,15 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
         const summary = harnessText(text(frame.data.summary));
         if (!summary) break;
         if (harnessMode) {
-          updateHarnessToolSummary(turn, text(frame.data.callId), summary);
+          applyHarnessToolAction(
+            turn,
+            text(frame.data.callId),
+            text(frame.data.name),
+            summary,
+            text(frame.data.phase),
+            text(frame.data.state),
+            text(frame.data.kind),
+          );
           persistExecutionState(target, turn);
           break;
         }
@@ -721,8 +729,10 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
       id: `exec-${++executionStepCounter}`,
       title: compactProcessText(title),
       details: [],
+      operationCount: 0,
+      kind: 'task',
       status: 'running',
-      open: true,
+      open: false,
     };
     steps.push(step);
     turn.executionSteps = steps;
@@ -758,16 +768,21 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
     appendExecutionStep(turn, title);
   }
 
-  function beginHarnessToolDetail(
+  const MAX_HARNESS_STEP_DETAILS = 12;
+
+  /**
+   * 一个阶段只在出现新的模型决策文字时才开新步骤。
+   * 上一个工具已经完成但模型还没输出新决策时，后续工具继续归到当前步骤，
+   * 避免“每个 execute 一个节点”的长列表。
+   */
+  function harnessStepForAction(
     turn: ChatTurn,
-    callId: string,
-    name: string,
-    kind: string,
-  ): void {
-    const visible = compactProcessText(turn.text);
-    const steps = cloneExecutionSteps(turn);
+    steps: ExecutionStep[],
+    fallbackTitle: string,
+  ): ExecutionStep {
     let current = steps[steps.length - 1];
-    if (visible || !current || current.status !== 'running') {
+    const visible = compactProcessText(turn.text);
+    if (visible || !current) {
       if (visible) {
         turn.text = '';
         turn.finalized = false;
@@ -776,13 +791,37 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
       const firstThought = steps.length === 0 ? firstThinkingTitle(turn) : '';
       current = {
         id: `exec-${++executionStepCounter}`,
-        title: visible || firstThought || executionStepTitle(name),
+        title: visible || firstThought || fallbackTitle,
         details: [],
+        operationCount: 0,
+        kind: 'task',
         status: 'running',
-        open: true,
+        open: false,
       };
       steps.push(current);
     }
+    current.status = 'running';
+    current.open = false;
+    return current;
+  }
+
+  /** 只保留近期关键详情和所有失败项，其余通过 operationCount 汇总展示。 */
+  function trimHarnessDetails(step: ExecutionStep): void {
+    if (step.details.length <= MAX_HARNESS_STEP_DETAILS) return;
+    const recent = step.details.slice(-MAX_HARNESS_STEP_DETAILS);
+    step.details = step.details.filter((detail) => (
+      detail.status === 'error' || recent.includes(detail)
+    ));
+  }
+
+  function beginHarnessToolDetail(
+    turn: ChatTurn,
+    callId: string,
+    name: string,
+    kind: string,
+  ): void {
+    const steps = cloneExecutionSteps(turn);
+    const current = harnessStepForAction(turn, steps, executionStepTitle(name));
     const initialSummary = kind === 'subagent' ? subagentActivity(name) : toolActivity(name);
     const existing = current.details.findIndex((detail) => detail.id === callId);
     const detail: ExecutionDetail = {
@@ -791,29 +830,73 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
       summary: initialSummary,
       status: 'running',
     };
-    if (existing >= 0) current.details[existing] = { ...current.details[existing], ...detail };
-    else current.details.push(detail);
+    if (existing >= 0) {
+      current.details[existing] = { ...current.details[existing], ...detail };
+    } else {
+      current.details.push(detail);
+      current.operationCount = (current.operationCount ?? 0) + 1;
+      trimHarnessDetails(current);
+    }
     current.status = 'running';
     current.activity = initialSummary;
-    current.open = true;
     turn.executionSteps = steps;
     turn.activity = initialSummary;
   }
 
-  function updateHarnessToolSummary(turn: ChatTurn, callId: string, summary: string): void {
-    if (!callId) return;
+  /**
+   * Harness 的 key 工具动作由后端进度桥直接发 tool_action（含 phase/state），
+   * 不再经过逐工具的 tool 帧。这个入口既负责建步骤，也负责更新同一次动作的开始/结束。
+   */
+  function applyHarnessToolAction(
+    turn: ChatTurn,
+    callId: string,
+    name: string,
+    summary: string,
+    phase: string,
+    state: string,
+    kind: string,
+  ): void {
+    if (!callId || !summary) return;
     const steps = cloneExecutionSteps(turn);
-    for (const step of steps) {
-      const detail = step.details.find((item) => item.id === callId);
-      if (!detail) continue;
-      detail.summary = summary;
-      if (detail.status === 'running') {
-        step.activity = summary;
-        turn.activity = summary;
-      }
-      turn.executionSteps = steps;
+    let current = steps.find((step) => step.details.some((detail) => detail.id === callId));
+    if (!current && (phase || state)) {
+      current = harnessStepForAction(turn, steps, executionStepTitle(name || 'execute'));
+    }
+    if (!current) {
+      // 兼容旧版只发摘要、且没有先发 tool start 的流：只更新当前活动，不凭摘要造节点。
+      turn.activity = summary;
       return;
     }
+    let detail = current.details.find((item) => item.id === callId);
+    if (!detail) {
+      detail = {
+        id: callId,
+        kind: kind === 'subagent' ? 'subagent' : 'tool',
+        summary,
+        status: 'running',
+      };
+      current.details.push(detail);
+      current.operationCount = (current.operationCount ?? 0) + 1;
+    } else {
+      detail.summary = summary;
+      if (kind === 'subagent') detail.kind = 'subagent';
+    }
+    const status = detailStatus(state || (phase === 'end' ? 'SUCCESS' : 'RUNNING'));
+    detail.status = status;
+    trimHarnessDetails(current);
+    current.status = 'running';
+    refreshStepStatus(current);
+    if (status === 'running') {
+      current.activity = summary;
+      turn.activity = summary;
+    } else if (current.details.some((item) => item.status === 'running')) {
+      current.activity = summary;
+      turn.activity = summary;
+    } else {
+      current.activity = '';
+      turn.activity = '';
+    }
+    turn.executionSteps = steps;
   }
 
   function finishHarnessToolDetail(turn: ChatTurn, callId: string, state: string): void {
@@ -839,15 +922,17 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
     state: string,
   ): void {
     const steps = cloneExecutionSteps(turn);
-    let current = steps[steps.length - 1];
-    if (!current || current.status !== 'running') {
+    let current = [...steps].reverse().find((step) => step.kind === 'subagent');
+    if (!current) {
       steps.forEach((step) => { step.open = false; });
       current = {
         id: `exec-${++executionStepCounter}`,
         title: '执行子 Agent 任务',
         details: [],
+        operationCount: 0,
+        kind: 'subagent',
         status: 'running',
-        open: true,
+        open: false,
       };
       steps.push(current);
     }
@@ -862,11 +947,17 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
     };
     const existing = current.details.findIndex((item) => item.id === id);
     if (existing >= 0) current.details[existing] = detail;
-    else current.details.push(detail);
-    refreshStepStatus(current);
-    current.open = true;
+    else {
+      current.details.push(detail);
+      current.operationCount = (current.operationCount ?? 0) + 1;
+      trimHarnessDetails(current);
+    }
+    // 某个子 Agent 返回业务错误不代表主流程步骤失败；错误保留在详情里，
+    // 当前步骤仍为进行中，避免下一条进度又新建一个步骤。
+    current.status = 'running';
+    current.open = false;
     turn.executionSteps = steps;
-    turn.activity = status === 'running' ? detail.summary : '';
+    turn.activity = detail.summary;
   }
 
   function setCurrentExecutionActivity(turn: ChatTurn, activity: string): void {

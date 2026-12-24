@@ -1170,7 +1170,7 @@ function scrollTurnIntoView(turnId: string): void {
                             {{ step.activity }}
                           </p>
                           <button
-                            v-if="step.details.length"
+                            v-if="step.details.length || (step.operationCount ?? 0) > 0"
                             type="button"
                             class="execution-step__toggle"
                             :aria-expanded="step.open"
@@ -1180,7 +1180,7 @@ function scrollTurnIntoView(turnId: string): void {
                               class="think__caret"
                               :class="{ 'work__caret--open': step.open }"
                             />
-                            执行进展 · {{ step.details.length }} 项
+                            关键进展 · {{ step.operationCount ?? step.details.length }} 项
                           </button>
                         </div>
                       </div>
@@ -1195,6 +1195,15 @@ function scrollTurnIntoView(turnId: string): void {
                           <span class="execution-detail__summary">{{ detail.summary }}</span>
                           <span class="execution-detail__state">
                             {{ EXECUTION_DETAIL_STATUS[detail.status] }}
+                          </span>
+                        </li>
+                        <li
+                          v-if="(step.operationCount ?? step.details.length) > step.details.length"
+                          class="execution-detail execution-detail--muted"
+                        >
+                          <span class="execution-detail__dot" />
+                          <span class="execution-detail__summary">
+                            其余 {{ (step.operationCount ?? step.details.length) - step.details.length }} 项常规操作已折叠，完整记录见执行链路
                           </span>
                         </li>
                       </ol>
@@ -3074,6 +3083,13 @@ function scrollTurnIntoView(turnId: string): void {
 }
 .execution-detail--cancelled .execution-detail__dot {
   background: var(--dot-wait);
+}
+.execution-detail--muted {
+  opacity: 0.72;
+  font-style: italic;
+}
+.execution-detail--muted .execution-detail__dot {
+  background: var(--bd-soft);
 }
 .execution-step--draft .execution-step__index {
   font-size: 12px;

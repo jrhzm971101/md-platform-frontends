@@ -473,6 +473,67 @@ describe('useChat 帧落地', () => {
     await pending;
   });
 
+  it('Harness 关键动作可由 tool_action 独立建步骤，并按阶段合并而不是逐命令建节点', async () => {
+    const { chat, pending } = await startHarnessTurn(newAgent());
+    harness.emit?.(frame('tool_action', {
+      callId: 'build-1', name: 'execute', summary: '执行命令：mvn test',
+      phase: 'start', state: 'RUNNING', kind: 'tool', atMs: Date.now(),
+    }));
+    harness.emit?.(frame('tool_action', {
+      callId: 'build-1', name: 'execute', summary: '执行命令：mvn test',
+      phase: 'end', state: 'SUCCESS', kind: 'tool', atMs: Date.now(),
+    }));
+    harness.emit?.(frame('tool_action', {
+      callId: 'push-1', name: 'git-push', summary: '推送分支 feature/demo',
+      phase: 'start', state: 'RUNNING', kind: 'tool', atMs: Date.now(),
+    }));
+    harness.emit?.(frame('tool_action', {
+      callId: 'push-1', name: 'git-push', summary: '推送分支 feature/demo',
+      phase: 'end', state: 'SUCCESS', kind: 'tool', atMs: Date.now(),
+    }));
+    await nextTick();
+
+    const turn = reply(chat);
+    expect(turn.executionSteps).toHaveLength(1);
+    expect(turn.executionSteps?.[0].open).toBe(false);
+    expect(turn.executionSteps?.[0].operationCount).toBe(2);
+    expect(turn.executionSteps?.[0].details).toHaveLength(2);
+    expect(turn.executionSteps?.[0].details[0]).toMatchObject({
+      summary: '执行命令：mvn test',
+      status: 'success',
+    });
+
+    harness.emit?.(frame('done', { status: 'DONE' }));
+    harness.hold?.();
+    await pending;
+  });
+
+  it('Harness 单步骤只保留有限的关键详情，其余折叠为操作计数', async () => {
+    const { chat, pending } = await startHarnessTurn(newAgent());
+    for (let index = 0; index < 15; index += 1) {
+      const callId = `write-${index}`;
+      harness.emit?.(frame('tool_action', {
+        callId, name: 'write_file', summary: `写入文件：Demo${index}.java`,
+        phase: 'start', state: 'RUNNING', kind: 'tool', atMs: Date.now(),
+      }));
+      harness.emit?.(frame('tool_action', {
+        callId, name: 'write_file', summary: `写入文件：Demo${index}.java`,
+        phase: 'end', state: 'SUCCESS', kind: 'tool', atMs: Date.now(),
+      }));
+    }
+    await nextTick();
+
+    const step = reply(chat).executionSteps?.[0];
+    expect(reply(chat).executionSteps).toHaveLength(1);
+    expect(step?.operationCount).toBe(15);
+    expect(step?.details.length).toBeLessThanOrEqual(12);
+    expect(step?.open).toBe(false);
+
+    harness.emit?.(frame('done', { status: 'DONE' }));
+    harness.hold?.();
+    await pending;
+  });
+
   it('Harness 首轮思考会压缩成第一步标题', async () => {
     const { chat, pending } = await startHarnessTurn(newAgent());
     const thought = '先确认当前环境配置，再读取部署文件并核对服务状态。'.repeat(4);
@@ -499,17 +560,17 @@ describe('useChat 帧落地', () => {
       state: 'BUSINESS_ERROR', atMs: Date.now(),
     }));
     harness.emit?.(frame('subagent_progress', {
-      agentId: 'workwx_doc_agent', iteration: 10, phase: 'tool',
+      agentId: 'workwx_contact_agent', iteration: 10, phase: 'tool',
       tool: 'smartsheet_records_list', summary: '读取表格',
       state: 'RUNNING', atMs: Date.now(),
     }));
     await nextTick();
     const running = reply(chat);
-    expect(running.activity).toContain('workwx_doc_agent');
+    expect(running.activity).toContain('workwx_contact_agent');
     expect(running.activity).toContain('读取表格');
-    expect(running.executionSteps).toHaveLength(2);
+    expect(running.executionSteps).toHaveLength(1);
     expect(running.executionSteps?.[0].details[0].status).toBe('error');
-    expect(running.executionSteps?.[1].details[0].summary).toContain('读取表格');
+    expect(running.executionSteps?.[0].details[1].summary).toContain('读取表格');
 
     harness.emit?.(frame('done', { status: 'DONE' }));
     harness.hold?.();

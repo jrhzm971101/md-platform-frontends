@@ -81,6 +81,10 @@ export interface ExecutionStep {
   id: string;
   title: string;
   details: ExecutionDetail[];
+  /** 这一步实际执行过的全部工具调用数；details 只保留关键项，其余折叠。 */
+  operationCount?: number;
+  /** task = 主流程阶段；subagent = 子 Agent 汇总阶段。 */
+  kind?: 'task' | 'subagent';
   status: 'running' | 'done' | 'error' | 'cancelled';
   /** 当前正在发生的一句话动作，折叠时也能看到。 */
   activity?: string;

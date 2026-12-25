@@ -191,6 +191,22 @@ export interface ChatTurn {
   attachments?: ChatAttachment[];
 }
 
+/** 一个 agent 当前在前端持有的会话状态。 */
+export interface ChatConversation {
+  agentId: string;
+  sessionId: string;
+  userId: string;
+  turns: ChatTurn[];
+  sending: boolean;
+  loadingHistory: boolean;
+  loadingEarlier: boolean;
+  restoring: boolean;
+  hasMoreHistory: boolean;
+  historyOffset: number;
+  oldestHistoryMessageId: string;
+  error: string;
+}
+
 const FRAME_TYPES: readonly string[] = [
   'run', 'delta', 'thinking', 'tool', 'tool_action', 'subagent_progress',
   'confirm', 'artifact', 'final', 'done', 'error',

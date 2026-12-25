@@ -60,7 +60,7 @@ export default defineConfig(({ mode }) => {
          * 业务代码单独一份，改页面时不会让整包缓存失效。
          */
         manualChunks: {
-          vue: ['vue', 'vue-router', 'pinia'],
+          vue: ['vue', 'vue-router'],
           'element-plus': ['element-plus', '@element-plus/icons-vue'],
           query: ['@tanstack/vue-query'],
         },

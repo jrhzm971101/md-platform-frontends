@@ -23,6 +23,30 @@ import type { ToolApprovalResolvedEvent } from './approvalSync';
 import { chatFailureFromCause, chatFailureFromFrame } from './failure';
 import { CHAT_HISTORY_PAGE_SIZE, loadConversationPage } from './history';
 import { CONSOLE_USER_ID } from './model';
+import {
+  autoCollapseThinking,
+  applyHarnessToolAction,
+  beginHarnessToolDetail,
+  closeExecutionSteps,
+  demoteDraftToProcess,
+  finishHarnessToolDetail,
+  harnessText,
+  isFailedState,
+  recordProcessNote,
+  setCurrentExecutionActivity,
+  startExecutionStepFromText,
+  subagentActivity,
+  toolActivity,
+  updateHarnessSubagentDetail,
+} from './chatExecutionSteps';
+import {
+  clearPersistedRun,
+  persistExecutionState,
+  readPersistedRun,
+  rememberActiveRun,
+  restoreExecutionStates,
+} from './chatPersistence';
+export { hasPersistedActiveRun } from './chatPersistence';
 import { platformGovernanceApi } from '@/api/platformGovernance';
 import { isToolApprover, readCurrentUsername } from '@/lib/auth';
 import { ApiError } from '@/lib/apiClient';
@@ -30,51 +54,14 @@ import { userFacingErrorMessage } from '@/lib/userFacingError';
 import type {
   ChatConfirmation,
   ChatAttachment,
+  ChatConversation,
   ChatFrame,
   ChatTurn,
-  ExecutionDetail,
-  ExecutionStep,
   ToolConfirmationDecision,
 } from './model';
 
 /** 一个 agent 的会话。 */
-interface Conversation {
-  /** 所属 agent；后台 run 恢复时用它定位 sessionStorage 与接口路径。 */
-  agentId: string;
-  /** 后端回执的会话键；空串 = 这个 agent 还没发过第一条。 */
-  sessionId: string;
-  /**
-   * 后端回执的实际用户标识；空串 = 这个 agent 还没发过第一条。
-   *
-   * 存的是「后端说用了谁」而不是「前端想用谁」：请求里没带时后端会填默认值，
-   * 页头显示的必须是那个生效值 —— 拿请求值去显示，等于把后端的回执当摆设。
-   */
-  userId: string;
-  turns: ChatTurn[];
-  /**
-   * 这个 agent 是不是正在答。
-   *
-   * 按 agent 分开而不是全局一个开关：A 还在跑的时候切到 B，B 应该能照常问 ——
-   * 两条流各写各的会话，不会串（每条流里的回调捕获的是自己那条消息对象）。
-   */
-  sending: boolean;
-  /**
-   * 正在取这条历史会话的内容。
-   *
-   * <p>与 sending 分开：两者都会把"发送"按钮挡住，但页面上要说的话完全不同 ——
-   * 一个是"它在回答"，一个是"正在把历史读出来"。合成一个布尔，
-   * 页面就只能对着一件正在加载的事说"正在回答"。
-   */
-  loadingHistory: boolean;
-  loadingEarlier: boolean;
-  /** 正在执行刷新恢复流程，避免 onMounted 与路由会话恢复并发起两次 attach。 */
-  restoring: boolean;
-  hasMoreHistory: boolean;
-  historyOffset: number;
-  oldestHistoryMessageId: string;
-  /** 页面级错误：请求根本没发出去、agent 不存在…… 这类错不属于某一条消息。 */
-  error: string;
-}
+type Conversation = ChatConversation;
 
 /** agentId 还没确定时（列表正在加载）的兜底对象，只读不可写。 */
 const EMPTY: Conversation = {
@@ -124,164 +111,8 @@ function ensure(agentId: string): void {
  */
 const controllers = new Map<string, AbortController>();
 
-const ACTIVE_RUN_PREFIX = 'md-agent-active-run:';
-
-interface PersistedActiveRun {
-  runId: string;
-  sessionId: string;
-  userId: string;
-  userText: string;
-  turnId: string;
-  /** 创建这一轮时固化的 Agent 模式，避免刷新后 Agent 列表还没回来时错判。 */
-  harness: boolean;
-}
-
-function activeRunKey(agentId: string): string {
-  return `${ACTIVE_RUN_PREFIX}${agentId}`;
-}
-
-function readPersistedRun(agentId: string): PersistedActiveRun | null {
-  try {
-    const raw = window.sessionStorage.getItem(activeRunKey(agentId));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<PersistedActiveRun>;
-    if (typeof parsed.runId !== 'string' || !parsed.runId
-        || typeof parsed.sessionId !== 'string' || !parsed.sessionId) {
-      return null;
-    }
-    return {
-      runId: parsed.runId,
-      sessionId: parsed.sessionId,
-      userId: typeof parsed.userId === 'string' ? parsed.userId : '',
-      userText: typeof parsed.userText === 'string' ? parsed.userText : '',
-      turnId: typeof parsed.turnId === 'string' ? parsed.turnId : '',
-      harness: parsed.harness === true,
-    };
-  } catch {
-    return null;
-  }
-}
-
-/** 当前 agent 是否还有未收口的后台 run；有则交给 restoreActiveRun 接管，避免被“最近会话”覆盖。 */
-export function hasPersistedActiveRun(agentId: string): boolean {
-  return Boolean(agentId) && readPersistedRun(agentId) !== null;
-}
-
-function writePersistedRun(agentId: string, state: PersistedActiveRun): void {
-  try {
-    window.sessionStorage.setItem(activeRunKey(agentId), JSON.stringify(state));
-  } catch {
-    // sessionStorage 不可用时不影响当前页面内的对话。
-  }
-}
-
-function clearPersistedRun(agentId: string, runId?: string): void {
-  try {
-    if (runId) {
-      const current = readPersistedRun(agentId);
-      if (current && current.runId !== runId) return;
-    }
-    window.sessionStorage.removeItem(activeRunKey(agentId));
-  } catch {
-    // 存储被禁用时没有可清理的数据。
-  }
-}
-
-const EXECUTION_CACHE_PREFIX = 'md-agent-execution-steps:';
-const EXECUTION_CACHE_MAX_TURNS = 80;
-
-interface StoredExecution {
-  steps: ExecutionStep[];
-  elapsedMs?: number;
-}
-
-function executionCacheKey(agentId: string, userId: string, sessionId: string): string {
-  return `${EXECUTION_CACHE_PREFIX}${encodeURIComponent(agentId)}:`
-    + `${encodeURIComponent(userId)}:${encodeURIComponent(sessionId)}`;
-}
-
-function readExecutionCache(agentId: string, userId: string, sessionId: string): Record<string, StoredExecution> {
-  if (!agentId || !userId || !sessionId) return {};
-  try {
-    const raw = window.sessionStorage.getItem(executionCacheKey(agentId, userId, sessionId));
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    return parsed as Record<string, StoredExecution>;
-  } catch {
-    return {};
-  }
-}
-
-function persistExecutionState(target: Conversation, turn: ChatTurn): void {
-  if (!turn.harness || !turn.turnId || !turn.executionSteps?.length) return;
-  if (!target.agentId || !target.userId || !target.sessionId) return;
-  try {
-    const key = executionCacheKey(target.agentId, target.userId, target.sessionId);
-    const all = readExecutionCache(target.agentId, target.userId, target.sessionId);
-    all[turn.turnId] = {
-      steps: cloneExecutionStateSteps(turn.executionSteps),
-      ...(typeof turn.executionElapsedMs === 'number'
-        ? { elapsedMs: turn.executionElapsedMs } : {}),
-    };
-    const ids = Object.keys(all);
-    for (const old of ids.slice(0, Math.max(0, ids.length - EXECUTION_CACHE_MAX_TURNS))) {
-      delete all[old];
-    }
-    window.sessionStorage.setItem(key, JSON.stringify(all));
-  } catch {
-    // 缓存失败不影响当前实时过程。
-  }
-}
-
-function cloneExecutionStateSteps(steps: ExecutionStep[]): ExecutionStep[] {
-  return steps.map((step) => ({
-    ...step,
-    details: step.details.map((detail) => ({ ...detail })),
-  }));
-}
-
-function restoreExecutionStates(
-  agentId: string,
-  userId: string,
-  sessionId: string,
-  turns: ChatTurn[],
-): void {
-  const stored = readExecutionCache(agentId, userId, sessionId);
-  for (const turn of turns) {
-    if (turn.role !== 'assistant' || !turn.turnId) continue;
-    const cached = stored[turn.turnId];
-    if (!cached || !Array.isArray(cached.steps) || cached.steps.length === 0) continue;
-    turn.harness = true;
-    turn.executionSteps = cloneExecutionStateSteps(cached.steps);
-    turn.executionOpen = false;
-    if (typeof cached.elapsedMs === 'number') turn.executionElapsedMs = cached.elapsedMs;
-  }
-}
-
 function runIdOf(turn: ChatTurn): string {
   return turn.continuationRunId || turn.runId;
-}
-
-function rememberActiveRun(target: Conversation, turn: ChatTurn): void {
-  const runId = runIdOf(turn);
-  if (!runId || !target.agentId || !target.sessionId) return;
-  const at = target.turns.indexOf(turn);
-  let userText = '';
-  for (let i = at - 1; i >= 0; i -= 1) {
-    if (target.turns[i].role === 'user') {
-      userText = target.turns[i].text;
-      break;
-    }
-  }
-  writePersistedRun(target.agentId, {
-    runId,
-    sessionId: target.sessionId,
-    userId: target.userId,
-    userText,
-    turnId: turn.turnId ?? '',
-    harness: Boolean(turn.harness),
-  });
 }
 
 /*
@@ -292,7 +123,6 @@ const openSeq = new Map<string, number>();
 
 /** 自增序号只用于生成消息 key，与后端无关，所以模块级一个计数器就够。 */
 let counter = 0;
-let executionStepCounter = 0;
 
 export interface UseChatOptions {
   /** 当前 agent 是否为 HARNESS；只在实时流中启用公开行动轨迹。 */
@@ -623,369 +453,6 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
         clearPersistedRun(target.agentId, runIdOf(turn));
         break;
     }
-  }
-
-  /**
-   * 收起思考区 —— 但只在用户没亲手展开过的时候。
-   *
-   * 收起的触发点有三处（正文首字到达、done、error），全部收敛到这个函数，
-   * 免得三处各写一遍 `if (!thinkingTouched)`，漏一处就会出现「出错时思考区还敞着」
-   * 这种只在小概率路径上出现的状态。
-   */
-  function autoCollapseThinking(turn: ChatTurn): void {
-    if (!turn.thinkingTouched) turn.thinkingOpen = false;
-  }
-
-  /**
-   * 临时正文转成一行低亮度过程摘要。
-   *
-   * 把 Markdown 标记和多余空白压平；页面告知“做过什么”即可，原始模型文字仍完整
-   * 留在执行链路里排障。不再截断步骤数，避免长任务的后半段被静默吞掉。
-   */
-  function demoteDraftToProcess(turn: ChatTurn): void {
-    const summary = compactProcessText(turn.text);
-    if (summary) recordProcessNote(turn, summary);
-    turn.text = '';
-    turn.finalized = false;
-  }
-
-  function recordProcessNote(turn: ChatTurn, raw: string): void {
-    const note = compactProcessText(raw);
-    if (!note) return;
-    const current = turn.processNotes ?? [];
-    if (current[current.length - 1] === note) return;
-    turn.processNotes = [...current, note];
-    if (turn.processOpen === undefined) turn.processOpen = false;
-  }
-
-  /** Harness 的公开进展文字：只做轻度压缩，不用过程区的 140 字上限。 */
-  function harnessText(raw: string): string {
-    const compact = raw
-      .replace(/```[\s\S]*?```/g, ' [代码片段] ')
-      .replace(/!\[[^\]]*]\([^)]*\)/g, ' [图片] ')
-      .replace(/\[([^\]]+)]\([^)]*\)/g, '$1')
-      .replace(/^[\s>*#`~-]+/gm, '')
-      .replace(/[*`~]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (!compact) return '';
-    return compact.length > 600 ? `${compact.slice(0, 600)}…` : compact;
-  }
-
-  function isFailedState(state: string): boolean {
-    const normalized = state.trim().toUpperCase();
-    return Boolean(normalized)
-      && !['SUCCESS', 'SUCCEEDED', 'OK', 'DONE', 'COMPLETED', 'RUNNING'].includes(normalized);
-  }
-
-  function toolActivity(name: string): string {
-    const labels: Record<string, string> = {
-      execute: '执行命令',
-      read_file: '读取文件',
-      write_file: '写入文件',
-      edit_file: '修改文件',
-      list_files: '查看目录',
-      glob_files: '查找文件',
-      grep_files: '搜索内容',
-      web_search: '搜索网页',
-      web_fetch: '访问网页',
-      memory_search: '检索记忆',
-    };
-    return labels[name] ?? `调用 ${name}`;
-  }
-
-  function subagentActivity(name: string): string {
-    if (name === 'wait_async_results') return '等待子 Agent 返回结果';
-    if (name === 'task_output' || name === 'task_list') return '查看子 Agent 任务';
-    return '调度子 Agent';
-  }
-
-  function cloneExecutionSteps(turn: ChatTurn): ExecutionStep[] {
-    return (turn.executionSteps ?? []).map((step) => ({
-      ...step,
-      details: step.details.map((detail) => ({ ...detail })),
-    }));
-  }
-
-  function detailStatus(state: string): ExecutionDetail['status'] {
-    const normalized = state.trim().toUpperCase();
-    if (normalized === 'CANCELLED' || normalized === 'CANCELED') return 'cancelled';
-    if (isFailedState(normalized)) return 'error';
-    if (normalized === 'RUNNING') return 'running';
-    return 'success';
-  }
-
-  function refreshStepStatus(step: ExecutionStep): void {
-    if (step.details.some((detail) => detail.status === 'running')) {
-      step.status = 'running';
-    } else if (step.details.some((detail) => detail.status === 'error')) {
-      step.status = 'error';
-    } else if (step.details.some((detail) => detail.status === 'cancelled')) {
-      step.status = 'cancelled';
-    } else if (step.details.length > 0) {
-      step.status = 'done';
-    }
-  }
-
-  function appendExecutionStep(turn: ChatTurn, title: string): ExecutionStep {
-    const steps = cloneExecutionSteps(turn);
-    steps.forEach((step) => { step.open = false; });
-    const step: ExecutionStep = {
-      id: `exec-${++executionStepCounter}`,
-      title: compactProcessText(title),
-      details: [],
-      operationCount: 0,
-      kind: 'task',
-      status: 'running',
-      open: false,
-    };
-    steps.push(step);
-    turn.executionSteps = steps;
-    return step;
-  }
-
-  function executionStepTitle(name: string): string {
-    if (name === 'agent_send' || name === 'agent_spawn') return '委派子 Agent 处理任务';
-    if (name === 'task_output' || name === 'task_list' || name === 'wait_async_results') {
-      return '获取子 Agent 执行结果';
-    }
-    return `准备${toolActivity(name)}`;
-  }
-
-  function firstThinkingTitle(turn: ChatTurn): string {
-    const compact = harnessText(turn.thinking);
-    if (!compact) return '';
-    return compact.length > 120 ? `${compact.slice(0, 120)}…` : compact;
-  }
-
-  function startExecutionStepFromText(
-    turn: ChatTurn,
-    explicitTitle?: string,
-    fallbackTitle = '继续执行任务',
-  ): void {
-    const fromText = explicitTitle === undefined;
-    const title = (fromText ? compactProcessText(turn.text) : compactProcessText(explicitTitle ?? ''))
-      || fallbackTitle;
-    if (fromText && turn.text.trim()) {
-      turn.text = '';
-      turn.finalized = false;
-    }
-    appendExecutionStep(turn, title);
-  }
-
-  const MAX_HARNESS_STEP_DETAILS = 12;
-
-  /**
-   * 一个阶段只在出现新的模型决策文字时才开新步骤。
-   * 上一个工具已经完成但模型还没输出新决策时，后续工具继续归到当前步骤，
-   * 避免“每个 execute 一个节点”的长列表。
-   */
-  function harnessStepForAction(
-    turn: ChatTurn,
-    steps: ExecutionStep[],
-    fallbackTitle: string,
-  ): ExecutionStep {
-    let current = steps[steps.length - 1];
-    const visible = compactProcessText(turn.text);
-    if (visible || !current) {
-      if (visible) {
-        turn.text = '';
-        turn.finalized = false;
-      }
-      steps.forEach((step) => { step.open = false; });
-      const firstThought = steps.length === 0 ? firstThinkingTitle(turn) : '';
-      current = {
-        id: `exec-${++executionStepCounter}`,
-        title: visible || firstThought || fallbackTitle,
-        details: [],
-        operationCount: 0,
-        kind: 'task',
-        status: 'running',
-        open: false,
-      };
-      steps.push(current);
-    }
-    current.status = 'running';
-    current.open = false;
-    return current;
-  }
-
-  /** 只保留近期关键详情和所有失败项，其余通过 operationCount 汇总展示。 */
-  function trimHarnessDetails(step: ExecutionStep): void {
-    if (step.details.length <= MAX_HARNESS_STEP_DETAILS) return;
-    const recent = step.details.slice(-MAX_HARNESS_STEP_DETAILS);
-    step.details = step.details.filter((detail) => (
-      detail.status === 'error' || recent.includes(detail)
-    ));
-  }
-
-  function beginHarnessToolDetail(
-    turn: ChatTurn,
-    callId: string,
-    name: string,
-    kind: string,
-  ): void {
-    const steps = cloneExecutionSteps(turn);
-    const current = harnessStepForAction(turn, steps, executionStepTitle(name));
-    const initialSummary = kind === 'subagent' ? subagentActivity(name) : toolActivity(name);
-    const existing = current.details.findIndex((detail) => detail.id === callId);
-    const detail: ExecutionDetail = {
-      id: callId,
-      kind: kind === 'subagent' ? 'subagent' : 'tool',
-      summary: initialSummary,
-      status: 'running',
-    };
-    if (existing >= 0) {
-      current.details[existing] = { ...current.details[existing], ...detail };
-    } else {
-      current.details.push(detail);
-      current.operationCount = (current.operationCount ?? 0) + 1;
-      trimHarnessDetails(current);
-    }
-    current.status = 'running';
-    current.activity = initialSummary;
-    turn.executionSteps = steps;
-    turn.activity = initialSummary;
-  }
-
-  /**
-   * Harness 的 key 工具动作由后端进度桥直接发 tool_action（含 phase/state），
-   * 不再经过逐工具的 tool 帧。这个入口既负责建步骤，也负责更新同一次动作的开始/结束。
-   */
-  function applyHarnessToolAction(
-    turn: ChatTurn,
-    callId: string,
-    name: string,
-    summary: string,
-    phase: string,
-    state: string,
-    kind: string,
-  ): void {
-    if (!callId || !summary) return;
-    const steps = cloneExecutionSteps(turn);
-    let current = steps.find((step) => step.details.some((detail) => detail.id === callId));
-    if (!current && (phase || state)) {
-      current = harnessStepForAction(turn, steps, executionStepTitle(name || 'execute'));
-    }
-    if (!current) {
-      // 兼容旧版只发摘要、且没有先发 tool start 的流：只更新当前活动，不凭摘要造节点。
-      turn.activity = summary;
-      return;
-    }
-    let detail = current.details.find((item) => item.id === callId);
-    if (!detail) {
-      detail = {
-        id: callId,
-        kind: kind === 'subagent' ? 'subagent' : 'tool',
-        summary,
-        status: 'running',
-      };
-      current.details.push(detail);
-      current.operationCount = (current.operationCount ?? 0) + 1;
-    } else {
-      detail.summary = summary;
-      if (kind === 'subagent') detail.kind = 'subagent';
-    }
-    const status = detailStatus(state || (phase === 'end' ? 'SUCCESS' : 'RUNNING'));
-    detail.status = status;
-    trimHarnessDetails(current);
-    current.status = 'running';
-    refreshStepStatus(current);
-    if (status === 'running') {
-      current.activity = summary;
-      turn.activity = summary;
-    } else if (current.details.some((item) => item.status === 'running')) {
-      current.activity = summary;
-      turn.activity = summary;
-    } else {
-      current.activity = '';
-      turn.activity = '';
-    }
-    turn.executionSteps = steps;
-  }
-
-  function finishHarnessToolDetail(turn: ChatTurn, callId: string, state: string): void {
-    const steps = cloneExecutionSteps(turn);
-    const status = detailStatus(state);
-    for (const step of steps) {
-      const detail = step.details.find((item) => item.id === callId);
-      if (!detail) continue;
-      detail.status = status;
-      refreshStepStatus(step);
-      if (!step.details.some((item) => item.status === 'running')) step.activity = '';
-      turn.executionSteps = steps;
-      turn.activity = steps.some((item) => item.status === 'running') ? turn.activity : '';
-      return;
-    }
-  }
-
-  function updateHarnessSubagentDetail(
-    turn: ChatTurn,
-    child: string,
-    tool: string,
-    summary: string,
-    state: string,
-  ): void {
-    const steps = cloneExecutionSteps(turn);
-    let current = [...steps].reverse().find((step) => step.kind === 'subagent');
-    if (!current) {
-      steps.forEach((step) => { step.open = false; });
-      current = {
-        id: `exec-${++executionStepCounter}`,
-        title: '执行子 Agent 任务',
-        details: [],
-        operationCount: 0,
-        kind: 'subagent',
-        status: 'running',
-        open: false,
-      };
-      steps.push(current);
-    }
-    const id = `subagent:${child}`;
-    const status = detailStatus(state);
-    const action = summary || (tool ? `调用 ${tool}` : state === 'RUNNING' ? '思考中' : '整理结果');
-    const detail: ExecutionDetail = {
-      id,
-      kind: 'subagent',
-      summary: `子 Agent ${child} · ${action}`,
-      status,
-    };
-    const existing = current.details.findIndex((item) => item.id === id);
-    if (existing >= 0) current.details[existing] = detail;
-    else {
-      current.details.push(detail);
-      current.operationCount = (current.operationCount ?? 0) + 1;
-      trimHarnessDetails(current);
-    }
-    // 某个子 Agent 返回业务错误不代表主流程步骤失败；错误保留在详情里，
-    // 当前步骤仍为进行中，避免下一条进度又新建一个步骤。
-    current.status = 'running';
-    current.open = false;
-    turn.executionSteps = steps;
-    turn.activity = detail.summary;
-  }
-
-  function setCurrentExecutionActivity(turn: ChatTurn, activity: string): void {
-    const steps = cloneExecutionSteps(turn);
-    const current = steps[steps.length - 1];
-    if (!current) return;
-    current.activity = activity;
-    turn.executionSteps = steps;
-  }
-
-  function closeExecutionSteps(turn: ChatTurn, outcome: 'success' | 'error' | 'cancelled'): void {
-    const steps = cloneExecutionSteps(turn).map((step) => {
-      const details = step.details.map((detail) => (
-        detail.status === 'running'
-          ? { ...detail, status: outcome === 'success' ? 'success' as const : outcome }
-          : detail
-      ));
-      const status = step.status === 'running'
-        ? outcome === 'success' ? 'done' as const : outcome
-        : step.status;
-      return { ...step, details, status, activity: undefined };
-    });
-    turn.executionSteps = steps;
   }
 
   /** 把高频 token 帧合并到固定刷新节奏，避免每个 SSE 帧都触发整页响应式更新。 */
@@ -1873,20 +1340,6 @@ function nextId(prefix: string): string {
 /** 帧字段是 unknown，取值统一过这里，省掉满屏的 as string。 */
 function text(value: unknown): string {
   return typeof value === 'string' ? value : '';
-}
-
-/** 过程摘要只给人一个“刚做了什么”的线索，不承担正文和排障用途。 */
-function compactProcessText(raw: string): string {
-  const compact = raw
-    .replace(/```[\s\S]*?```/g, ' [代码步骤] ')
-    .replace(/!\[[^\]]*]\([^)]*\)/g, ' [图片] ')
-    .replace(/\[([^\]]+)]\([^)]*\)/g, '$1')
-    .replace(/^[\s>*#`~-]+/gm, '')
-    .replace(/[*`~]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!compact) return '';
-  return compact.length > 140 ? `${compact.slice(0, 140)}…` : compact;
 }
 
 /**

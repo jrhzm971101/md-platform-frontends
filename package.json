@@ -7,13 +7,15 @@
     "agent-contro-plane",
     "md-data-hub",
     "personnel-web",
-    "customer-service-widget"
+    "customer-service-widget",
+    "frontend-core"
   ],
   "scripts": {
     "dev": "concurrently -n portal,agent,data,personnel -c cyan,blue,green,magenta \"npm run dev -w md-portal-homepage\" \"npm run dev -w agent-control-plane-console\" \"npm run dev -w md-data-hub-console\" \"npm run dev -w md-personnel-web\"",
     "build:frontends": "npm run build --workspaces --if-present",
     "typecheck:frontends": "npm run typecheck --workspaces --if-present",
-    "test:frontends": "npm run test --workspaces --if-present"
+    "test:frontends": "npm run test --workspaces --if-present",
+    "test:frontends:all": "npm run test:frontends && npm run test:routes -w agent-control-plane-console"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

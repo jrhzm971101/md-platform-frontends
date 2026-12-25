@@ -21,20 +21,18 @@ import { ArrowDown, Check, CopyDocument, Lock } from '@element-plus/icons-vue';
 import { queryKeys } from '@/lib/queryKeys';
 import { formatBytes, formatDateTime } from '@/lib/format';
 import { queryString } from '@/lib/links';
-import { isToolApprover } from '@/lib/auth';
 import { userFacingErrorMessage } from '@/lib/userFacingError';
 import { downloadChatArtifact, fetchChatAgents } from '@/features/chat/api';
 import { hasPersistedActiveRun, useChat } from '@/features/chat/useChat';
+import { useChatAttachments } from '@/features/chat/useChatAttachments';
+import { useChatConfirmation } from '@/features/chat/useChatConfirmation';
+import { useChatScroll } from '@/features/chat/useChatScroll';
 import { subscribeToolApprovalResolved } from '@/features/chat/approvalSync';
-import { claimConfirmation, releaseConfirmation } from '@/features/chat/confirmationClaims';
 import { fetchTraceRuns } from '@/features/traces/api';
 import { fetchSessions } from '@/api/sessions';
 import type {
-  ChatAttachment,
-  ChatAttachmentType,
   ChatArtifact,
   ChatTurn,
-  ToolConfirmationDecision,
 } from '@/features/chat/model';
 import ChatComposer from '@/components/ChatComposer.vue';
 import ChatMarkdown from '@/components/ChatMarkdown.vue';
@@ -84,9 +82,6 @@ const {
 });
 
 const draft = ref('');
-const pendingAttachments = ref<ChatAttachment[]>([]);
-const preparingAttachments = ref(false);
-const attachmentError = ref('');
 const artifactBusy = ref<Record<string, boolean>>({});
 const artifactError = ref<Record<string, string>>({});
 const artifactUiVersion = ref(0);
@@ -118,11 +113,38 @@ let stopApprovalSubscription: (() => void) | null = null;
  */
 const hasThread = computed(() => turns.value.length > 0 || Boolean(sessionId.value));
 const userTurns = computed(() => turns.value.filter((turn) => turn.role === 'user'));
-const activeRailTurnId = ref('');
-const hoveredRailTurnId = ref('');
-const hoveredRailTurn = computed(() =>
-  userTurns.value.find((turn) => turn.id === hoveredRailTurnId.value) ?? null,
-);
+const {
+  activeRailTurnId,
+  hoveredRailTurnId,
+  hoveredRailTurn,
+  stickToBottom,
+  showJumpToBottom,
+  onStreamScroll,
+  followBottom,
+  scheduleFollowBottom,
+  jumpToLatest,
+  loadEarlierMessages,
+} = useChatScroll({
+  scroller,
+  turns,
+  hasThread,
+  lastTurn,
+  userTurns,
+  agentId,
+  sessionId,
+  loadingHistory,
+  pendingConfirmation,
+  loadEarlier,
+});
+
+const {
+  pendingAttachments,
+  preparingAttachments,
+  attachmentError,
+  addFiles,
+  removeAttachment,
+  attachmentHref,
+} = useChatAttachments(sending, agentId);
 
 const canSend = computed(() =>
   (Boolean(draft.value.trim()) || pendingAttachments.value.length > 0)
@@ -132,116 +154,6 @@ const canSend = computed(() =>
     && !pendingConfirmation.value
     && Boolean(agentId.value),
 );
-
-const MAX_ATTACHMENTS = 8;
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
-const MAX_TOTAL_ATTACHMENT_BYTES = 30 * 1024 * 1024;
-const DOCUMENT_EXTENSIONS = new Set([
-  'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx',
-  'txt', 'md', 'csv', 'json', 'yaml', 'yml',
-]);
-const MIME_BY_EXTENSION: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  pdf: 'application/pdf',
-  doc: 'application/msword',
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  xls: 'application/vnd.ms-excel',
-  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  ppt: 'application/vnd.ms-powerpoint',
-  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  txt: 'text/plain',
-  md: 'text/markdown',
-  csv: 'text/csv',
-  json: 'application/json',
-  yaml: 'text/yaml',
-  yml: 'text/yaml',
-};
-
-function fileExtension(name: string): string {
-  const dot = name.lastIndexOf('.');
-  return dot < 0 ? '' : name.slice(dot + 1).toLowerCase();
-}
-
-function attachmentType(file: File, mimeType: string): ChatAttachmentType | null {
-  if (mimeType.startsWith('image/')) return 'IMAGE';
-  return DOCUMENT_EXTENSIONS.has(fileExtension(file.name)) ? 'DOCUMENT' : null;
-}
-
-function readFileBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      const comma = result.indexOf(',');
-      resolve(comma >= 0 ? result.slice(comma + 1) : result);
-    };
-    reader.onerror = () => reject(reader.error ?? new Error('读取文件失败'));
-    reader.readAsDataURL(file);
-  });
-}
-
-async function addFiles(files: File[]): Promise<void> {
-  if (sending.value || preparingAttachments.value) return;
-  attachmentError.value = '';
-  preparingAttachments.value = true;
-  try {
-    for (const file of files) {
-      if (pendingAttachments.value.length >= MAX_ATTACHMENTS) {
-        attachmentError.value = `最多添加 ${MAX_ATTACHMENTS} 个附件`;
-        break;
-      }
-      const mimeType = file.type
-        || MIME_BY_EXTENSION[fileExtension(file.name)]
-        || '';
-      const type = attachmentType(file, mimeType);
-      if (!type) {
-        attachmentError.value = `不支持的文件类型：${file.name}`;
-        continue;
-      }
-      const limit = type === 'IMAGE' ? MAX_IMAGE_BYTES : MAX_DOCUMENT_BYTES;
-      if (file.size > limit) {
-        attachmentError.value = `${file.name} 超过 ${limit / 1024 / 1024}MB`;
-        continue;
-      }
-      const currentTotal = pendingAttachments.value.reduce(
-        (sum, item) => sum + item.sizeBytes,
-        0,
-      );
-      if (currentTotal + file.size > MAX_TOTAL_ATTACHMENT_BYTES) {
-        attachmentError.value = '附件总大小不能超过 30MB';
-        break;
-      }
-      pendingAttachments.value.push({
-        id: crypto.randomUUID?.() ?? `att-${Date.now()}-${Math.random().toString(16).slice(2)}`,
-        type,
-        name: file.name,
-        mimeType,
-        sizeBytes: file.size,
-        data: await readFileBase64(file),
-      });
-    }
-  } catch (error) {
-    attachmentError.value = userFacingErrorMessage(error);
-  } finally {
-    preparingAttachments.value = false;
-  }
-}
-
-function removeAttachment(id: string): void {
-  pendingAttachments.value = pendingAttachments.value.filter((item) => item.id !== id);
-  attachmentError.value = '';
-}
-
-function attachmentHref(attachment: ChatAttachment): string {
-  if (attachment.url) return attachment.url;
-  if (attachment.data) return `data:${attachment.mimeType};base64,${attachment.data}`;
-  return '';
-}
 
 async function saveArtifact(artifact: ChatArtifact): Promise<void> {
   if (artifactBusy.value[artifact.artifactId]) return;
@@ -270,91 +182,24 @@ function artifactStatus(artifact: ChatArtifact): string {
   return formatBytes(artifact.sizeBytes);
 }
 
-watch(agentId, () => {
-  pendingAttachments.value = [];
-  preparingAttachments.value = false;
-  attachmentError.value = '';
-});
 const stopping = computed(() => lastTurn.value?.status === 'stopping');
 
-type ConfirmationChoice = 'allow' | 'allow_tool' | 'deny';
-const confirmationChoices = ref<Record<string, ConfirmationChoice | undefined>>({});
-const confirmationPromptHidden = ref(false);
-
-const confirmationAllDecided = computed(() =>
-  Boolean(pendingConfirmation.value)
-    && pendingConfirmation.value!.tools.every(
-      (tool) => typeof confirmationChoices.value[tool.toolCallId] === 'string',
-    ),
-);
-const confirmationNeedsAdmin = computed(
-  () => pendingConfirmation.value?.approvalMode === 'ADMIN',
-);
-const confirmationCanDecide = computed(
-  () => Boolean(pendingConfirmation.value)
-    && (!confirmationNeedsAdmin.value || isToolApprover()),
-);
-const confirmationDialogVisible = computed(
-  () => Boolean(pendingConfirmation.value) && !confirmationPromptHidden.value,
-);
-
-watch(pendingConfirmation, (confirmation) => {
-  if (confirmation) confirmationPromptHidden.value = false;
+const {
+  confirmationChoices,
+  confirmationPromptHidden,
+  confirmationAllDecided,
+  confirmationNeedsAdmin,
+  confirmationCanDecide,
+  confirmationDialogVisible,
+  decideAll,
+  submitConfirmation,
+  denyAllAndSubmit,
+} = useChatConfirmation({
+  pendingConfirmation,
+  chatActive,
+  confirm,
+  approveAsAdministrator,
 });
-
-/*
- * 告诉全局确认壳层：当前激活的对话页已经用本地弹窗接管了这张工单，避免同一张确认
- * 同时弹两层。切页/失活后立即释放，全局壳层就会在任意页面继续把这张确认弹出来。
- */
-let claimedConfirmationId = '';
-watch(
-  [pendingConfirmation, chatActive],
-  ([confirmation, active]) => {
-    const next = active && confirmation ? confirmation.confirmationId : '';
-    if (claimedConfirmationId && claimedConfirmationId !== next) {
-      releaseConfirmation(claimedConfirmationId);
-    }
-    claimedConfirmationId = next;
-    if (next) claimConfirmation(next);
-  },
-  { immediate: true },
-);
-onBeforeUnmount(() => {
-  if (claimedConfirmationId) releaseConfirmation(claimedConfirmationId);
-});
-
-function decideAll(choice: ConfirmationChoice): void {
-  const confirmation = pendingConfirmation.value;
-  if (!confirmation) return;
-  confirmationChoices.value = Object.fromEntries(
-    confirmation.tools.map((tool) => [tool.toolCallId, choice]),
-  );
-}
-
-async function submitConfirmation(): Promise<void> {
-  const confirmation = pendingConfirmation.value;
-  if (!confirmation || !confirmationCanDecide.value || !confirmationAllDecided.value) return;
-  const decisions: ToolConfirmationDecision[] = confirmation.tools.map((tool) => ({
-    toolCallId: tool.toolCallId,
-    approved: confirmationChoices.value[tool.toolCallId] !== 'deny',
-    applyToolRule: confirmationChoices.value[tool.toolCallId] === 'allow_tool',
-  }));
-  if (confirmationNeedsAdmin.value) {
-    try {
-      await approveAsAdministrator(decisions);
-      confirmationPromptHidden.value = true;
-    } catch {
-      // 失败原因已写入当前会话的错误区，确认弹窗保留以便修改或重试。
-    }
-    return;
-  }
-  await confirm(decisions);
-}
-
-async function denyAllAndSubmit(): Promise<void> {
-  decideAll('deny');
-  await submitConfirmation();
-}
 
 /*
  * 进了一个会话、但里面一条消息也没有。
@@ -489,148 +334,6 @@ watch([sessionId, sessionRunning], ([value]) => {
   if (value) void queryClient.invalidateQueries({ queryKey: queryKeys.sessionsList });
 });
 
-/*
- * 是否跟随到底部。
- *
- * 用户往上翻历史时必须停下来 —— 否则每个 delta 都把他拽回底部，
- * 「看历史」会变成「和页面抢滚动条」。留 80px 余量：贴底时浏览器取整后的
- * scrollTop 常常差 1~2px，阈值太小会让跟随忽开忽关。
- */
-const stickToBottom = ref(true);
-const showJumpToBottom = computed(() => hasThread.value && !stickToBottom.value);
-const STICK_THRESHOLD = 80;
-let scrollFollowFrame = 0;
-
-function onStreamScroll(): void {
-  const el = scroller.value;
-  if (!el) return;
-  stickToBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_THRESHOLD;
-  syncActiveRailTurn();
-}
-
-/** 让左侧定位条上的当前横杆跟着滚动位置走；未附着到可视区时退回最后一轮。 */
-function syncActiveRailTurn(): void {
-  const list = userTurns.value;
-  if (list.length === 0) {
-    activeRailTurnId.value = '';
-    return;
-  }
-  const el = scroller.value;
-  if (!el || el.clientHeight <= 0) {
-    activeRailTurnId.value = list[list.length - 1].id;
-    return;
-  }
-  const anchor = el.getBoundingClientRect().top + el.clientHeight * 0.4;
-  let active = list[0].id;
-  for (const turn of list) {
-    const node = document.getElementById(`msg-${turn.id}`);
-    if (!node) continue;
-    if (node.getBoundingClientRect().top <= anchor) active = turn.id;
-    else break;
-  }
-  activeRailTurnId.value = active;
-}
-
-watch(pendingConfirmation, (value) => {
-  if (!value) {
-    confirmationChoices.value = {};
-    return;
-  }
-  confirmationChoices.value = Object.fromEntries(
-    value.tools.map((tool) => [tool.toolCallId, undefined]),
-  );
-  stickToBottom.value = true;
-  void nextTick(followBottom);
-});
-
-/** 用户主动发送或点击回到底部：意图明确，直接恢复跟随。 */
-function followBottom(smooth = false): void {
-  stickToBottom.value = true;
-  activeRailTurnId.value = userTurns.value[userTurns.value.length - 1]?.id ?? '';
-  const el = scroller.value;
-  if (!el) return;
-  const top = el.scrollHeight;
-  const reduceMotion = typeof window.matchMedia === 'function'
-    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (smooth && !reduceMotion && typeof el.scrollTo === 'function') {
-    el.scrollTo({ top, behavior: 'smooth' });
-  } else {
-    el.scrollTop = top;
-  }
-}
-
-/*
- * 流式文本已经按固定节奏合并，滚动跟随也保持在较低的刷新频率，
- * 避免每一项都读取 scrollHeight 触发整页排版。
- */
-function scheduleFollowBottom(): void {
-  if (scrollFollowFrame || typeof window.requestAnimationFrame !== 'function') return;
-  scrollFollowFrame = window.requestAnimationFrame(() => {
-    scrollFollowFrame = 0;
-    if (!stickToBottom.value) return;
-    const el = scroller.value;
-    if (!el) return;
-    const overflow = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (overflow > 0) el.scrollTop += overflow;
-    syncActiveRailTurn();
-  });
-}
-
-/*
- * 跟随滚动。监听的是「最后一条的长度」而不是 turns.length：
- * 增量文字是在同一条消息上长出来的，只看条数的话页面会停在原地不动。
- * 首屏形态下 scroller 还不存在，scheduleFollowBottom 自己会跳过。
- */
-watch(
-  () => [
-    turns.value.length,
-    lastTurn.value?.text.length ?? 0,
-    // thinking 也要跟着看：思考区默认展开，它长高的时候页面得跟着往下让，
-    // 不看这一项就会出现「思考在涨、视线停在原地」
-    lastTurn.value?.thinking.length ?? 0,
-    lastTurn.value?.activity ?? '',
-    lastTurn.value?.executionSteps?.length ?? 0,
-    lastTurn.value?.executionSteps?.at(-1)?.details.length ?? 0,
-    lastTurn.value?.executionSteps?.at(-1)?.activity ?? '',
-  ] as const,
-  () => {
-    void nextTick(scheduleFollowBottom);
-  },
-);
-
-/* 换 agent 时重新开始跟随：上一段对话滚动到哪里，和这一段无关。 */
-watch(agentId, () => {
-  stickToBottom.value = true;
-  // 两个 agent 的消息条数/长度可能刚好相同，长度 watcher 不一定会触发，这里补一次。
-  void nextTick(scheduleFollowBottom);
-});
-
-watch([sessionId, loadingHistory], ([session, loading], [previousSession, previousLoading]) => {
-  if (session === previousSession && !(previousLoading && !loading)) return;
-  stickToBottom.value = true;
-  void nextTick(() => {
-    followBottom();
-    scheduleFollowBottom();
-    syncActiveRailTurn();
-  });
-});
-
-function jumpToLatest(): void {
-  followBottom(true);
-}
-
-async function loadEarlierMessages(): Promise<void> {
-  const el = scroller.value;
-  const previousHeight = el?.scrollHeight ?? 0;
-  const previousTop = el?.scrollTop ?? 0;
-  stickToBottom.value = false;
-  await loadEarlier();
-  await nextTick();
-  if (el && !stickToBottom.value) {
-    el.scrollTop = Math.max(0, el.scrollHeight - previousHeight + previousTop);
-  }
-}
-
 async function pollApprovalState(): Promise<void> {
   if (approvalPollInFlight) return;
   approvalPollInFlight = true;
@@ -705,10 +408,6 @@ onBeforeUnmount(() => {
   stopApprovalSubscription?.();
   stopApprovalSubscription = null;
   window.removeEventListener('md-console:refresh', refreshConversationFromServer);
-  if (scrollFollowFrame) {
-    window.cancelAnimationFrame(scrollFollowFrame);
-    scrollFollowFrame = 0;
-  }
   if (copyFeedbackTimer) {
     window.clearTimeout(copyFeedbackTimer);
     copyFeedbackTimer = 0;

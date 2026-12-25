@@ -9,11 +9,13 @@
     "preview": "vite preview",
     "build:deploy": "vue-tsc --noEmit && vite build --mode deploy",
     "typecheck": "vue-tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run --exclude src/pages/routes.smoke.test.ts",
+    "test:routes": "vitest run src/pages/routes.smoke.test.ts",
     "test:watch": "vitest"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.1",
+    "@md/frontend-core": "0.1.0",
     "@md/customer-service-widget": "0.1.0",
     "@tanstack/vue-query": "^5.62.0",
     "element-plus": "^2.9.0",

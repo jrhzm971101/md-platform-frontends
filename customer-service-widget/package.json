@@ -15,6 +15,7 @@
     "./lazy": "./src/lazy.ts"
   },
   "dependencies": {
+    "@md/frontend-core": "0.1.0",
     "markdown-it": "^15.0.2"
   },
   "peerDependencies": {

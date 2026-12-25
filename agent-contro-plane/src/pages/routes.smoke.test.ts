@@ -4128,12 +4128,30 @@ describe('对话页左侧的最近会话', () => {
 
       const text = wrapper.text();
       expect(text).toContain('未命名会话');
-      expect(text).not.toContain('single-abc');
-      expect(text).not.toContain('console-7cc8d068');
+      // 进入 /chat/test_agent 时默认打开最近一次会话，而不是停在空白新对话。
+      await settle();
+      expect(wrapper.text()).toContain('single-abc');
+      expect(wrapper.text()).not.toContain('console-7cc8d068');
       /* userId 必须露出来：同一个 agent 有很多人在聊，只看会话键分不出是谁的上下文 */
-      expect(text).toContain('wo7U1');
+      expect(wrapper.text()).toContain('wo7U1');
     } finally {
       wrapper.unmount();
+    }
+  });
+
+  it('从对话入口进入时优先落到最近一次执行所属的 agent', async () => {
+    const originalTraces = RESPONSES['/api/traces'];
+    RESPONSES['/api/traces'] = pageOf([{ ...RUN_SUMMARY, agentId: 'smoke_harness' }]);
+    let wrapper: VueWrapper | undefined;
+    try {
+      wrapper = await mountRoute('/chat');
+      await settle();
+
+      expect(router.currentRoute.value.params.agentId).toBe('smoke_harness');
+      expect(lastSessionsRequest()).toContain('agentId=smoke_harness');
+    } finally {
+      RESPONSES['/api/traces'] = originalTraces;
+      wrapper?.unmount();
     }
   });
 

@@ -24,8 +24,10 @@ import { queryString } from '@/lib/links';
 import { isToolApprover } from '@/lib/auth';
 import { userFacingErrorMessage } from '@/lib/userFacingError';
 import { downloadChatArtifact, fetchChatAgents } from '@/features/chat/api';
-import { useChat } from '@/features/chat/useChat';
+import { hasPersistedActiveRun, useChat } from '@/features/chat/useChat';
 import { subscribeToolApprovalResolved } from '@/features/chat/approvalSync';
+import { fetchTraceRuns } from '@/features/traces/api';
+import { fetchSessions } from '@/api/sessions';
 import type {
   ChatAttachment,
   ChatAttachmentType,
@@ -57,6 +59,17 @@ const agentId = computed(() => {
 });
 const agentList = computed(() => agents.value ?? []);
 
+/*
+ * 直接从「对话」入口进入 /chat（没有指定 agent）时，先看最近一次执行属于哪个 agent，
+ * 优先进入它；查不到最近执行时才回落到第一个 agent。这样不会默认落在一个空白对话页。
+ */
+const latestRunQuery = useQuery({
+  queryKey: ['chat', 'latest-run'],
+  queryFn: () => fetchTraceRuns({ page: 1, size: 1 }),
+  enabled: () => !agentId.value,
+  retry: false,
+});
+
 const {
   turns, sessionId, userId, sending, loadingHistory, loadingEarlier, hasMoreHistory,
   error: chatError, lastTurn,
@@ -76,6 +89,8 @@ const attachmentError = ref('');
 const artifactBusy = ref<Record<string, boolean>>({});
 const artifactError = ref<Record<string, string>>({});
 const artifactUiVersion = ref(0);
+/** 每个 agent 只在进入页面时自动打开最近一次会话一次；点「新对话」后不再抢回旧会话。 */
+const autoOpenedAgents = new Set<string>();
 const scroller = ref<HTMLElement | null>(null);
 const copyFeedback = ref<{ id: string; ok: boolean } | null>(null);
 let copyFeedbackTimer = 0;
@@ -386,11 +401,25 @@ function permissionReference(turn: ChatTurn): string {
   return key;
 }
 
-/* 列表拉回来之后替用户选第一个：只有一个 agent 时这是最省事的默认值，
-   「什么都不选就发送」是这一页最没意义的错误。 */
-watch(agentList, (list) => {
-  if (!agentId.value && list.length) selectAgent(list[0].name);
-}, { immediate: true });
+/*
+ * 裸 /chat 的默认落点：先等 agent 列表与最近一条执行都回来，优先选择最近执行过的 agent；
+ * 没有历史执行或该 agent 已不可见时，才回落到第一个 agent。不能先抢选第一个，
+ * 否则页面会先进入一个空会话，等最近执行结果回来后又跳走。
+ */
+watch(
+  [agentList, () => latestRunQuery.isLoading.value, () => latestRunQuery.data.value],
+  ([list, loading, page]) => {
+    if (agentId.value || loading || !list.length) return;
+    const latest = page?.items?.[0];
+    const recent = latest ? list.find((item) => item.name === latest.agentId) : undefined;
+    if (recent) {
+      void router.replace({ name: 'chat', params: { agentId: recent.name } });
+      return;
+    }
+    selectAgent(list[0].name);
+  },
+  { immediate: true },
+);
 
 /* agent 列表没拉回来的错误单独显示：它和「这次调用失败」不是一回事。 */
 const loadError = computed(() =>
@@ -733,6 +762,7 @@ function copyLabel(turn: ChatTurn): string {
 }
 
 function newConversation(): void {
+  if (agentId.value) autoOpenedAgents.add(agentId.value);
   reset();
   draft.value = '';
   stickToBottom.value = true;
@@ -769,6 +799,55 @@ watch(
     delete nextQuery.sessionId;
     void router.replace({ query: nextQuery });
     await openHistoricalSession(targetUser, targetSession);
+  },
+  { immediate: true },
+);
+
+/*
+ * 进入某个 agent 的 /chat/:agentId 时，如果 URL 没有指定会话、也没有待接管的运行中 run，
+ * 默认打开该 agent 最近一次会话，而不是停在空白新对话。查不到任何历史会话时保持新对话形态。
+ */
+const latestSessionQuery = useQuery({
+  queryKey: computed(() => ['chat', 'latest-session', agentId.value]),
+  queryFn: () => fetchSessions({
+    agentId: agentId.value,
+    source: '',
+    from: null,
+    to: null,
+    keyword: '',
+    hasState: null,
+    hasSnapshot: true,
+    limit: 1,
+    offset: 0,
+  }),
+  enabled: computed(() => Boolean(agentId.value
+    && !targetConversationUser.value
+    && !targetConversationSession.value)),
+  retry: false,
+});
+
+watch(
+  [
+    agentId,
+    () => latestSessionQuery.isLoading.value,
+    () => latestSessionQuery.data.value,
+    sessionId,
+    loadingHistory,
+  ],
+  async ([agent, loadingLatest, page, currentSession, loading]) => {
+    if (!agent || loadingLatest || loading || currentSession) return;
+    if (targetConversationUser.value && targetConversationSession.value) return;
+    if (autoOpenedAgents.has(agent) || hasPersistedActiveRun(agent)) return;
+    if (page === undefined) return;
+    autoOpenedAgents.add(agent);
+    const recent = page?.items?.[0];
+    if (recent?.userId && recent.sessionId) {
+      stickToBottom.value = true;
+      await openHistoricalSession(recent.userId, recent.sessionId);
+      await nextTick();
+      followBottom();
+      scheduleFollowBottom();
+    }
   },
   { immediate: true },
 );

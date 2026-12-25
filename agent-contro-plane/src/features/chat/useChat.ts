@@ -162,6 +162,11 @@ function readPersistedRun(agentId: string): PersistedActiveRun | null {
   }
 }
 
+/** 当前 agent 是否还有未收口的后台 run；有则交给 restoreActiveRun 接管，避免被“最近会话”覆盖。 */
+export function hasPersistedActiveRun(agentId: string): boolean {
+  return Boolean(agentId) && readPersistedRun(agentId) !== null;
+}
+
 function writePersistedRun(agentId: string, state: PersistedActiveRun): void {
   try {
     window.sessionStorage.setItem(activeRunKey(agentId), JSON.stringify(state));

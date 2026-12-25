@@ -33,7 +33,9 @@ function pretty(value: unknown): string {
 /**
  * 按路径建树。事件的到达顺序不影响结果 —— 只有 seq 影响持续时间与「进行中」的判定。
  */
-export function projectTrace(events: TraceEvent[]): TraceNode[] {
+export type TraceToolStats = Record<string, Record<string, number>>;
+
+export function projectTrace(events: TraceEvent[], toolStats?: TraceToolStats): TraceNode[] {
   const ordered = [...events].sort((a, b) => a.seq - b.seq);
   const nodes = new Map<string, TraceNode>();
 
@@ -93,24 +95,126 @@ export function projectTrace(events: TraceEvent[]): TraceNode[] {
     for (const item of list) sortRecursive(item.children);
   };
   sortRecursive(roots);
-  attachSubagentSummaries(roots);
+  attachSubagentSummaries(
+    roots,
+    foldedToolsByAgent(ordered),
+    normalizeToolStats(toolStats),
+  );
   return roots;
 }
 
-function attachSubagentSummaries(nodes: TraceNode[]): void {
+interface FoldedAgentTools {
+  count: number;
+  toolNames: string[];
+}
+
+function normalizeToolStats(stats?: TraceToolStats): Map<string, FoldedAgentTools> {
+  const result = new Map<string, FoldedAgentTools>();
+  if (!stats || typeof stats !== 'object') return result;
+  for (const [agentName, tools] of Object.entries(stats)) {
+    if (!agentName || !tools || typeof tools !== 'object') continue;
+    let count = 0;
+    const toolNames: string[] = [];
+    for (const [toolName, rawCount] of Object.entries(tools)) {
+      const value = Number(rawCount);
+      if (!toolName || !Number.isFinite(value) || value <= 0) continue;
+      count += value;
+      toolNames.push(toolName);
+    }
+    if (count > 0) result.set(agentName, { count, toolNames });
+  }
+  return result;
+}
+
+/**
+ * SUMMARY 轨迹模式把普通成功工具折叠成根节点下的一条“常规工具调用汇总”，
+ * input.tools 形如 { "nacos_agent · get-nacos-config": 8 }。
+ * 历史 run（以及之后的新 run）都要把这份折叠计数还原到对应子 Agent 的摘要里，
+ * 否则子 Agent 行会只统计显式 ACTING 节点，看起来像“0 次工具”。
+ */
+function foldedToolsByAgent(events: TraceEvent[]): Map<string, FoldedAgentTools> {
+  const result = new Map<string, FoldedAgentTools>();
+  const seenPaths = new Set<string>();
+  for (const event of events) {
+    if (event.kind !== 'acting' || seenPaths.has(event.path)) continue;
+    const input = event.payload?.input ?? event.payload?.output;
+    if (!input || typeof input !== 'object') continue;
+    const record = input as Record<string, unknown>;
+    if (record.folded !== true) continue;
+    const tools = record.tools;
+    if (!tools || typeof tools !== 'object') continue;
+    seenPaths.add(event.path);
+    for (const [key, rawCount] of Object.entries(tools as Record<string, unknown>)) {
+      const count = Number(rawCount);
+      if (!Number.isFinite(count) || count <= 0) continue;
+      const separator = key.indexOf(' · ');
+      if (separator <= 0) continue;
+      const agentName = key.slice(0, separator).trim();
+      const toolName = key.slice(separator + 3).trim();
+      if (!agentName || !toolName) continue;
+      const entry = result.get(agentName) ?? { count: 0, toolNames: [] };
+      entry.count += count;
+      if (!entry.toolNames.includes(toolName)) entry.toolNames.push(toolName);
+      result.set(agentName, entry);
+    }
+  }
+  return result;
+}
+
+function foldedToolsForNode(
+  node: TraceNode,
+  foldedByAgent: Map<string, FoldedAgentTools>,
+): FoldedAgentTools | undefined {
+  const candidates: string[] = [];
+  const source = node.source?.trim();
+  if (source) {
+    candidates.push(source);
+    const slash = source.lastIndexOf('/');
+    if (slash >= 0 && slash < source.length - 1) candidates.push(source.slice(slash + 1));
+  }
+  const labelAgent = node.label.match(/·\s*([A-Za-z][A-Za-z0-9_-]*)/);
+  if (labelAgent) candidates.push(labelAgent[1]);
+  for (const candidate of candidates) {
+    const hit = foldedByAgent.get(candidate);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+function attachSubagentSummaries(
+  nodes: TraceNode[],
+  foldedByAgent: Map<string, FoldedAgentTools>,
+  liveByAgent: Map<string, FoldedAgentTools>,
+): void {
   for (const node of nodes) {
-    attachSubagentSummaries(node.children);
-    if (node.kind !== 'subagent' || node.children.length === 0) continue;
+    attachSubagentSummaries(node.children, foldedByAgent, liveByAgent);
+    if (node.kind !== 'subagent') continue;
+    const folded = foldedToolsForNode(node, foldedByAgent);
+    const live = foldedToolsForNode(node, liveByAgent);
+    if (node.children.length === 0 && !folded && !live) continue;
     const descendants = flattenTrace(node.children);
     const tools = descendants.filter((item) => item.kind === 'tool' || item.kind === 'acting');
     const toolNames = new Set(tools.map((item) => {
       const match = item.label.match(/(?:工具调用|Skill 资源读取)\s*·\s*([^·]+)/);
       return (match?.[1] ?? item.label).trim();
     }));
+    if (live) {
+      // 事实表是运行中 / 历史 run 最完整的口径：既包含折叠工具也包含单独展开的工具。
+      live.toolNames.forEach((name) => toolNames.add(name));
+      node.subagentSummary = {
+        actionCount: descendants.length - tools.length + live.count,
+        reasoningCount: descendants.filter((item) => item.kind === 'reasoning').length,
+        toolCount: live.count,
+        toolNames: [...toolNames],
+      };
+      continue;
+    }
+    if (folded) folded.toolNames.forEach((name) => toolNames.add(name));
+    const foldedCount = folded?.count ?? 0;
     node.subagentSummary = {
-      actionCount: descendants.length,
+      actionCount: descendants.length + foldedCount,
       reasoningCount: descendants.filter((item) => item.kind === 'reasoning').length,
-      toolCount: tools.length,
+      toolCount: tools.length + foldedCount,
       toolNames: [...toolNames],
     };
   }

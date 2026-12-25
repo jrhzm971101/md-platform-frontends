@@ -30,7 +30,7 @@ import {
   selectKeyTrace,
   traceSpanMs,
 } from '@/features/traces/adapters';
-import { fetchRunInfo } from '@/features/traces/api';
+import { fetchRunInfo, fetchRunToolStats } from '@/features/traces/api';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import PaneCard from '@/components/ui/PaneCard.vue';
 import MetadataTable from '@/components/ui/MetadataTable.vue';
@@ -71,10 +71,21 @@ const { data: runInfo } = useQuery({
   queryFn: () => fetchRunInfo(runId.value),
   enabled: pageActive,
 });
+/*
+ * 工具事实表按调用即时落库，而 SUMMARY 轨迹里的折叠汇总要等 run 收口才出现。
+ * 运行中的 run 每 2 秒刷新一次真实工具计数；历史 run 也会用它补齐子 Agent 摘要。
+ */
+const { data: toolStats } = useQuery({
+  queryKey: computed(() => ['trace', 'tool-stats', runId.value]),
+  queryFn: () => fetchRunToolStats(runId.value),
+  enabled: pageActive,
+  refetchInterval: computed(() => (runInfo.value?.status === 'running' ? 2_000 : false)),
+  retry: false,
+});
 const { data: agents } = useQuery({ queryKey: queryKeys.agents, queryFn: listAgents });
 const displayNameOf = computed(() => agentDisplayName(agents.value));
 
-const allNodes = computed(() => projectTrace(events.value));
+const allNodes = computed(() => projectTrace(events.value, toolStats.value));
 const keySelection = computed(() => selectKeyTrace(allNodes.value));
 const nodes = computed(() => (
   viewMode.value === 'key' ? keySelection.value.nodes : allNodes.value

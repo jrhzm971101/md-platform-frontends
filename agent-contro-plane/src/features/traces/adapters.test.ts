@@ -126,6 +126,156 @@ describe('projectTrace', () => {
     expect(findTraceNode(selection.nodes, '1.1.2')).not.toBeNull();
   });
 
+  it('把 SUMMARY 模式的历史折叠工具计数还原到对应子 Agent 摘要', () => {
+    const anchor = mockTraceEvents.find((event) => event.kind === 'subagent')!;
+    const events: TraceEvent[] = [
+      {
+        ...mockTraceEvents[0],
+        id: 'fold-root',
+        seq: 1,
+        path: '1',
+        parentPath: null,
+      },
+      {
+        ...anchor,
+        id: 'fold-subagent-started',
+        seq: 2,
+        type: 'subagent.dispatched',
+        path: '1.1',
+        parentPath: '1',
+        kind: 'subagent',
+        label: '子 agent 派发 · nacos_agent',
+        source: 'nacos_agent',
+        status: 'ok',
+        durationMs: 100,
+      },
+      {
+        ...anchor,
+        id: 'fold-reasoning',
+        seq: 3,
+        type: 'reasoning.started',
+        path: '1.1.1',
+        parentPath: '1.1',
+        kind: 'reasoning',
+        label: '第 1 轮推理 · nacos_agent',
+        source: 'deepseek-v4-flash',
+        status: 'ok',
+        durationMs: 50,
+      },
+      {
+        ...anchor,
+        id: 'fold-summary-started',
+        seq: 4,
+        type: 'acting.started',
+        path: '1.2',
+        parentPath: '1',
+        kind: 'acting',
+        label: '常规工具调用汇总 · 11 项',
+        source: 'e2_teroubleshooting_agent',
+        status: 'run',
+        durationMs: null,
+      },
+      {
+        ...anchor,
+        id: 'fold-summary-completed',
+        seq: 5,
+        type: 'acting.completed',
+        path: '1.2',
+        parentPath: '1',
+        kind: 'acting',
+        label: '常规工具调用汇总 · 11 项',
+        source: 'e2_teroubleshooting_agent',
+        status: 'ok',
+        durationMs: 0,
+        payload: {
+          input: {
+            folded: true,
+            toolCount: 11,
+            tools: {
+              'nacos_agent · get-nacos-config': 8,
+              'nacos_agent · get-nacos-config-list': 1,
+              'nacos_agent · load_skill_through_path': 1,
+              'nacos_agent · list-environment-instances': 1,
+              'k8s_agent · get-compute-component-list': 5,
+            },
+          },
+        },
+      },
+    ];
+
+    const roots = projectTrace(events);
+    const nacos = findTraceNode(roots, '1.1');
+    const k8s = findTraceNode(roots, '1.2');
+
+    expect(nacos?.subagentSummary).toEqual({
+      actionCount: 12,
+      reasoningCount: 1,
+      toolCount: 11,
+      toolNames: [
+        'get-nacos-config',
+        'get-nacos-config-list',
+        'load_skill_through_path',
+        'list-environment-instances',
+      ],
+    });
+    // 折叠汇总本身不能再被当成一个独立的子 Agent 工具节点重复计数。
+    expect(k8s?.subagentSummary).toBeUndefined();
+  });
+
+  it('运行中的 run 可以用工具事实统计实时补齐子 Agent 工具数', () => {
+    const anchor = mockTraceEvents.find((event) => event.kind === 'subagent')!;
+    const events: TraceEvent[] = [
+      {
+        ...mockTraceEvents[0],
+        id: 'live-root',
+        seq: 1,
+        path: '1',
+        parentPath: null,
+      },
+      {
+        ...anchor,
+        id: 'live-subagent',
+        seq: 2,
+        type: 'subagent.dispatched',
+        path: '1.1',
+        parentPath: '1',
+        kind: 'subagent',
+        label: '子 agent 派发 · nacos_agent',
+        source: 'nacos_agent',
+        status: 'run',
+        durationMs: null,
+      },
+      {
+        ...anchor,
+        id: 'live-reasoning',
+        seq: 3,
+        type: 'reasoning.started',
+        path: '1.1.1',
+        parentPath: '1.1',
+        kind: 'reasoning',
+        label: '第 1 轮推理 · nacos_agent',
+        source: 'deepseek-v4-flash',
+        status: 'ok',
+        durationMs: 50,
+      },
+    ];
+
+    const roots = projectTrace(events, {
+      nacos_agent: {
+        'get-nacos-config': 8,
+        'load_skill_through_path': 1,
+      },
+    });
+    const nacos = findTraceNode(roots, '1.1');
+
+    expect(nacos?.subagentSummary).toEqual({
+      actionCount: 10,
+      reasoningCount: 1,
+      toolCount: 9,
+      toolNames: ['get-nacos-config', 'load_skill_through_path'],
+    });
+  });
+
   it('乱序到达的事件不影响树结构', () => {
     const shuffled = [...mockTraceEvents].sort((a, b) => b.seq - a.seq);
     const roots = projectTrace(shuffled);

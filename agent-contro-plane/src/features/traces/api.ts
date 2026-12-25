@@ -36,6 +36,9 @@ export interface TraceRunPage {
   size: number;
 }
 
+/** 单次 run 按 Agent → 工具聚合的真实调用次数；用于补齐 SUMMARY 折叠工具和运行中实时计数。 */
+export type RunToolStats = Record<string, Record<string, number>>;
+
 export interface FetchTraceRunsOptions {
   keyword?: string;
   status?: string;
@@ -104,6 +107,21 @@ export async function fetchRunEvents(
    * TraceEventPage），以后真要做向上翻页时不必回来改这一层。
    */
   return { events, hasEarlier: page.hasEarlier ?? events.length >= limit };
+}
+
+export async function fetchRunToolStats(runId: string): Promise<RunToolStats> {
+  if (TRACES_SOURCE_MOCK) {
+    return {};
+  }
+  try {
+    const data = await apiJson<RunToolStats>(
+      buildUrl(`/api/traces/${encodeURIComponent(runId)}/tool-stats`),
+    );
+    return data && typeof data === 'object' ? data : {};
+  } catch {
+    // 统计只是链路展示的增强项，接口暂不可用时仍按事件树展示。
+    return {};
+  }
 }
 
 /**

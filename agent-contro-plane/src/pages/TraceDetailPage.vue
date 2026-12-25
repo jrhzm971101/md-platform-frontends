@@ -50,7 +50,9 @@ const props = defineProps<{ runId: string }>();
 const router = useRouter();
 
 const live = ref(false);
-const viewMode = ref<'key' | 'all'>('key');
+// 默认展示主 Agent 的全部动作；子 Agent 派发节点保持折叠，点击后再展开子链路。
+// “关键节点”作为展示过滤器保留，之后可随时切换。
+const viewMode = ref<'key' | 'all'>('all');
 const pageActive = usePageActive();
 const runId = computed(() => props.runId);
 
@@ -220,7 +222,7 @@ watch(runId, () => {
   selectedPath.value = '1';
   dialogOpen.value = false;
   expandedSections.value = [];
-  viewMode.value = 'key';
+  viewMode.value = 'all';
 });
 
 watch(selectedPath, () => {

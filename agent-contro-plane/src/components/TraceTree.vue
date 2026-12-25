@@ -26,11 +26,9 @@ const autoExpanded = new Set<string>();
 /** 默认只展开根节点，以及错误/等待/运行中节点的祖先链。 */
 function autoExpandPaths(list: TraceNode[]): string[] {
   const paths = new Set<string>();
-  if (props.autoExpand !== false && list[0]) paths.add(list[0].path);
+  // 根节点始终展开：默认先看到主 Agent 的动作；子 Agent 派发节点由用户点击展开。
+  if (list[0]) paths.add(list[0].path);
   for (const node of flattenTrace(list)) {
-    if (props.autoExpand !== false && node.kind === 'subagent' && node.children.length > 0) {
-      paths.add(node.path);
-    }
     if (node.kind !== 'error'
         && node.kind !== 'subagent'
         && node.status !== 'err'
@@ -121,6 +119,10 @@ function subagentSummary(node: TraceNode): string {
             <span v-if="row.nextTools?.length" class="src src--next">
               → {{ row.nextTools.join('、') }}
             </span>
+          </template>
+          <template v-else-if="(row.kind === 'tool' || row.kind === 'acting') && row.summary">
+            <span class="nm nm--intent" :title="row.summary">{{ row.summary }}</span>
+            <span v-if="row.source" class="src">{{ row.source }}</span>
           </template>
           <template v-else>
             <span class="nm" :class="{ kind: row.kind !== 'agent' }">{{ row.label }}</span>

@@ -332,6 +332,56 @@ describe('projectTrace', () => {
     expect(node?.label).toContain('第 3 轮推理');
   });
 
+  it('工具节点直接展示服务端记录的动作摘要', () => {
+    const anchor = mockTraceEvents.find((event) => event.kind === 'tool')!;
+    const events: TraceEvent[] = [
+      {
+        ...mockTraceEvents[0],
+        id: 'tool-summary-root',
+        seq: 1,
+        path: '1',
+        parentPath: null,
+      },
+      {
+        ...anchor,
+        id: 'tool-summary-started',
+        seq: 2,
+        type: 'tool.started',
+        path: '1.1',
+        parentPath: '1',
+        kind: 'tool',
+        label: '工具调用 · execute · e2_terroubleshooting_agent',
+        source: 'execute',
+        status: 'run',
+        durationMs: null,
+        payload: undefined,
+      },
+      {
+        ...anchor,
+        id: 'tool-summary-completed',
+        seq: 3,
+        type: 'tool.completed',
+        path: '1.1',
+        parentPath: '1',
+        kind: 'tool',
+        label: '工具调用 · execute · e2_terroubleshooting_agent',
+        source: 'execute',
+        status: 'ok',
+        durationMs: 0,
+        payload: {
+          input: {
+            tool: 'execute',
+            actionSummary: '执行命令：ls -la /workspace/uat_sheets',
+          },
+        },
+      },
+    ];
+
+    const node = findTraceNode(projectTrace(events), '1.1');
+
+    expect(node?.summary).toBe('执行命令：ls -la /workspace/uat_sheets');
+  });
+
   it('乱序到达的事件不影响树结构', () => {
     const shuffled = [...mockTraceEvents].sort((a, b) => b.seq - a.seq);
     const roots = projectTrace(shuffled);

@@ -98,6 +98,7 @@ export function projectTrace(events: TraceEvent[], toolStats?: TraceToolStats): 
   const foldedStats = foldedToolsByAgent(ordered);
   const liveToolStats = normalizeToolStats(toolStats);
   attachReasoningSummaries(roots, reasoningOutputsByPath(ordered));
+  attachToolSummaries(roots, toolInputsByPath(ordered));
   attachSubagentSummaries(
     roots,
     foldedStats,
@@ -125,6 +126,33 @@ function reasoningOutputsByPath(events: TraceEvent[]): Map<string, Record<string
     }
   }
   return result;
+}
+
+function toolInputsByPath(events: TraceEvent[]): Map<string, Record<string, unknown>> {
+  const result = new Map<string, Record<string, unknown>>();
+  for (const event of events) {
+    if (event.kind !== 'acting' && event.kind !== 'tool') continue;
+    const input = event.payload?.input;
+    if (input && typeof input === 'object' && !Array.isArray(input)) {
+      result.set(event.path, input as Record<string, unknown>);
+    }
+  }
+  return result;
+}
+
+function attachToolSummaries(
+  nodes: TraceNode[],
+  inputs: Map<string, Record<string, unknown>>,
+): void {
+  for (const node of nodes) {
+    attachToolSummaries(node.children, inputs);
+    if (node.kind !== 'tool' && node.kind !== 'acting') continue;
+    const input = inputs.get(node.path);
+    const summary = typeof input?.actionSummary === 'string' ? input.actionSummary.trim() : '';
+    if (summary && !node.label.startsWith('常规工具调用汇总')) {
+      node.summary = summary;
+    }
+  }
 }
 
 function cleanSummaryText(raw: unknown): string {

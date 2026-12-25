@@ -8,7 +8,14 @@
  */
 import type { RunStatus, Tone } from '@/api/types';
 
-export type TraceNodeKind = 'agent' | 'reasoning' | 'acting' | 'tool' | 'subagent' | 'error';
+export type TraceNodeKind =
+  | 'agent'
+  | 'reasoning'
+  | 'acting'
+  | 'tool'
+  | 'subagent'
+  | 'control'
+  | 'error';
 
 export type TraceEventType =
   | 'run.started'
@@ -21,7 +28,18 @@ export type TraceEventType =
   | 'tool.completed'
   | 'subagent.dispatched'
   | 'subagent.completed'
+  | 'control.observed'
   | 'error.raised';
+
+/** 写入端生成的结构上下文；历史事件没有该字段。 */
+export interface TraceEventContext {
+  agentName?: string | null;
+  agentSessionId?: string | null;
+  toolCallId?: string | null;
+  actionSummary?: string | null;
+  key?: boolean | null;
+  frameworkEventType?: string | null;
+}
 
 export interface TraceEventPayload {
   /** 送进模型 / 工具 / 子 Agent 的入参。 */
@@ -52,10 +70,15 @@ export interface TraceEvent {
   durationMs: number | null;
   tokens: number | null;
   payload?: TraceEventPayload;
+  context?: TraceEventContext | null;
 }
 
 export interface TraceNode {
   path: string;
+  /** 节点真实来源 run；同步子 Agent 与父节点相同，异步子 Agent 为独立 run。 */
+  sourceRunId?: string;
+  /** 节点在来源 run 内的原始 path，用于详情查事件。 */
+  sourcePath?: string;
   depth: number;
   kind: TraceNodeKind;
   label: string;
@@ -66,12 +89,16 @@ export interface TraceNode {
   startedAt: string;
   /** 仍在进行中：只有 started 没有 completed。 */
   open: boolean;
-  /** 推理节点的决策摘要：来自模型本轮中文/英文输出或思考内容，页面主行直接展示。 */
+  /** 工具节点的动作摘要；推理节点不设置该字段，推理内容只在详情中展示。 */
   summary?: string;
-  /** 推理完成后计划调用的工具名（去掉 callId 后缀），作为下一步动作提示。 */
-  nextTools?: string[];
-  /** 由工具事实统计还原出的折叠动作（无原始事件参数），只在“全部节点”展示。 */
-  synthetic?: boolean;
+  /** 事件上下文明确标记的关键节点。 */
+  key: boolean;
+  /** 历史 SUMMARY 汇总节点。它只代表“当时没记录逐条动作”，不是还原出的假动作。 */
+  legacyAggregate?: boolean;
+  /** 后台派发对应的框架 taskId。 */
+  asyncTaskId?: string | null;
+  /** 与 taskId 对上的异步子 run；点击展开时懒加载。 */
+  asyncRunId?: string | null;
   /** 子 Agent 全量子树的摘要；在关键视图裁剪前计算，裁剪后仍保留真实总数。 */
   subagentSummary?: {
     actionCount: number;
@@ -177,5 +204,6 @@ export const traceKindLabel: Record<TraceNodeKind, string> = {
   acting: '动作阶段',
   tool: '工具调用',
   subagent: '子 Agent 调用',
+  control: '控制事件',
   error: '异常',
 };

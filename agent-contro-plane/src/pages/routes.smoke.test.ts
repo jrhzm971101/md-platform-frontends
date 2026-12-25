@@ -456,14 +456,14 @@ const PERMISSION_RULES: PermissionRuleView[] = [
 
 const MIDDLEWARE_CATALOG: MiddlewareMeta[] = [
   {
-    beanName: 'agentRunTraceMiddleware',
-    simpleName: 'AgentRunTraceMiddleware',
-    className: 'com.md.agentplatform.server.trace.AgentRunTraceMiddleware',
+    beanName: 'businessErrorGuardMiddleware',
+    simpleName: 'BusinessErrorGuardMiddleware',
+    className: 'com.md.agentplatform.server.agent.middleware.BusinessErrorGuardMiddleware',
   },
 ];
 
 const MIDDLEWARE_CHAIN: MiddlewareChainInfo = {
-  global: ['AgentRunTraceMiddleware'],
+  global: ['BusinessErrorGuardMiddleware'],
   note: '其余中间件按 agent 声明挂载。',
 };
 

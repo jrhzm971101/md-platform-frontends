@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  attachLoadedAsyncChildren,
   describeTraceNode,
   findTraceNode,
   flattenTrace,
@@ -12,6 +13,110 @@ import { mockRunFallback, mockTraceEvents, mockTraceHistory } from './mockEvents
 import type { TraceEvent, TraceEventType } from './model';
 
 describe('projectTrace', () => {
+  it('异步子 Agent 通过 taskId 关联独立 run，展开后保留来源路径', () => {
+    const anchor = mockTraceEvents.find((event) => event.kind === 'subagent')!;
+    const parentEvents: TraceEvent[] = [
+      { ...mockTraceEvents[0], id: 'async-root', seq: 1, path: '1', parentPath: null },
+      {
+        ...anchor,
+        id: 'async-dispatch',
+        seq: 2,
+        type: 'subagent.dispatched',
+        path: '1.1',
+        parentPath: '1',
+        kind: 'subagent',
+        label: '子 agent 派发 · k8s_agent',
+        status: 'run',
+        payload: undefined,
+      },
+      {
+        ...anchor,
+        id: 'async-done',
+        seq: 3,
+        type: 'subagent.completed',
+        path: '1.1',
+        parentPath: '1',
+        kind: 'subagent',
+        label: '子 agent 派发 · k8s_agent',
+        status: 'wait',
+        payload: {
+          output: { taskId: 'task-1', dispatchStatus: 'accepted' },
+        },
+      },
+    ];
+    const childEvents: TraceEvent[] = [
+      {
+        ...mockTraceEvents[0],
+        id: 'child-root',
+        runId: 'child-run',
+        seq: 1,
+        path: '1',
+        parentPath: null,
+        label: 'k8s_agent',
+      },
+      {
+        ...anchor,
+        id: 'child-tool',
+        runId: 'child-run',
+        seq: 2,
+        type: 'tool.started',
+        path: '1.1',
+        parentPath: '1',
+        kind: 'tool',
+        label: '工具调用 · get_pod',
+        status: 'ok',
+        payload: undefined,
+      },
+    ];
+
+    const linked = projectTrace(parentEvents, [{ taskId: 'task-1', runId: 'child-run' }]);
+    expect(findTraceNode(linked, '1.1')?.asyncRunId).toBe('child-run');
+
+    const expanded = attachLoadedAsyncChildren(linked, { 'child-run': childEvents });
+    const tool = findTraceNode(expanded, '1.1.1');
+    expect(tool?.sourceRunId).toBe('child-run');
+    expect(tool?.sourcePath).toBe('1.1');
+    expect(tool?.label).toBe('工具调用 · get_pod');
+  });
+
+  it('控制事件保留为独立节点，不伪装成工具调用', () => {
+    const base = mockTraceEvents.find((event) => event.kind === 'tool')!;
+    const roots = projectTrace([
+      { ...mockTraceEvents[0], id: 'control-root', seq: 1, path: '1', parentPath: null },
+      {
+        ...base,
+        id: 'control',
+        seq: 2,
+        type: 'control.observed',
+        path: '1.1',
+        parentPath: '1',
+        kind: 'control',
+        label: '等待工具确认 · deploy',
+        source: 'deploy',
+        status: 'ok',
+        payload: { output: { state: 'WAITING_CONFIRMATION' } },
+        context: { key: true, frameworkEventType: 'REQUIRE_USER_CONFIRM' },
+      },
+    ]);
+    const control = findTraceNode(roots, '1.1')!;
+    expect(control.kind).toBe('control');
+    expect(control.key).toBe(true);
+    expect(describeTraceNode(control, [
+      {
+        ...base,
+        id: 'control',
+        seq: 2,
+        type: 'control.observed',
+        path: '1.1',
+        parentPath: '1',
+        kind: 'control',
+        label: '等待工具确认 · deploy',
+        status: 'ok',
+        payload: { output: { state: 'WAITING_CONFIRMATION' } },
+      },
+    ], 1).fields.find((field) => field.key === 'type')?.value).toBe('框架控制事件');
+  });
+
   it('把事件投影成调用树，并保留层级', () => {
     const roots = projectTrace(mockTraceEvents);
     expect(roots).toHaveLength(1);
@@ -126,7 +231,7 @@ describe('projectTrace', () => {
     expect(findTraceNode(selection.nodes, '1.1.2')).not.toBeNull();
   });
 
-  it('把 SUMMARY 模式的历史折叠工具计数还原到对应子 Agent 摘要', () => {
+  it('历史 SUMMARY 汇总只标记为旧统计，不伪造不存在的工具动作', () => {
     const anchor = mockTraceEvents.find((event) => event.kind === 'subagent')!;
     const events: TraceEvent[] = [
       {
@@ -205,24 +310,21 @@ describe('projectTrace', () => {
 
     const roots = projectTrace(events);
     const nacos = findTraceNode(roots, '1.1');
-    const k8s = findTraceNode(roots, '1.2');
+    const legacy = findTraceNode(roots, '1.2');
 
     expect(nacos?.subagentSummary).toEqual({
-      actionCount: 12,
+      actionCount: 1,
       reasoningCount: 1,
-      toolCount: 11,
-      toolNames: [
-        'get-nacos-config',
-        'get-nacos-config-list',
-        'load_skill_through_path',
-        'list-environment-instances',
-      ],
+      toolCount: 0,
+      toolNames: [],
     });
-    // 折叠汇总本身不能再被当成一个独立的子 Agent 工具节点重复计数。
-    expect(k8s?.subagentSummary).toBeUndefined();
+    expect(legacy?.legacyAggregate).toBe(true);
+    expect(legacy?.label).toContain('历史工具汇总');
+    expect(legacy?.summary).toContain('无法恢复真实动作');
+    expect(flattenTrace(roots).some((node) => node.source === '汇总还原')).toBe(false);
   });
 
-  it('运行中的 run 可以用工具事实统计实时补齐子 Agent 工具数', () => {
+  it('子 Agent 的全部工具动作来自真实事件，不再依赖工具统计还原', () => {
     const anchor = mockTraceEvents.find((event) => event.kind === 'subagent')!;
     const events: TraceEvent[] = [
       {
@@ -258,31 +360,50 @@ describe('projectTrace', () => {
         status: 'ok',
         durationMs: 50,
       },
+      {
+        ...anchor,
+        id: 'live-tool-start',
+        seq: 4,
+        type: 'tool.started',
+        path: '1.1.2',
+        parentPath: '1.1',
+        kind: 'tool',
+        label: '工具调用 · get-nacos-config',
+        source: 'get-nacos-config',
+        status: 'run',
+        durationMs: null,
+      },
+      {
+        ...anchor,
+        id: 'live-tool-end',
+        seq: 5,
+        type: 'tool.completed',
+        path: '1.1.2',
+        parentPath: '1.1',
+        kind: 'tool',
+        label: '工具调用 · get-nacos-config',
+        source: 'get-nacos-config',
+        status: 'ok',
+        durationMs: 30,
+      },
     ];
 
-    const roots = projectTrace(events, {
-      nacos_agent: {
-        'get-nacos-config': 8,
-        'load_skill_through_path': 1,
-      },
-    });
+    const roots = projectTrace(events);
     const nacos = findTraceNode(roots, '1.1');
 
     expect(nacos?.subagentSummary).toEqual({
-      actionCount: 10,
+      actionCount: 2,
       reasoningCount: 1,
-      toolCount: 9,
-      toolNames: ['get-nacos-config', 'load_skill_through_path'],
+      toolCount: 1,
+      toolNames: ['get-nacos-config'],
     });
-    const synthetic = nacos?.children.filter((child) => child.synthetic) ?? [];
-    expect(synthetic).toHaveLength(9);
-    expect(synthetic.filter((child) => child.label === '工具调用 · get-nacos-config')).toHaveLength(8);
-    // 关键视图继续使用子 Agent 汇总行，不把逐条还原动作挤进关键路径。
+    expect(nacos?.children.map((child) => child.path)).toEqual(['1.1.1', '1.1.2']);
+    expect(flattenTrace(roots).some((node) => node.source === '汇总还原')).toBe(false);
     const selection = selectKeyTrace(roots, 1);
-    expect(flattenTrace(selection.nodes).some((node) => node.synthetic)).toBe(false);
+    expect(findTraceNode(selection.nodes, '1.1.2')).not.toBeNull();
   });
 
-  it('推理节点展示本轮决策摘要和下一步计划工具，而不是只有第几轮', () => {
+  it('推理节点不在 trace 上输出摘要，完整内容只在节点详情中可见', () => {
     const anchor = mockTraceEvents.find((event) => event.kind === 'reasoning')!;
     const events: TraceEvent[] = [
       {
@@ -300,7 +421,7 @@ describe('projectTrace', () => {
         path: '1.1',
         parentPath: '1',
         kind: 'reasoning',
-        label: '第 3 轮推理 · e2_teroubleshooting_agent',
+        label: '模型步骤 #3 · e2_teroubleshooting_agent',
         status: 'run',
         durationMs: null,
       },
@@ -312,12 +433,12 @@ describe('projectTrace', () => {
         path: '1.1',
         parentPath: '1',
         kind: 'reasoning',
-        label: '第 3 轮推理 · e2_teroubleshooting_agent',
+        label: '模型步骤 #3 · e2_teroubleshooting_agent',
         status: 'ok',
         durationMs: 1200,
         payload: {
           output: {
-            text: '',
+            text: '本轮模型结论',
             thinking: 'The workwx v3 TSVs exist. Let me verify the summary and row counts...(+120)',
             plannedTools: ['execute#call_00_'],
           },
@@ -325,11 +446,17 @@ describe('projectTrace', () => {
       },
     ];
 
-    const node = findTraceNode(projectTrace(events), '1.1');
+    const roots = projectTrace(events);
+    const node = findTraceNode(roots, '1.1')!;
+    const detail = describeTraceNode(node, events, traceSpanMs(roots));
 
-    expect(node?.summary).toBe('The workwx v3 TSVs exist. Let me verify the summary and row counts');
-    expect(node?.nextTools).toEqual(['execute']);
-    expect(node?.label).toContain('第 3 轮推理');
+    expect(node.summary).toBeUndefined();
+    expect(node.label).toContain('模型步骤 #3');
+    const byTitle = new Map(detail.sections.map((section) => [section.title, section.json]));
+    expect(byTitle.get('思考过程')).toContain('workwx v3 TSVs');
+    expect(byTitle.get('模型结论')).toBe('本轮模型结论');
+    expect(byTitle.get('计划调用工具')).toBe('1. execute');
+    expect(byTitle.has('输出结果')).toBe(false);
   });
 
   it('工具节点直接展示服务端记录的动作摘要', () => {

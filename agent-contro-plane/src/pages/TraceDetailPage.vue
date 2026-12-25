@@ -11,7 +11,7 @@
  * 读一条长入参要横向拖到底。弹窗宽 1120px（窄屏按 94vw 收），
  * 正文限高内部滚动，页面本身不动。
  */
-import { computed, ref, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
 import { useRouter } from 'vue-router';
 import { listAgents } from '@/api/controlplane';
@@ -19,9 +19,11 @@ import { queryKeys } from '@/lib/queryKeys';
 import { agentDetailLink, sessionsLink } from '@/lib/links';
 import { formatTokens } from '@/lib/format';
 import { agentDisplayName } from '@/lib/agentDisplay';
+import { userFacingErrorMessage } from '@/lib/userFacingError';
 import { useRunEvents } from '@/features/traces/useRunEvents';
 import { usePageActive } from '@/lib/usePageActive';
 import {
+  attachLoadedAsyncChildren,
   describeTraceNode,
   findTraceNode,
   flattenTrace,
@@ -30,7 +32,7 @@ import {
   selectKeyTrace,
   traceSpanMs,
 } from '@/features/traces/adapters';
-import { fetchRunInfo, fetchRunToolStats } from '@/features/traces/api';
+import { fetchChildRuns, fetchRunEvents, fetchRunInfo } from '@/features/traces/api';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import PaneCard from '@/components/ui/PaneCard.vue';
 import MetadataTable from '@/components/ui/MetadataTable.vue';
@@ -40,7 +42,7 @@ import TraceTree from '@/components/TraceTree.vue';
 import StatusDot from '@/components/ui/StatusDot.vue';
 import type { BadgeVariant, KVItem } from '@/components/ui/types';
 import type { Tone } from '@/api/types';
-import type { TraceNode, TraceNodeField } from '@/features/traces/model';
+import type { TraceEvent, TraceNode, TraceNodeField } from '@/features/traces/model';
 
 /** 事件层的 tone 语义 → 徽标样式；页面统一在这里收口，组件不感知业务语义。 */
 const toneVariant = (tone: Tone | undefined): BadgeVariant =>
@@ -73,21 +75,23 @@ const { data: runInfo } = useQuery({
   queryFn: () => fetchRunInfo(runId.value),
   enabled: pageActive,
 });
-/*
- * 工具事实表按调用即时落库，而 SUMMARY 轨迹里的折叠汇总要等 run 收口才出现。
- * 运行中的 run 每 2 秒刷新一次真实工具计数；历史 run 也会用它补齐子 Agent 摘要。
- */
-const { data: toolStats } = useQuery({
-  queryKey: computed(() => ['trace', 'tool-stats', runId.value]),
-  queryFn: () => fetchRunToolStats(runId.value),
+const { data: childRuns } = useQuery({
+  queryKey: computed(() => ['trace', 'children', runId.value]),
+  queryFn: () => fetchChildRuns(runId.value),
   enabled: pageActive,
-  refetchInterval: computed(() => (runInfo.value?.status === 'running' ? 2_000 : false)),
   retry: false,
 });
 const { data: agents } = useQuery({ queryKey: queryKeys.agents, queryFn: listAgents });
 const displayNameOf = computed(() => agentDisplayName(agents.value));
 
-const allNodes = computed(() => projectTrace(events.value, toolStats.value));
+const asyncRunLinks = computed(() => (childRuns.value ?? [])
+  .filter((run) => Boolean(run.taskId))
+  .map((run) => ({ taskId: run.taskId as string, runId: run.runId })));
+const baseNodes = computed(() => projectTrace(events.value, asyncRunLinks.value));
+const asyncEvents = shallowRef<Record<string, TraceEvent[]>>({});
+const asyncError = ref<string | null>(null);
+const loadingAsyncRuns = ref<string[]>([]);
+const allNodes = computed(() => attachLoadedAsyncChildren(baseNodes.value, asyncEvents.value));
 const keySelection = computed(() => selectKeyTrace(allNodes.value));
 const nodes = computed(() => (
   viewMode.value === 'key' ? keySelection.value.nodes : allNodes.value
@@ -223,6 +227,9 @@ watch(runId, () => {
   dialogOpen.value = false;
   expandedSections.value = [];
   viewMode.value = 'all';
+  asyncEvents.value = {};
+  asyncError.value = null;
+  loadingAsyncRuns.value = [];
 });
 
 watch(selectedPath, () => {
@@ -230,8 +237,16 @@ watch(selectedPath, () => {
 });
 
 const selectedNode = computed(() => findTraceNode(nodes.value, selectedPath.value));
+const selectedEvents = computed(() => {
+  const sourceRunId = selectedNode.value?.sourceRunId;
+  return sourceRunId && asyncEvents.value[sourceRunId]
+    ? asyncEvents.value[sourceRunId]
+    : events.value;
+});
 const detail = computed(() =>
-  selectedNode.value ? describeTraceNode(selectedNode.value, events.value, spanMs.value) : null,
+  selectedNode.value
+    ? describeTraceNode(selectedNode.value, selectedEvents.value, spanMs.value)
+    : null,
 );
 
 const basicFields = computed<TraceNodeField[]>(() =>
@@ -260,6 +275,27 @@ const dialogTitle = computed(() =>
 function onSelectNode(path: string) {
   selectedPath.value = path;
   dialogOpen.value = true;
+}
+
+async function onExpandNode(node: TraceNode) {
+  const childRunId = node.asyncRunId;
+  if (!childRunId || asyncEvents.value[childRunId]
+      || loadingAsyncRuns.value.includes(childRunId)) {
+    return;
+  }
+  loadingAsyncRuns.value = [...loadingAsyncRuns.value, childRunId];
+  asyncError.value = null;
+  try {
+    const page = await fetchRunEvents(childRunId, { limit: 1_000, after: 0 });
+    asyncEvents.value = {
+      ...asyncEvents.value,
+      [childRunId]: page.events,
+    };
+  } catch (cause) {
+    asyncError.value = userFacingErrorMessage(cause);
+  } finally {
+    loadingAsyncRuns.value = loadingAsyncRuns.value.filter((id) => id !== childRunId);
+  }
 }
 
 function exportJson() {
@@ -365,7 +401,9 @@ function exportJson() {
       :selected-path="selectedPath"
       :auto-expand="viewMode === 'key' || allNodeCount <= 40"
       @select="onSelectNode"
+      @expand="onExpandNode"
     />
+    <div v-if="asyncError" class="notice">异步子链路加载失败：{{ asyncError }}</div>
     <div v-if="error && events.length > 0" class="notice">
       实时推送中断，链路已按历史数据渲染（{{ error }}）
     </div>

@@ -16,9 +16,19 @@ const props = defineProps<{
   autoExpand?: boolean;
 }>();
 
-const emit = defineEmits<{ select: [path: string] }>();
+const emit = defineEmits<{ select: [path: string]; expand: [node: TraceNode] }>();
 
-const rows = computed(() => props.nodes);
+type TreeRow = TraceNode & { hasChildren: boolean };
+
+function withAsyncExpandPlaceholder(list: TraceNode[]): TreeRow[] {
+  return list.map((node) => ({
+    ...node,
+    hasChildren: node.children.length > 0 || Boolean(node.asyncRunId),
+    children: withAsyncExpandPlaceholder(node.children),
+  }));
+}
+
+const rows = computed(() => withAsyncExpandPlaceholder(props.nodes));
 const expandedKeys = ref<string[]>([]);
 let activeRoot = '';
 const autoExpanded = new Set<string>();
@@ -71,10 +81,14 @@ watch(() => props.autoExpand, () => {
 function onExpandChange(row: TraceNode, expanded: boolean | TraceNode[]): void {
   if (Array.isArray(expanded)) {
     expandedKeys.value = expanded.map((item) => item.path);
+    expanded.forEach((item) => emit('expand', item));
     return;
   }
   const next = new Set(expandedKeys.value);
-  if (expanded) next.add(row.path);
+  if (expanded) {
+    next.add(row.path);
+    emit('expand', row);
+  }
   else next.delete(row.path);
   expandedKeys.value = [...next];
 }
@@ -92,7 +106,7 @@ function subagentSummary(node: TraceNode): string {
   const summary = node.subagentSummary;
   if (!summary) return '';
   const preview = summary.toolNames.slice(0, 3).join('、');
-  return `${summary.actionCount} 个动作 · ${summary.reasoningCount} 次推理 · ${summary.toolCount} 次工具`
+  return `${summary.actionCount} 个动作 · ${summary.reasoningCount} 次模型步骤 · ${summary.toolCount} 次工具`
     + (preview ? `（${preview}${summary.toolNames.length > 3 ? '…' : ''}）` : '');
 }
 </script>
@@ -102,7 +116,7 @@ function subagentSummary(node: TraceNode): string {
     class="trace-table"
     :data="rows"
     row-key="path"
-    :tree-props="{ children: 'children' }"
+    :tree-props="{ children: 'children', hasChildren: 'hasChildren' }"
     :default-expand-all="false"
     :expand-row-keys="expandedKeys"
     @expand-change="onExpandChange"
@@ -113,14 +127,7 @@ function subagentSummary(node: TraceNode): string {
       <template #default="{ row }">
         <div class="node">
           <StatusDot :tone="row.status" />
-          <template v-if="row.kind === 'reasoning' && row.summary">
-            <span class="src src--round">{{ row.label.split(' · ')[0] }}</span>
-            <span class="nm nm--intent" :title="row.summary">{{ row.summary }}</span>
-            <span v-if="row.nextTools?.length" class="src src--next">
-              → {{ row.nextTools.join('、') }}
-            </span>
-          </template>
-          <template v-else-if="(row.kind === 'tool' || row.kind === 'acting') && row.summary">
+          <template v-if="(row.kind === 'tool' || row.kind === 'acting') && row.summary">
             <span class="nm nm--intent" :title="row.summary">{{ row.summary }}</span>
             <span v-if="row.source" class="src">{{ row.source }}</span>
           </template>
@@ -181,15 +188,6 @@ function subagentSummary(node: TraceNode): string {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.src.src--round {
-  flex: 0 0 auto;
-  color: var(--t3);
-}
-.src.src--next {
-  flex: 0 0 auto;
-  color: var(--pri);
-  background: color-mix(in srgb, var(--pri) 10%, transparent);
 }
 .src {
   font-family: var(--mono);

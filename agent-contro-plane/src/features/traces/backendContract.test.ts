@@ -73,9 +73,11 @@ describe('后端真实响应（fixture）', () => {
     const node = findTraceNode(roots, '1.1')!;
     const detail = describeTraceNode(node, page.events, traceSpanMs(roots));
 
-    expect(detail.sections.map((section) => section.title)).toEqual(['输入参数', '输出结果']);
+    expect(detail.sections.map((section) => section.title))
+      .toEqual(['输入上下文', '思考过程', '模型结论']);
     expect(detail.sections[0].json).toContain('visibleTools');
-    expect(detail.sections[1].json).toContain('plannedTools');
+    expect(detail.sections[1].json).toContain('The user is asking');
+    expect(detail.sections[2].json).toContain('批量任务编排助手');
 
     // token 分项来自 payload.metrics；inputTokens / outputTokens 已折进 Token 字段，不重复列
     expect(detail.fields.find((field) => field.label === 'Token')?.value)
@@ -106,7 +108,7 @@ describe('后端真实响应（fixture）', () => {
  * ① 派发节点被画成"同步成功"（status 是 ok 而不是 wait），让人以为子 agent 已经给了结论；
  * ② 子 agent 的节点挂不到派发节点下（异步派发的时间区间根本不重叠，靠区间归属认不出来）。
  * 后端解析结果文本的坑（JSON 编码过的结果文本）就是这次真机才暴露的，见
- * AgentRunTraceMiddleware#decodeToolText。
+ * TraceToolPayloads#decodeToolText。
  */
 const dispatchPage = JSON.parse(dispatchRaw) as { events: TraceEvent[]; hasEarlier: boolean };
 

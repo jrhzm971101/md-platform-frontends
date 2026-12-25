@@ -1,9 +1,8 @@
 /*
  * 事件 → 调用树投影。
  *
- * 纯函数：输入事件数组，输出页面用的树与节点详情。没有副作用、不碰状态，
- * 所以可以直接在测试里断言，也可以在 worker 里复用。
- * 「原始事件是唯一事实来源，树只是它的可读投影」—— 刷新页面时重算即可。
+ * 唯一事实来源是后端事件流。父路径已经由后端依据 agentSession / childSession 和真实
+ * phase 计算，前端只投影，不再从工具事实表补造动作，也不靠时间区间猜父子关系。
  */
 import { presentEvent } from './eventPresentation';
 import { formatDuration } from '@/lib/format';
@@ -30,23 +29,52 @@ function pretty(value: unknown): string {
   }
 }
 
-/**
- * 按路径建树。事件的到达顺序不影响结果 —— 只有 seq 影响持续时间与「进行中」的判定。
- */
-export type TraceToolStats = Record<string, Record<string, number>>;
+function recordOf(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
 
-export function projectTrace(events: TraceEvent[], toolStats?: TraceToolStats): TraceNode[] {
+function isLegacyAggregate(event: TraceEvent): boolean {
+  if (event.label.startsWith('常规工具调用汇总')) return true;
+  const input = recordOf(event.payload?.input);
+  const output = recordOf(event.payload?.output);
+  return input?.folded === true || output?.folded === true;
+}
+
+function legacyAggregateLabel(events: TraceEvent[]): string | undefined {
+  const event = events.find(isLegacyAggregate);
+  if (!event) return undefined;
+  const input = recordOf(event.payload?.input);
+  const output = recordOf(event.payload?.output);
+  const count = Number(input?.toolCount ?? output?.toolCount ?? 0);
+  return count > 0
+    ? `历史工具汇总（原始动作未记录） · ${count} 项`
+    : '历史工具汇总（原始动作未记录）';
+}
+
+export interface AsyncRunLink {
+  taskId: string;
+  runId: string;
+}
+
+/** 按真实 parentPath 建树。事件到达顺序可乱，最终由 path 决定层级。 */
+export function projectTrace(
+  events: TraceEvent[],
+  asyncRuns: AsyncRunLink[] = [],
+): TraceNode[] {
   const ordered = [...events].sort((a, b) => a.seq - b.seq);
   const nodes = new Map<string, TraceNode>();
 
   for (const event of ordered) {
     const standalone = presentEvent(event.type).standalone;
     const existing = nodes.get(event.path);
-
     if (!existing) {
-      if (!standalone) continue; // 只有完成事件而没有起点，说明历史没取全，先不建节点
+      if (!standalone) continue;
       nodes.set(event.path, {
         path: event.path,
+        sourceRunId: event.runId,
+        sourcePath: event.path,
         depth: depthOf(event.path),
         kind: event.kind,
         label: event.label,
@@ -56,6 +84,8 @@ export function projectTrace(events: TraceEvent[], toolStats?: TraceToolStats): 
         tokens: event.tokens,
         startedAt: event.occurredAt,
         open: eventOpen(event),
+        key: event.context?.key === true,
+        legacyAggregate: isLegacyAggregate(event),
         children: [],
         eventIds: [event.id],
       });
@@ -66,6 +96,14 @@ export function projectTrace(events: TraceEvent[], toolStats?: TraceToolStats): 
     if (event.durationMs !== null) existing.durationMs = event.durationMs;
     if (event.tokens !== null) existing.tokens = event.tokens;
     if (event.source) existing.source = event.source;
+    if (event.context?.key) existing.key = true;
+    if (existing.kind === 'subagent') {
+      const output = recordOf(event.payload?.output);
+      const taskId = output?.taskId;
+      if (typeof taskId === 'string' && taskId.trim()) {
+        existing.asyncTaskId = taskId.trim();
+      }
+    }
     existing.status = event.status;
     existing.open = eventOpen(event);
   }
@@ -83,59 +121,93 @@ export function projectTrace(events: TraceEvent[], toolStats?: TraceToolStats): 
   }
 
   const sortRecursive = (list: TraceNode[]) => {
-    list.sort((a, b) => {
-      const aSeg = a.path.split('.').map(Number);
-      const bSeg = b.path.split('.').map(Number);
-      for (let i = 0; i < Math.max(aSeg.length, bSeg.length); i += 1) {
-        const diff = (aSeg[i] ?? -1) - (bSeg[i] ?? -1);
-        if (diff !== 0) return diff;
-      }
-      return 0;
-    });
+    list.sort((a, b) => comparePath(a.path, b.path));
     for (const item of list) sortRecursive(item.children);
   };
   sortRecursive(roots);
-  const foldedStats = foldedToolsByAgent(ordered);
-  const liveToolStats = normalizeToolStats(toolStats);
-  attachReasoningSummaries(roots, reasoningOutputsByPath(ordered));
-  attachToolSummaries(roots, toolInputsByPath(ordered));
-  attachSubagentSummaries(
-    roots,
-    foldedStats,
-    liveToolStats,
-  );
-  return expandFoldedTools(
-    roots,
-    liveToolStats.size > 0 ? liveToolStats : foldedStats,
-  );
+
+  attachToolSummaries(roots, toolInputsByPath(ordered), actionSummariesByPath(ordered));
+  attachLegacyLabels(roots, ordered);
+  attachSubagentSummaries(roots);
+  attachAsyncRunLinks(roots, asyncRuns);
+  return roots;
 }
 
-interface FoldedAgentTools {
-  count: number;
-  toolNames: string[];
-  countsByTool: Record<string, number>;
-}
-
-function reasoningOutputsByPath(events: TraceEvent[]): Map<string, Record<string, unknown>> {
-  const result = new Map<string, Record<string, unknown>>();
-  for (const event of events) {
-    if (event.type !== 'reasoning.completed') continue;
-    const output = event.payload?.output;
-    if (output && typeof output === 'object' && !Array.isArray(output)) {
-      result.set(event.path, output as Record<string, unknown>);
-    }
+function attachAsyncRunLinks(nodes: TraceNode[], asyncRuns: AsyncRunLink[]): void {
+  if (asyncRuns.length === 0) return;
+  const byTask = new Map(asyncRuns.map((run) => [run.taskId, run.runId]));
+  for (const node of nodes) {
+    attachAsyncRunLinks(node.children, asyncRuns);
+    if (node.kind !== 'subagent' || !node.asyncTaskId) continue;
+    const runId = byTask.get(node.asyncTaskId);
+    if (runId) node.asyncRunId = runId;
   }
-  return result;
+}
+
+/**
+ * 将已经懒加载的异步子 run 节点挂到对应派发节点下。
+ *
+ * <p>异步子 Agent 在父 run 收口后才启动，是独立 run；这里只做路径重编号，
+ * 事件仍保留各自 sourceRunId/sourcePath，详情查询不会串 run。
+ */
+export function attachLoadedAsyncChildren(
+  nodes: TraceNode[],
+  loadedEvents: Record<string, TraceEvent[]>,
+): TraceNode[] {
+  return nodes.map((node) => {
+    const children = attachLoadedAsyncChildren(node.children, loadedEvents);
+    if (node.kind !== 'subagent' || !node.asyncRunId) {
+      return { ...node, children };
+    }
+    const events = loadedEvents[node.asyncRunId];
+    if (!events || events.length === 0) return { ...node, children };
+    const childRoot = projectTrace(events)[0];
+    if (!childRoot) return { ...node, children };
+    const offset = children.length;
+    const nested = childRoot.children.map((child, index) => (
+      rebaseNode(child, `${node.path}.${offset + index + 1}`, node.depth + 1)
+    ));
+    return { ...node, children: [...children, ...nested] };
+  });
+}
+
+function rebaseNode(node: TraceNode, path: string, depth: number): TraceNode {
+  return {
+    ...node,
+    path,
+    sourcePath: node.sourcePath ?? node.path,
+    depth,
+    children: node.children.map((child, index) => (
+      rebaseNode(child, `${path}.${index + 1}`, depth + 1)
+    )),
+  };
+}
+
+function comparePath(left: string, right: string): number {
+  const a = left.split('.').map(Number);
+  const b = right.split('.').map(Number);
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    const diff = (a[i] ?? -1) - (b[i] ?? -1);
+    if (diff !== 0) return diff;
+  }
+  return 0;
 }
 
 function toolInputsByPath(events: TraceEvent[]): Map<string, Record<string, unknown>> {
   const result = new Map<string, Record<string, unknown>>();
   for (const event of events) {
     if (event.kind !== 'acting' && event.kind !== 'tool') continue;
-    const input = event.payload?.input;
-    if (input && typeof input === 'object' && !Array.isArray(input)) {
-      result.set(event.path, input as Record<string, unknown>);
-    }
+    const input = recordOf(event.payload?.input);
+    if (input) result.set(event.path, input);
+  }
+  return result;
+}
+
+function actionSummariesByPath(events: TraceEvent[]): Map<string, string> {
+  const result = new Map<string, string>();
+  for (const event of events) {
+    const summary = event.context?.actionSummary?.trim();
+    if (summary) result.set(event.path, summary);
   }
   return result;
 }
@@ -143,259 +215,46 @@ function toolInputsByPath(events: TraceEvent[]): Map<string, Record<string, unkn
 function attachToolSummaries(
   nodes: TraceNode[],
   inputs: Map<string, Record<string, unknown>>,
+  actionSummaries: Map<string, string>,
 ): void {
   for (const node of nodes) {
-    attachToolSummaries(node.children, inputs);
+    attachToolSummaries(node.children, inputs, actionSummaries);
     if (node.kind !== 'tool' && node.kind !== 'acting') continue;
     const input = inputs.get(node.path);
-    const summary = typeof input?.actionSummary === 'string' ? input.actionSummary.trim() : '';
-    if (summary && !node.label.startsWith('常规工具调用汇总')) {
-      node.summary = summary;
-    }
+    const summary = actionSummaries.get(node.path)
+      ?? (typeof input?.actionSummary === 'string' ? input.actionSummary.trim() : '');
+    if (summary && !node.legacyAggregate) node.summary = summary;
   }
 }
 
-function cleanSummaryText(raw: unknown): string {
-  if (typeof raw !== 'string') return '';
-  return raw
-    .replace(/\.\.\.\(\+\d+\)\s*$/, '')
-    .replace(/^```[\w-]*\s*/, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function clipSummary(text: string, maxLength = 160): string {
-  if (text.length <= maxLength) return text;
-  return `${text.slice(0, maxLength - 1).trimEnd()}…`;
-}
-
-function plannedToolNames(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
-  const names = raw
-    .map((item) => String(item ?? '').split('#')[0]?.trim() ?? '')
-    .filter(Boolean);
-  return [...new Set(names)];
-}
-
-function reasoningSummary(output: Record<string, unknown> | undefined): {
-  summary?: string;
-  nextTools?: string[];
-} {
-  if (!output) return {};
-  const nextTools = plannedToolNames(output.plannedTools);
-  const text = cleanSummaryText(output.text);
-  const thinking = cleanSummaryText(output.thinking);
-  const excerpt = text || thinking;
-  if (excerpt) {
-    return {
-      summary: clipSummary(excerpt),
-      ...(nextTools.length ? { nextTools } : {}),
-    };
-  }
-  if (nextTools.length) {
-    return { summary: `准备调用 ${nextTools.join('、')}`, nextTools };
-  }
-  return {};
-}
-
-function attachReasoningSummaries(
-  nodes: TraceNode[],
-  outputs: Map<string, Record<string, unknown>>,
-): void {
+function attachLegacyLabels(nodes: TraceNode[], events: TraceEvent[]): void {
   for (const node of nodes) {
-    attachReasoningSummaries(node.children, outputs);
-    if (node.kind !== 'reasoning') continue;
-    const derived = reasoningSummary(outputs.get(node.path));
-    if (derived.summary) node.summary = derived.summary;
-    if (derived.nextTools) node.nextTools = derived.nextTools;
-  }
-}
-
-function normalizeToolStats(stats?: TraceToolStats): Map<string, FoldedAgentTools> {
-  const result = new Map<string, FoldedAgentTools>();
-  if (!stats || typeof stats !== 'object') return result;
-  for (const [agentName, tools] of Object.entries(stats)) {
-    if (!agentName || !tools || typeof tools !== 'object') continue;
-    let count = 0;
-    const toolNames: string[] = [];
-    const countsByTool: Record<string, number> = {};
-    for (const [toolName, rawCount] of Object.entries(tools)) {
-      const value = Number(rawCount);
-      if (!toolName || !Number.isFinite(value) || value <= 0) continue;
-      count += value;
-      toolNames.push(toolName);
-      countsByTool[toolName] = value;
+    if (node.legacyAggregate) {
+      const label = legacyAggregateLabel(events.filter((event) => event.path === node.path));
+      if (label) node.label = label;
+      node.summary = '该历史 run 生成时未记录逐条工具事件，无法恢复真实动作';
     }
-    if (count > 0) result.set(agentName, { count, toolNames, countsByTool });
+    attachLegacyLabels(node.children, events);
   }
-  return result;
 }
 
-/**
- * SUMMARY 轨迹模式把普通成功工具折叠成根节点下的一条“常规工具调用汇总”，
- * input.tools 形如 { "nacos_agent · get-nacos-config": 8 }。
- * 历史 run（以及之后的新 run）都要把这份折叠计数还原到对应子 Agent 的摘要里，
- * 否则子 Agent 行会只统计显式 ACTING 节点，看起来像“0 次工具”。
- */
-function foldedToolsByAgent(events: TraceEvent[]): Map<string, FoldedAgentTools> {
-  const result = new Map<string, FoldedAgentTools>();
-  const seenPaths = new Set<string>();
-  for (const event of events) {
-    if (event.kind !== 'acting' || seenPaths.has(event.path)) continue;
-    const input = event.payload?.input ?? event.payload?.output;
-    if (!input || typeof input !== 'object') continue;
-    const record = input as Record<string, unknown>;
-    if (record.folded !== true) continue;
-    const tools = record.tools;
-    if (!tools || typeof tools !== 'object') continue;
-    seenPaths.add(event.path);
-    for (const [key, rawCount] of Object.entries(tools as Record<string, unknown>)) {
-      const count = Number(rawCount);
-      if (!Number.isFinite(count) || count <= 0) continue;
-      const separator = key.indexOf(' · ');
-      if (separator <= 0) continue;
-      const agentName = key.slice(0, separator).trim();
-      const toolName = key.slice(separator + 3).trim();
-      if (!agentName || !toolName) continue;
-      const entry = result.get(agentName)
-        ?? { count: 0, toolNames: [], countsByTool: {} };
-      entry.count += count;
-      entry.countsByTool[toolName] = (entry.countsByTool[toolName] ?? 0) + count;
-      if (!entry.toolNames.includes(toolName)) entry.toolNames.push(toolName);
-      result.set(agentName, entry);
-    }
-  }
-  return result;
-}
-
-function foldedToolsForNode(
-  node: TraceNode,
-  foldedByAgent: Map<string, FoldedAgentTools>,
-): FoldedAgentTools | undefined {
-  const candidates: string[] = [];
-  const source = node.source?.trim();
-  if (source) {
-    candidates.push(source);
-    const slash = source.lastIndexOf('/');
-    if (slash >= 0 && slash < source.length - 1) candidates.push(source.slice(slash + 1));
-  }
-  const labelAgent = node.label.match(/·\s*([A-Za-z][A-Za-z0-9_-]*)/);
-  if (labelAgent) candidates.push(labelAgent[1]);
-  candidates.push(node.label.trim());
-  for (const candidate of candidates) {
-    const hit = foldedByAgent.get(candidate);
-    if (hit) return hit;
-  }
-  return undefined;
-}
-
-function attachSubagentSummaries(
-  nodes: TraceNode[],
-  foldedByAgent: Map<string, FoldedAgentTools>,
-  liveByAgent: Map<string, FoldedAgentTools>,
-): void {
+function attachSubagentSummaries(nodes: TraceNode[]): void {
   for (const node of nodes) {
-    attachSubagentSummaries(node.children, foldedByAgent, liveByAgent);
-    if (node.kind !== 'subagent') continue;
-    const folded = foldedToolsForNode(node, foldedByAgent);
-    const live = foldedToolsForNode(node, liveByAgent);
-    if (node.children.length === 0 && !folded && !live) continue;
+    attachSubagentSummaries(node.children);
+    if (node.kind !== 'subagent' || node.children.length === 0) continue;
     const descendants = flattenTrace(node.children);
     const tools = descendants.filter((item) => item.kind === 'tool' || item.kind === 'acting');
     const toolNames = new Set(tools.map((item) => {
       const match = item.label.match(/(?:工具调用|Skill 资源读取)\s*·\s*([^·]+)/);
-      return (match?.[1] ?? item.label).trim();
-    }));
-    if (live) {
-      // 事实表是运行中 / 历史 run 最完整的口径：既包含折叠工具也包含单独展开的工具。
-      live.toolNames.forEach((name) => toolNames.add(name));
-      node.subagentSummary = {
-        actionCount: descendants.length - tools.length + live.count,
-        reasoningCount: descendants.filter((item) => item.kind === 'reasoning').length,
-        toolCount: live.count,
-        toolNames: [...toolNames],
-      };
-      continue;
-    }
-    if (folded) folded.toolNames.forEach((name) => toolNames.add(name));
-    const foldedCount = folded?.count ?? 0;
+      return (match?.[1] ?? item.source ?? item.label).trim();
+    }).filter(Boolean));
     node.subagentSummary = {
-      actionCount: descendants.length + foldedCount,
+      actionCount: descendants.length,
       reasoningCount: descendants.filter((item) => item.kind === 'reasoning').length,
-      toolCount: tools.length + foldedCount,
+      toolCount: tools.length,
       toolNames: [...toolNames],
     };
   }
-}
-
-function explicitToolStatName(node: TraceNode): string | null {
-  if (node.label.startsWith('常规工具调用汇总')) return null;
-  if (node.label.startsWith('Skill 资源读取')) return 'load_skill_through_path';
-  const match = node.label.match(/(?:工具调用|Skill 资源读取)\s*·\s*([^·]+)/);
-  return match?.[1]?.trim() || null;
-}
-
-/**
- * “全部节点”视图把被 SUMMARY 折叠掉的动作逐条还原成可展开的节点：
- * 工具事实表有真实调用次数，先用显式 ACTING 节点抵扣，剩余次数逐个生成轻量工具节点。
- * 这些轻量节点只带工具名（原始参数当时没有落轨迹，无法伪造），关键视图会过滤掉它们，
- * 继续用子 Agent 汇总行展示总数。
- */
-function expandFoldedTools(
-  nodes: TraceNode[],
-  liveByAgent: Map<string, FoldedAgentTools>,
-): TraceNode[] {
-  const expanded: TraceNode[] = [];
-  for (const node of nodes) {
-    const children = expandFoldedTools(node.children, liveByAgent);
-    if (liveByAgent.size === 0) {
-      expanded.push({ ...node, children });
-      continue;
-    }
-    const visibleChildren = children.filter((child) =>
-      !(child.kind === 'acting' && child.label.startsWith('常规工具调用汇总')));
-    const stats = (node.kind === 'agent' || node.kind === 'subagent')
-      ? foldedToolsForNode(node, liveByAgent)
-      : undefined;
-    if (!stats) {
-      expanded.push({ ...node, children: visibleChildren });
-      continue;
-    }
-    const existing = new Map<string, number>();
-    for (const child of visibleChildren) {
-      if (child.kind !== 'tool' && child.kind !== 'acting') continue;
-      const toolName = explicitToolStatName(child);
-      if (toolName) existing.set(toolName, (existing.get(toolName) ?? 0) + 1);
-    }
-    const synthetic: TraceNode[] = [];
-    let index = 0;
-    for (const toolName of stats.toolNames) {
-      const total = stats.countsByTool[toolName] ?? 0;
-      const remaining = Math.max(0, total - (existing.get(toolName) ?? 0));
-      for (let i = 0; i < remaining; i += 1) {
-        index += 1;
-        synthetic.push({
-          path: `${node.path}.s${index}`,
-          depth: node.depth + 1,
-          kind: 'tool',
-          label: toolName === 'load_skill_through_path'
-            ? 'Skill 资源读取 · load_skill_through_path'
-            : `工具调用 · ${toolName}`,
-          source: '汇总还原',
-          status: 'ok',
-          durationMs: null,
-          tokens: null,
-          startedAt: node.startedAt,
-          open: false,
-          synthetic: true,
-          children: [],
-          eventIds: [],
-        });
-      }
-    }
-    expanded.push({ ...node, children: [...visibleChildren, ...synthetic] });
-  }
-  return expanded;
 }
 
 export function findTraceNode(nodes: TraceNode[], path: string): TraceNode | null {
@@ -415,7 +274,6 @@ export function countTraceNodes(nodes: TraceNode[]): number {
   return flattenTrace(nodes).length;
 }
 
-/** 根节点耗时，用作耗时条的分母。 */
 export function traceSpanMs(nodes: TraceNode[]): number {
   const all = flattenTrace(nodes);
   return Math.max(1, ...all.map((node) => node.durationMs ?? 0));
@@ -428,29 +286,17 @@ export interface KeyTraceSelection {
 }
 
 function keySubagentActionPaths(subagent: TraceNode, limit = 8): string[] {
-  const children = subagent.children.filter((node) => !node.synthetic);
+  const children = subagent.children;
   if (children.length <= limit) return children.map((node) => node.path);
-
   const picked = new Set<string>();
   const add = (node: TraceNode | undefined) => {
     if (node && picked.size < limit) picked.add(node.path);
   };
-
   children
-    .filter((node) => node.kind === 'error' || node.open || node.status === 'err' || node.status === 'wait')
+    .filter((node) => node.key || node.kind === 'error' || node.kind === 'control'
+      || node.open || node.status === 'err' || node.status === 'wait')
     .forEach(add);
   add(children.find((node) => node.kind === 'reasoning'));
-
-  const seenTools = new Set<string>();
-  for (const node of children) {
-    if (node.kind !== 'tool' && node.kind !== 'acting') continue;
-    const match = node.label.match(/(?:工具调用|Skill 资源读取)\s*·\s*([^·]+)/);
-    const tool = (match?.[1] ?? node.label).trim();
-    if (seenTools.has(tool)) continue;
-    seenTools.add(tool);
-    add(node);
-  }
-
   const slowest = [...children]
     .filter((node) => !picked.has(node.path) && node.kind !== 'agent')
     .sort((left, right) => (right.durationMs ?? 0) - (left.durationMs ?? 0));
@@ -458,14 +304,7 @@ function keySubagentActionPaths(subagent: TraceNode, limit = 8): string[] {
   return [...picked];
 }
 
-/**
- * 长链路默认展示的关键节点视图。
- *
- * <p>保留根、失败/取消/运行中节点、子 Agent、子 Agent 的首层关键动作（首个推理、
- * 不同工具和异常/慢节点）以及全局耗时最高的少量节点，并补齐祖先。
- * 这样默认展开子 Agent 时立刻能看到“推理了什么、调用了哪些工具”，而不是只看到一个空壳。
- * 其余节点不删除，只折叠为 hiddenCount；用户切到“全部节点”即可恢复。
- */
+/** 关键节点只是展示过滤：不修改事件，也不改变主/子 Agent 的归属。 */
 export function selectKeyTrace(nodes: TraceNode[], slowLimit = 8): KeyTraceSelection {
   const all = flattenTrace(nodes);
   if (all.length === 0) {
@@ -473,8 +312,10 @@ export function selectKeyTrace(nodes: TraceNode[], slowLimit = 8): KeyTraceSelec
   }
   const keep = new Set<string>();
   for (const node of all) {
-    if (node.depth === 0) keep.add(node.path);
-    if (node.kind === 'error'
+    if (node.depth === 0
+        || node.key
+        || node.kind === 'error'
+        || node.kind === 'control'
         || node.kind === 'subagent'
         || node.status === 'err'
         || node.status === 'wait'
@@ -487,19 +328,16 @@ export function selectKeyTrace(nodes: TraceNode[], slowLimit = 8): KeyTraceSelec
     for (const path of keySubagentActionPaths(node)) keep.add(path);
   }
   const slowest = all
-    .filter((node) => node.depth > 0 && node.kind !== 'agent' && !node.synthetic)
+    .filter((node) => node.depth > 0 && node.kind !== 'agent')
     .sort((left, right) => (right.durationMs ?? 0) - (left.durationMs ?? 0))
     .slice(0, Math.max(0, slowLimit));
   for (const node of slowest) keep.add(node.path);
-
-  // 关键节点必须带着祖先一起保留，否则剪枝后会变成脱离根节点的孤儿。
   for (const path of [...keep]) {
     const segments = path.split('.');
     for (let i = 1; i < segments.length; i += 1) {
       keep.add(segments.slice(0, i).join('.'));
     }
   }
-
   const prune = (list: TraceNode[]): TraceNode[] => list
     .filter((node) => keep.has(node.path))
     .map((node) => ({ ...node, children: prune(node.children) }));
@@ -513,7 +351,9 @@ export function selectKeyTrace(nodes: TraceNode[], slowLimit = 8): KeyTraceSelec
 }
 
 function eventsOf(node: TraceNode, events: TraceEvent[]): TraceEvent[] {
-  return events.filter((event) => event.path === node.path).sort((a, b) => a.seq - b.seq);
+  const sourcePath = node.sourcePath ?? node.path;
+  return events.filter((event) => event.path === sourcePath)
+    .sort((a, b) => a.seq - b.seq);
 }
 
 export function describeTraceNode(
@@ -524,25 +364,34 @@ export function describeTraceNode(
   const ordered = eventsOf(node, events);
   const latest = ordered[ordered.length - 1];
   const payload = latest?.payload ?? {};
-
   const sections: TraceNodeSection[] = [];
-  if (payload.input !== undefined) {
-    sections.push({ title: '输入参数', json: pretty(payload.input) });
+  if (node.kind === 'reasoning') {
+    if (payload.input !== undefined) {
+      sections.push({ title: '输入上下文', json: pretty(payload.input) });
+    }
+    sections.push(...reasoningSections(payload.output));
+  } else {
+    if (payload.input !== undefined) {
+      sections.push({ title: '输入参数', json: pretty(payload.input) });
+    }
+    if (payload.output !== undefined) {
+      sections.push({ title: '输出结果', json: pretty(payload.output) });
+    }
   }
-  if (payload.output !== undefined) {
-    sections.push({ title: '输出结果', json: pretty(payload.output) });
-  }
-  if (payload.note) {
-    sections.push({ title: '说明', json: payload.note });
-  }
+  if (payload.note) sections.push({ title: '说明', json: payload.note });
 
   const metrics = payload.metrics ?? {};
   const inputTokens = metrics.inputTokens;
   const outputTokens = metrics.outputTokens;
   const fields: TraceNodeDetail['fields'] = [
     { key: 'type', label: '调用类型', value: describeKind(node), group: 'basic' },
-    // 没来源就打「—」，别把 JS 的 null 直接印到界面上（耗时 / Token 也是这么处理的）。
-    { key: 'source', label: sourceLabel(node), value: node.source ?? '—', group: 'basic', mono: true },
+    {
+      key: 'source',
+      label: sourceLabel(node),
+      value: node.source ?? '—',
+      group: 'basic',
+      mono: true,
+    },
     {
       key: 'duration',
       label: '耗时',
@@ -557,10 +406,9 @@ export function describeTraceNode(
       label: 'Token',
       value: node.tokens === null ? '—' : node.tokens.toLocaleString('en-US'),
       group: 'basic',
-      note:
-        inputTokens !== undefined && outputTokens !== undefined
-          ? `输入 ${Number(inputTokens).toLocaleString('en-US')} / 输出 ${Number(outputTokens).toLocaleString('en-US')}`
-          : undefined,
+      note: inputTokens !== undefined && outputTokens !== undefined
+        ? `输入 ${Number(inputTokens).toLocaleString('en-US')} / 输出 ${Number(outputTokens).toLocaleString('en-US')}`
+        : undefined,
     },
     {
       key: 'status',
@@ -570,48 +418,51 @@ export function describeTraceNode(
       badge: { text: statusText(node), tone: node.status },
     },
   ];
-
   for (const [key, value] of Object.entries(metrics)) {
-    if (key === 'inputTokens' || key === 'outputTokens' || key === 'totalTokens' || key === 'model') {
-      continue;
-    }
+    if (key === 'inputTokens' || key === 'outputTokens'
+        || key === 'totalTokens' || key === 'model') continue;
     fields.push(metricField(key, value, metrics));
   }
   fields.sort((left, right) => fieldRank(left) - fieldRank(right));
-
   return { node, fields, sections };
 }
 
+/** 模型步骤详情按语义分开，不再把 thinking/text/tools 混成一块 JSON。 */
+function reasoningSections(rawOutput: unknown): TraceNodeSection[] {
+  const output = recordOf(rawOutput);
+  if (!output) return [];
+  const sections: TraceNodeSection[] = [];
+  const thinking = nonBlankText(output.thinking);
+  const conclusion = nonBlankText(output.text);
+  const plannedTools = Array.isArray(output.plannedTools)
+    ? output.plannedTools
+      .map((item) => String(item ?? '').split('#')[0]?.trim() ?? '')
+      .filter(Boolean)
+    : [];
+  if (thinking) sections.push({ title: '思考过程', json: thinking });
+  if (conclusion) sections.push({ title: '模型结论', json: conclusion });
+  if (plannedTools.length > 0) {
+    sections.push({
+      title: '计划调用工具',
+      json: plannedTools.map((tool, index) => `${index + 1}. ${tool}`).join('\n'),
+    });
+  }
+  return sections;
+}
+
+function nonBlankText(value: unknown): string {
+  return typeof value === 'string' && value.trim() ? value.trim() : '';
+}
+
 const FIELD_ORDER = [
-  'type',
-  'status',
-  'source',
-  'duration',
-  'totalTokens',
-  'cachedTokens',
-  'dispatchStatus',
-  'taskId',
-  'childSession',
-  'skillId',
-  'skillPath',
-  'skillResourceStatus',
-  'toolGroupActivationStatus',
-  'activeToolGroups',
-  'newlyActivatedGroups',
-  'availableTools',
-  'newlyActivatedTools',
-  'alreadyActive',
-  'contextPolicyMode',
-  'contextSource',
-  'contextBudgetTokens',
-  'contextTokensBefore',
-  'contextTokensAfter',
-  'contextMemoryFlushMode',
-  'contextMemoryFlushIntervalMs',
-  'contextToolResultsPruned',
-  'contextMessagesDropped',
-  'contextTruncated',
-  'contextOverflowRetried',
+  'type', 'status', 'source', 'duration', 'totalTokens', 'cachedTokens',
+  'dispatchStatus', 'taskId', 'childSession', 'skillId', 'skillPath',
+  'skillResourceStatus', 'toolGroupActivationStatus', 'activeToolGroups',
+  'newlyActivatedGroups', 'availableTools', 'newlyActivatedTools', 'alreadyActive',
+  'contextPolicyMode', 'contextSource', 'contextBudgetTokens',
+  'contextTokensBefore', 'contextTokensAfter', 'contextMemoryFlushMode',
+  'contextMemoryFlushIntervalMs', 'contextToolResultsPruned',
+  'contextMessagesDropped', 'contextTruncated', 'contextOverflowRetried',
   'contextGuardError',
 ];
 
@@ -623,20 +474,14 @@ function fieldRank(field: TraceNodeDetail['fields'][number]): number {
 function describeKind(node: TraceNode): string {
   if (isSkillAccess(node)) return 'Skill 资源读取';
   switch (node.kind) {
-    case 'agent':
-      return 'Agent 运行';
-    case 'reasoning':
-      return '模型调用';
-    case 'acting':
-      return '动作执行';
-    case 'tool':
-      return '工具调用';
-    case 'subagent':
-      return '子 Agent 调用';
-    case 'error':
-      return '运行异常';
-    default:
-      return node.kind;
+    case 'agent': return 'Agent 运行';
+    case 'reasoning': return '模型调用';
+    case 'acting': return '动作执行';
+    case 'tool': return '工具调用';
+    case 'subagent': return '子 Agent 调用';
+    case 'control': return '框架控制事件';
+    case 'error': return '运行异常';
+    default: return node.kind;
   }
 }
 
@@ -656,6 +501,7 @@ function sourceLabel(node: TraceNode): string {
   if (node.kind === 'reasoning') return '模型';
   if (node.kind === 'tool') return '工具';
   if (node.kind === 'subagent') return '子 Agent';
+  if (node.kind === 'control') return '控制事件';
   return '来源';
 }
 
@@ -693,17 +539,10 @@ const METRIC_LABELS: Record<string, string> = {
 };
 
 const CONTEXT_METRIC_KEYS = new Set([
-  'contextSource',
-  'contextPolicyMode',
-  'contextBudgetTokens',
-  'contextTokensBefore',
-  'contextTokensAfter',
-  'contextMemoryFlushMode',
-  'contextMemoryFlushIntervalMs',
-  'contextToolResultsPruned',
-  'contextMessagesDropped',
-  'contextTruncated',
-  'contextOverflowRetried',
+  'contextSource', 'contextPolicyMode', 'contextBudgetTokens',
+  'contextTokensBefore', 'contextTokensAfter', 'contextMemoryFlushMode',
+  'contextMemoryFlushIntervalMs', 'contextToolResultsPruned',
+  'contextMessagesDropped', 'contextTruncated', 'contextOverflowRetried',
   'contextGuardError',
 ]);
 
@@ -731,14 +570,12 @@ function metricField(
   metrics: Record<string, number | string | boolean>,
 ): TraceNodeDetail['fields'][number] {
   const label = METRIC_LABELS[key] ?? `扩展指标 · ${key}`;
-  const display =
-    key === 'contextMemoryFlushIntervalMs'
+  const display = key === 'contextMemoryFlushIntervalMs'
     && metrics.contextMemoryFlushMode === 'ALWAYS'
     && Number(value) === 0
-      ? '不适用'
-      : formatMetricValue(key, value);
+    ? '不适用'
+    : formatMetricValue(key, value);
   let note = METRIC_NOTES[key];
-
   if (key === 'contextTokensAfter' && metrics.contextTokensBefore !== undefined) {
     const before = Number(metrics.contextTokensBefore);
     const after = Number(value);
@@ -749,7 +586,6 @@ function metricField(
         : '本阶段未压缩上下文';
     }
   }
-
   return {
     key,
     label,
@@ -762,22 +598,11 @@ function metricField(
 
 function formatMetricValue(key: string, value: number | string | boolean): string {
   if (typeof value === 'boolean') return value ? '是' : '否';
-  if (typeof value === 'string') {
-    return ENUM_LABELS[value] ?? value;
-  }
-  if (key.endsWith('Ms')) {
-    return formatDuration(value);
-  }
-  if (
-    key.includes('Tokens')
-    || key === 'cachedTokens'
-    || key === 'contextToolResultsPruned'
-    || key === 'contextMessagesDropped'
-  ) {
+  if (typeof value === 'string') return ENUM_LABELS[value] ?? value;
+  if (key.endsWith('Ms')) return formatDuration(value);
+  if (key.includes('Tokens') || key === 'cachedTokens'
+      || key === 'contextToolResultsPruned' || key === 'contextMessagesDropped') {
     return value.toLocaleString('en-US');
-  }
-  if (key === 'contextTruncated' || key === 'contextOverflowRetried') {
-    return value ? '是' : '否';
   }
   return String(value);
 }
@@ -806,10 +631,6 @@ const METRIC_NOTES: Record<string, string> = {
   contextOverflowRetried: '模型报告溢出后是否执行紧急裁剪重试',
 };
 
-/**
- * 从事件里推导 run 级元信息：迭代次数、总耗时、token。
- * 后端给了 RunSummary 就用它兜底，页面不必自己算。
- */
 export function projectRunMeta(
   events: TraceEvent[],
   fallback: {
@@ -841,7 +662,6 @@ export function projectRunMeta(
     : failed ? '失败' : cancelled ? '已取消' : completed ? '成功' : '运行中';
   const tone = fallback.tone
     ?? (failed ? 'err' : cancelled ? 'wait' : completed ? 'ok' : 'run');
-
   return {
     runId: fallback.runId,
     agentId: root?.label ?? fallback.agentId,
@@ -856,15 +676,12 @@ export function projectRunMeta(
     iterations: iterations || 1,
     tokens: totalTokens || fallback.tokens,
     cacheHitRate: fallback.cacheHitRate,
-    // 父子关系只在 run 级元信息里有（事件流里根本没有这个信息），原样透传，不做任何推导
     parentRunId: fallback.parentRunId,
     taskId: fallback.taskId,
   };
 }
 
 function eventOpen(event: TraceEvent): boolean {
-  // wait 通常表示后台子 Agent 尚未返回；run.completed 上的 wait 表示“已取消”，
-  // 它已经收口，不能继续当作 pending。
   return event.status === 'run'
     || (event.status === 'wait' && event.type !== 'run.completed');
 }

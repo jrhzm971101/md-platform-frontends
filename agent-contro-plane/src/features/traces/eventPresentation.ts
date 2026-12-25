@@ -24,6 +24,7 @@ export const eventPresentation: Record<TraceEventType, EventPresentation> = {
   'tool.completed': { label: 'tool', kind: 'tool', standalone: false },
   'subagent.dispatched': { label: 'agent_spawn', kind: 'subagent', standalone: true },
   'subagent.completed': { label: 'agent_spawn', kind: 'subagent', standalone: false },
+  'control.observed': { label: 'framework control', kind: 'control', standalone: true },
   'error.raised': { label: 'error', kind: 'error', standalone: true },
 };
 

@@ -124,8 +124,8 @@ export interface SessionQuery {
    */
   hasState?: boolean | null;
   /**
-   * 是否必须有可回放的 agent_state/0 快照。
-   * 对话页最近会话传 true；会话记录页不传，保留取消和失败的执行记录。
+   * 是否要求可回放快照：已有 agent_state/0 的会话，以及最近一次 run 仍为 RUNNING
+   * 的会话都可见（运行中快照尚未落盘）。会话记录页不传，保留取消和失败的执行记录。
    */
   hasSnapshot?: boolean | null;
   limit?: number;

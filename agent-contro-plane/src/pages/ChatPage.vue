@@ -26,6 +26,7 @@ import { userFacingErrorMessage } from '@/lib/userFacingError';
 import { downloadChatArtifact, fetchChatAgents } from '@/features/chat/api';
 import { hasPersistedActiveRun, useChat } from '@/features/chat/useChat';
 import { subscribeToolApprovalResolved } from '@/features/chat/approvalSync';
+import { claimConfirmation, releaseConfirmation } from '@/features/chat/confirmationClaims';
 import { fetchTraceRuns } from '@/features/traces/api';
 import { fetchSessions } from '@/api/sessions';
 import type {
@@ -301,6 +302,27 @@ watch(pendingConfirmation, (confirmation) => {
   if (confirmation) confirmationPromptHidden.value = false;
 });
 
+/*
+ * 告诉全局确认壳层：当前激活的对话页已经用本地弹窗接管了这张工单，避免同一张确认
+ * 同时弹两层。切页/失活后立即释放，全局壳层就会在任意页面继续把这张确认弹出来。
+ */
+let claimedConfirmationId = '';
+watch(
+  [pendingConfirmation, chatActive],
+  ([confirmation, active]) => {
+    const next = active && confirmation ? confirmation.confirmationId : '';
+    if (claimedConfirmationId && claimedConfirmationId !== next) {
+      releaseConfirmation(claimedConfirmationId);
+    }
+    claimedConfirmationId = next;
+    if (next) claimConfirmation(next);
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => {
+  if (claimedConfirmationId) releaseConfirmation(claimedConfirmationId);
+});
+
 function decideAll(choice: ConfirmationChoice): void {
   const confirmation = pendingConfirmation.value;
   if (!confirmation) return;
@@ -409,9 +431,16 @@ function permissionReference(turn: ChatTurn): string {
  * 否则页面会先进入一个空会话，等最近执行结果回来后又跳走。
  */
 watch(
-  [agentList, () => latestRunQuery.isLoading.value, () => latestRunQuery.data.value],
-  ([list, loading, page]) => {
-    if (agentId.value || loading || !list.length) return;
+  [
+    agentList,
+    () => latestRunQuery.isLoading.value,
+    () => latestRunQuery.data.value,
+    () => route.name === 'chat',
+  ],
+  ([list, loading, page, onChatRoute]) => {
+    // ChatPage 会被 KeepAlive 保留：跳到链路详情等其它路由后 route.params.agentId 会变成 undefined，
+    // 若此时列表/查询缓存更新而这里不判断当前路由，就会把用户强行 replace 回 /chat/:agentId。
+    if (!onChatRoute || agentId.value || loading || !list.length) return;
     const latest = page?.items?.[0];
     const recent = latest ? list.find((item) => item.name === latest.agentId) : undefined;
     if (recent) {

@@ -47,6 +47,7 @@ import {
   User,
 } from '@element-plus/icons-vue';
 import CommandPalette from './CommandPalette.vue';
+import GlobalConfirmationHost from '@/components/GlobalConfirmationHost.vue';
 import RouteBoundary from './RouteBoundary.vue';
 import { visibleNavGroups, type NavGroup } from './nav';
 import { otherPlatforms, PORTAL_URL, type PlatformEntry } from './platforms';
@@ -604,6 +605,7 @@ onBeforeUnmount(() => {
     </main>
 
     <CommandPalette v-model="paletteOpen" />
+    <GlobalConfirmationHost />
 
     <!--
       切换平台抽屉。

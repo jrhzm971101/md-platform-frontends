@@ -114,6 +114,8 @@ export interface ToolApproval {
   agentId: string;
   sessionId: string;
   userId: string;
+  targetAgentName?: string | null;
+  targetSessionId?: string | null;
   approvalMode: 'SELF' | 'ADMIN';
   replyId: string;
   tools: ToolApprovalTool[];
@@ -262,6 +264,26 @@ export const platformGovernanceApi = {
 
   listToolApprovals(): Promise<ToolApproval[]> {
     return apiResponse('/api/tool-approvals').then((response) => response.json() as Promise<ToolApproval[]>);
+  },
+
+  listPendingConfirmations(): Promise<ToolApproval[]> {
+    return apiResponse('/api/chat-confirmations/pending')
+      .then((response) => response.json() as Promise<ToolApproval[]>);
+  },
+
+  async decideSelfConfirmation(
+    confirmationId: string,
+    decisions: Array<{ toolCallId: string; approved: boolean; applyToolRule?: boolean }>,
+    note?: string,
+  ): Promise<ToolApprovalDecisionResult> {
+    const response = await apiResponse(
+      `/api/chat-confirmations/${encodeURIComponent(confirmationId)}/decision`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ decisions, note }),
+      },
+    );
+    return response.json() as Promise<ToolApprovalDecisionResult>;
   },
 
   async decideToolApproval(

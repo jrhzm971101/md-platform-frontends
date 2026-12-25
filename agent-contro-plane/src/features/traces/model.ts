@@ -66,6 +66,12 @@ export interface TraceNode {
   startedAt: string;
   /** 仍在进行中：只有 started 没有 completed。 */
   open: boolean;
+  /** 推理节点的决策摘要：来自模型本轮中文/英文输出或思考内容，页面主行直接展示。 */
+  summary?: string;
+  /** 推理完成后计划调用的工具名（去掉 callId 后缀），作为下一步动作提示。 */
+  nextTools?: string[];
+  /** 由工具事实统计还原出的折叠动作（无原始事件参数），只在“全部节点”展示。 */
+  synthetic?: boolean;
   /** 子 Agent 全量子树的摘要；在关键视图裁剪前计算，裁剪后仍保留真实总数。 */
   subagentSummary?: {
     actionCount: number;

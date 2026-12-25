@@ -274,6 +274,62 @@ describe('projectTrace', () => {
       toolCount: 9,
       toolNames: ['get-nacos-config', 'load_skill_through_path'],
     });
+    const synthetic = nacos?.children.filter((child) => child.synthetic) ?? [];
+    expect(synthetic).toHaveLength(9);
+    expect(synthetic.filter((child) => child.label === '工具调用 · get-nacos-config')).toHaveLength(8);
+    // 关键视图继续使用子 Agent 汇总行，不把逐条还原动作挤进关键路径。
+    const selection = selectKeyTrace(roots, 1);
+    expect(flattenTrace(selection.nodes).some((node) => node.synthetic)).toBe(false);
+  });
+
+  it('推理节点展示本轮决策摘要和下一步计划工具，而不是只有第几轮', () => {
+    const anchor = mockTraceEvents.find((event) => event.kind === 'reasoning')!;
+    const events: TraceEvent[] = [
+      {
+        ...mockTraceEvents[0],
+        id: 'intent-root',
+        seq: 1,
+        path: '1',
+        parentPath: null,
+      },
+      {
+        ...anchor,
+        id: 'intent-started',
+        seq: 2,
+        type: 'reasoning.started',
+        path: '1.1',
+        parentPath: '1',
+        kind: 'reasoning',
+        label: '第 3 轮推理 · e2_teroubleshooting_agent',
+        status: 'run',
+        durationMs: null,
+      },
+      {
+        ...anchor,
+        id: 'intent-completed',
+        seq: 3,
+        type: 'reasoning.completed',
+        path: '1.1',
+        parentPath: '1',
+        kind: 'reasoning',
+        label: '第 3 轮推理 · e2_teroubleshooting_agent',
+        status: 'ok',
+        durationMs: 1200,
+        payload: {
+          output: {
+            text: '',
+            thinking: 'The workwx v3 TSVs exist. Let me verify the summary and row counts...(+120)',
+            plannedTools: ['execute#call_00_'],
+          },
+        },
+      },
+    ];
+
+    const node = findTraceNode(projectTrace(events), '1.1');
+
+    expect(node?.summary).toBe('The workwx v3 TSVs exist. Let me verify the summary and row counts');
+    expect(node?.nextTools).toEqual(['execute']);
+    expect(node?.label).toContain('第 3 轮推理');
   });
 
   it('乱序到达的事件不影响树结构', () => {

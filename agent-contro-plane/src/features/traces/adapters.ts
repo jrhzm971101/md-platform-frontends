@@ -95,17 +95,92 @@ export function projectTrace(events: TraceEvent[], toolStats?: TraceToolStats): 
     for (const item of list) sortRecursive(item.children);
   };
   sortRecursive(roots);
+  const foldedStats = foldedToolsByAgent(ordered);
+  const liveToolStats = normalizeToolStats(toolStats);
+  attachReasoningSummaries(roots, reasoningOutputsByPath(ordered));
   attachSubagentSummaries(
     roots,
-    foldedToolsByAgent(ordered),
-    normalizeToolStats(toolStats),
+    foldedStats,
+    liveToolStats,
   );
-  return roots;
+  return expandFoldedTools(
+    roots,
+    liveToolStats.size > 0 ? liveToolStats : foldedStats,
+  );
 }
 
 interface FoldedAgentTools {
   count: number;
   toolNames: string[];
+  countsByTool: Record<string, number>;
+}
+
+function reasoningOutputsByPath(events: TraceEvent[]): Map<string, Record<string, unknown>> {
+  const result = new Map<string, Record<string, unknown>>();
+  for (const event of events) {
+    if (event.type !== 'reasoning.completed') continue;
+    const output = event.payload?.output;
+    if (output && typeof output === 'object' && !Array.isArray(output)) {
+      result.set(event.path, output as Record<string, unknown>);
+    }
+  }
+  return result;
+}
+
+function cleanSummaryText(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(/\.\.\.\(\+\d+\)\s*$/, '')
+    .replace(/^```[\w-]*\s*/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function clipSummary(text: string, maxLength = 160): string {
+  if (text.length <= maxLength) return text;
+  return `${text.slice(0, maxLength - 1).trimEnd()}…`;
+}
+
+function plannedToolNames(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const names = raw
+    .map((item) => String(item ?? '').split('#')[0]?.trim() ?? '')
+    .filter(Boolean);
+  return [...new Set(names)];
+}
+
+function reasoningSummary(output: Record<string, unknown> | undefined): {
+  summary?: string;
+  nextTools?: string[];
+} {
+  if (!output) return {};
+  const nextTools = plannedToolNames(output.plannedTools);
+  const text = cleanSummaryText(output.text);
+  const thinking = cleanSummaryText(output.thinking);
+  const excerpt = text || thinking;
+  if (excerpt) {
+    return {
+      summary: clipSummary(excerpt),
+      ...(nextTools.length ? { nextTools } : {}),
+    };
+  }
+  if (nextTools.length) {
+    return { summary: `准备调用 ${nextTools.join('、')}`, nextTools };
+  }
+  return {};
+}
+
+function attachReasoningSummaries(
+  nodes: TraceNode[],
+  outputs: Map<string, Record<string, unknown>>,
+): void {
+  for (const node of nodes) {
+    attachReasoningSummaries(node.children, outputs);
+    if (node.kind !== 'reasoning') continue;
+    const derived = reasoningSummary(outputs.get(node.path));
+    if (derived.summary) node.summary = derived.summary;
+    if (derived.nextTools) node.nextTools = derived.nextTools;
+  }
 }
 
 function normalizeToolStats(stats?: TraceToolStats): Map<string, FoldedAgentTools> {
@@ -115,13 +190,15 @@ function normalizeToolStats(stats?: TraceToolStats): Map<string, FoldedAgentTool
     if (!agentName || !tools || typeof tools !== 'object') continue;
     let count = 0;
     const toolNames: string[] = [];
+    const countsByTool: Record<string, number> = {};
     for (const [toolName, rawCount] of Object.entries(tools)) {
       const value = Number(rawCount);
       if (!toolName || !Number.isFinite(value) || value <= 0) continue;
       count += value;
       toolNames.push(toolName);
+      countsByTool[toolName] = value;
     }
-    if (count > 0) result.set(agentName, { count, toolNames });
+    if (count > 0) result.set(agentName, { count, toolNames, countsByTool });
   }
   return result;
 }
@@ -152,8 +229,10 @@ function foldedToolsByAgent(events: TraceEvent[]): Map<string, FoldedAgentTools>
       const agentName = key.slice(0, separator).trim();
       const toolName = key.slice(separator + 3).trim();
       if (!agentName || !toolName) continue;
-      const entry = result.get(agentName) ?? { count: 0, toolNames: [] };
+      const entry = result.get(agentName)
+        ?? { count: 0, toolNames: [], countsByTool: {} };
       entry.count += count;
+      entry.countsByTool[toolName] = (entry.countsByTool[toolName] ?? 0) + count;
       if (!entry.toolNames.includes(toolName)) entry.toolNames.push(toolName);
       result.set(agentName, entry);
     }
@@ -174,6 +253,7 @@ function foldedToolsForNode(
   }
   const labelAgent = node.label.match(/·\s*([A-Za-z][A-Za-z0-9_-]*)/);
   if (labelAgent) candidates.push(labelAgent[1]);
+  candidates.push(node.label.trim());
   for (const candidate of candidates) {
     const hit = foldedByAgent.get(candidate);
     if (hit) return hit;
@@ -220,6 +300,76 @@ function attachSubagentSummaries(
   }
 }
 
+function explicitToolStatName(node: TraceNode): string | null {
+  if (node.label.startsWith('常规工具调用汇总')) return null;
+  if (node.label.startsWith('Skill 资源读取')) return 'load_skill_through_path';
+  const match = node.label.match(/(?:工具调用|Skill 资源读取)\s*·\s*([^·]+)/);
+  return match?.[1]?.trim() || null;
+}
+
+/**
+ * “全部节点”视图把被 SUMMARY 折叠掉的动作逐条还原成可展开的节点：
+ * 工具事实表有真实调用次数，先用显式 ACTING 节点抵扣，剩余次数逐个生成轻量工具节点。
+ * 这些轻量节点只带工具名（原始参数当时没有落轨迹，无法伪造），关键视图会过滤掉它们，
+ * 继续用子 Agent 汇总行展示总数。
+ */
+function expandFoldedTools(
+  nodes: TraceNode[],
+  liveByAgent: Map<string, FoldedAgentTools>,
+): TraceNode[] {
+  const expanded: TraceNode[] = [];
+  for (const node of nodes) {
+    const children = expandFoldedTools(node.children, liveByAgent);
+    if (liveByAgent.size === 0) {
+      expanded.push({ ...node, children });
+      continue;
+    }
+    const visibleChildren = children.filter((child) =>
+      !(child.kind === 'acting' && child.label.startsWith('常规工具调用汇总')));
+    const stats = (node.kind === 'agent' || node.kind === 'subagent')
+      ? foldedToolsForNode(node, liveByAgent)
+      : undefined;
+    if (!stats) {
+      expanded.push({ ...node, children: visibleChildren });
+      continue;
+    }
+    const existing = new Map<string, number>();
+    for (const child of visibleChildren) {
+      if (child.kind !== 'tool' && child.kind !== 'acting') continue;
+      const toolName = explicitToolStatName(child);
+      if (toolName) existing.set(toolName, (existing.get(toolName) ?? 0) + 1);
+    }
+    const synthetic: TraceNode[] = [];
+    let index = 0;
+    for (const toolName of stats.toolNames) {
+      const total = stats.countsByTool[toolName] ?? 0;
+      const remaining = Math.max(0, total - (existing.get(toolName) ?? 0));
+      for (let i = 0; i < remaining; i += 1) {
+        index += 1;
+        synthetic.push({
+          path: `${node.path}.s${index}`,
+          depth: node.depth + 1,
+          kind: 'tool',
+          label: toolName === 'load_skill_through_path'
+            ? 'Skill 资源读取 · load_skill_through_path'
+            : `工具调用 · ${toolName}`,
+          source: '汇总还原',
+          status: 'ok',
+          durationMs: null,
+          tokens: null,
+          startedAt: node.startedAt,
+          open: false,
+          synthetic: true,
+          children: [],
+          eventIds: [],
+        });
+      }
+    }
+    expanded.push({ ...node, children: [...visibleChildren, ...synthetic] });
+  }
+  return expanded;
+}
+
 export function findTraceNode(nodes: TraceNode[], path: string): TraceNode | null {
   for (const node of nodes) {
     if (node.path === path) return node;
@@ -250,7 +400,7 @@ export interface KeyTraceSelection {
 }
 
 function keySubagentActionPaths(subagent: TraceNode, limit = 8): string[] {
-  const children = subagent.children;
+  const children = subagent.children.filter((node) => !node.synthetic);
   if (children.length <= limit) return children.map((node) => node.path);
 
   const picked = new Set<string>();
@@ -309,7 +459,7 @@ export function selectKeyTrace(nodes: TraceNode[], slowLimit = 8): KeyTraceSelec
     for (const path of keySubagentActionPaths(node)) keep.add(path);
   }
   const slowest = all
-    .filter((node) => node.depth > 0 && node.kind !== 'agent')
+    .filter((node) => node.depth > 0 && node.kind !== 'agent' && !node.synthetic)
     .sort((left, right) => (right.durationMs ?? 0) - (left.durationMs ?? 0))
     .slice(0, Math.max(0, slowLimit));
   for (const node of slowest) keep.add(node.path);

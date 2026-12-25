@@ -115,9 +115,18 @@ function subagentSummary(node: TraceNode): string {
       <template #default="{ row }">
         <div class="node">
           <StatusDot :tone="row.status" />
-          <span class="nm" :class="{ kind: row.kind !== 'agent' }">{{ row.label }}</span>
-          <span v-if="row.source" class="src">{{ row.source }}</span>
-          <span v-if="row.kind === 'subagent'" class="src src--summary">{{ subagentSummary(row) }}</span>
+          <template v-if="row.kind === 'reasoning' && row.summary">
+            <span class="src src--round">{{ row.label.split(' · ')[0] }}</span>
+            <span class="nm nm--intent" :title="row.summary">{{ row.summary }}</span>
+            <span v-if="row.nextTools?.length" class="src src--next">
+              → {{ row.nextTools.join('、') }}
+            </span>
+          </template>
+          <template v-else>
+            <span class="nm" :class="{ kind: row.kind !== 'agent' }">{{ row.label }}</span>
+            <span v-if="row.source" class="src">{{ row.source }}</span>
+            <span v-if="row.kind === 'subagent'" class="src src--summary">{{ subagentSummary(row) }}</span>
+          </template>
         </div>
       </template>
     </el-table-column>
@@ -160,6 +169,25 @@ function subagentSummary(node: TraceNode): string {
   font-weight: 400;
   color: var(--t2);
   font-size: 13px;
+}
+.nm--intent {
+  flex: 1 1 auto;
+  min-width: 100px;
+  font-weight: 450;
+  font-size: 13px;
+  color: var(--t1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.src.src--round {
+  flex: 0 0 auto;
+  color: var(--t3);
+}
+.src.src--next {
+  flex: 0 0 auto;
+  color: var(--pri);
+  background: color-mix(in srgb, var(--pri) 10%, transparent);
 }
 .src {
   font-family: var(--mono);

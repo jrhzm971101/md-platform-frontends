@@ -285,27 +285,11 @@ export interface KeyTraceSelection {
   hiddenCount: number;
 }
 
-function keySubagentActionPaths(subagent: TraceNode, limit = 8): string[] {
-  const children = subagent.children;
-  if (children.length <= limit) return children.map((node) => node.path);
-  const picked = new Set<string>();
-  const add = (node: TraceNode | undefined) => {
-    if (node && picked.size < limit) picked.add(node.path);
-  };
-  children
-    .filter((node) => node.key || node.kind === 'error' || node.kind === 'control'
-      || node.open || node.status === 'err' || node.status === 'wait')
-    .forEach(add);
-  add(children.find((node) => node.kind === 'reasoning'));
-  const slowest = [...children]
-    .filter((node) => !picked.has(node.path) && node.kind !== 'agent')
-    .sort((left, right) => (right.durationMs ?? 0) - (left.durationMs ?? 0));
-  for (const node of slowest) add(node);
-  return [...picked];
-}
-
-/** 关键节点只是展示过滤：不修改事件，也不改变主/子 Agent 的归属。 */
-export function selectKeyTrace(nodes: TraceNode[], slowLimit = 8): KeyTraceSelection {
+/**
+ * 关键节点只是展示过滤：后端标记的关键动作 + 结构性必显节点。
+ * 不在前端猜测动作重要性，也不修改事件和主/子 Agent 归属。
+ */
+export function selectKeyTrace(nodes: TraceNode[]): KeyTraceSelection {
   const all = flattenTrace(nodes);
   if (all.length === 0) {
     return { nodes: [], shownCount: 0, hiddenCount: 0 };
@@ -323,15 +307,6 @@ export function selectKeyTrace(nodes: TraceNode[], slowLimit = 8): KeyTraceSelec
       keep.add(node.path);
     }
   }
-  for (const node of all) {
-    if (node.kind !== 'subagent') continue;
-    for (const path of keySubagentActionPaths(node)) keep.add(path);
-  }
-  const slowest = all
-    .filter((node) => node.depth > 0 && node.kind !== 'agent')
-    .sort((left, right) => (right.durationMs ?? 0) - (left.durationMs ?? 0))
-    .slice(0, Math.max(0, slowLimit));
-  for (const node of slowest) keep.add(node.path);
   for (const path of [...keep]) {
     const segments = path.split('.');
     for (let i = 1; i < segments.length; i += 1) {

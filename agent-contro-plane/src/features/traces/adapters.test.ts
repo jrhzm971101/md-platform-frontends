@@ -129,7 +129,7 @@ describe('projectTrace', () => {
     expect(batch?.children.map((child) => child.path)).toEqual(['1.4.1', '1.4.2', '1.4.3']);
   });
 
-  it('子 Agent 节点按完整子树汇总推理与工具，关键视图保留其关键动作', () => {
+  it('子 Agent 节点按完整子树汇总推理与工具，关键视图只保留派发节点', () => {
     const anchor = mockTraceEvents.find((event) => event.kind === 'subagent')!;
     const events: TraceEvent[] = [
       {
@@ -226,9 +226,10 @@ describe('projectTrace', () => {
       toolNames: ['discoverMethods'],
     });
 
-    const selection = selectKeyTrace(roots, 1);
-    expect(findTraceNode(selection.nodes, '1.1.1')).not.toBeNull();
-    expect(findTraceNode(selection.nodes, '1.1.2')).not.toBeNull();
+    const selection = selectKeyTrace(roots);
+    expect(findTraceNode(selection.nodes, '1.1')).not.toBeNull();
+    expect(findTraceNode(selection.nodes, '1.1.1')).toBeNull();
+    expect(findTraceNode(selection.nodes, '1.1.2')).toBeNull();
   });
 
   it('历史 SUMMARY 汇总只标记为旧统计，不伪造不存在的工具动作', () => {
@@ -399,8 +400,9 @@ describe('projectTrace', () => {
     });
     expect(nacos?.children.map((child) => child.path)).toEqual(['1.1.1', '1.1.2']);
     expect(flattenTrace(roots).some((node) => node.source === '汇总还原')).toBe(false);
-    const selection = selectKeyTrace(roots, 1);
-    expect(findTraceNode(selection.nodes, '1.1.2')).not.toBeNull();
+    const selection = selectKeyTrace(roots);
+    expect(findTraceNode(selection.nodes, '1.1')).not.toBeNull();
+    expect(findTraceNode(selection.nodes, '1.1.2')).toBeNull();
   });
 
   it('推理节点不在 trace 上输出摘要，完整内容只在节点详情中可见', () => {
@@ -570,9 +572,9 @@ describe('projectTrace', () => {
 });
 
 describe('selectKeyTrace', () => {
-  it('关键视图保留错误/子 Agent/运行中/慢节点及其祖先，其余折叠计数', () => {
+  it('关键视图只保留结构性必显节点和后端标记的关键动作', () => {
     const roots = projectTrace(mockTraceEvents);
-    const selection = selectKeyTrace(roots, 1);
+    const selection = selectKeyTrace(roots);
 
     expect(findTraceNode(selection.nodes, '1')).not.toBeNull();
     expect(findTraceNode(selection.nodes, '1.4')).not.toBeNull();
@@ -580,6 +582,61 @@ describe('selectKeyTrace', () => {
     expect(selection.shownCount + selection.hiddenCount)
       .toBe(flattenTrace(roots).length);
     expect(selection.hiddenCount).toBeGreaterThan(0);
+  });
+
+  it('普通模型步骤和只读工具只在全部节点展示', () => {
+    const tool = mockTraceEvents.find((event) => event.kind === 'tool')!;
+    const events: TraceEvent[] = [
+      { ...mockTraceEvents[0], id: 'key-root', seq: 1, path: '1', parentPath: null },
+      {
+        ...tool,
+        id: 'key-reasoning',
+        seq: 2,
+        type: 'reasoning.started',
+        path: '1.1',
+        parentPath: '1',
+        kind: 'reasoning',
+        label: '模型步骤 #1',
+        status: 'ok',
+        context: { key: false },
+        payload: undefined,
+      },
+      {
+        ...tool,
+        id: 'key-read',
+        seq: 3,
+        type: 'tool.started',
+        path: '1.2',
+        parentPath: '1',
+        kind: 'tool',
+        label: '工具调用 · read_file',
+        source: 'read_file',
+        status: 'ok',
+        context: { key: false },
+        payload: undefined,
+      },
+      {
+        ...tool,
+        id: 'key-execute',
+        seq: 4,
+        type: 'tool.started',
+        path: '1.3',
+        parentPath: '1',
+        kind: 'tool',
+        label: '工具调用 · execute',
+        source: 'execute',
+        context: { key: true, actionSummary: '执行命令：mvn test' },
+        payload: undefined,
+      },
+    ];
+    const roots = projectTrace(events);
+    const selection = selectKeyTrace(roots);
+
+    expect(findTraceNode(selection.nodes, '1.1')).toBeNull();
+    expect(findTraceNode(selection.nodes, '1.2')).toBeNull();
+    expect(findTraceNode(selection.nodes, '1.3')).not.toBeNull();
+    expect(findTraceNode(roots, '1.1')).not.toBeNull();
+    expect(findTraceNode(roots, '1.2')).not.toBeNull();
   });
 });
 

@@ -177,6 +177,17 @@ export interface StateMessage {
   messageId?: string;
   /** 平台稳定 Turn；旧消息没有。 */
   turnId?: string;
+  /** 用户消息携带的图片/文档；历史读 TOS 预签名 URL，旧状态可能直接返回 data URL。 */
+  attachments?: Array<{
+    id: string;
+    type: 'IMAGE' | 'DOCUMENT';
+    name: string;
+    mimeType: string;
+    sizeBytes: number;
+    url?: string | null;
+    expiresAtMs?: number | null;
+    available?: boolean;
+  }>;
 }
 
 /**

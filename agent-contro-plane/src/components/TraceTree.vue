@@ -28,6 +28,9 @@ function autoExpandPaths(list: TraceNode[]): string[] {
   const paths = new Set<string>();
   if (props.autoExpand !== false && list[0]) paths.add(list[0].path);
   for (const node of flattenTrace(list)) {
+    if (props.autoExpand !== false && node.kind === 'subagent' && node.children.length > 0) {
+      paths.add(node.path);
+    }
     if (node.kind !== 'error'
         && node.kind !== 'subagent'
         && node.status !== 'err'
@@ -86,6 +89,14 @@ function barWidth(node: TraceNode): string {
 function rowClass({ row }: { row: TraceNode }): string {
   return row.path === props.selectedPath ? 'trace-row-sel' : '';
 }
+
+function subagentSummary(node: TraceNode): string {
+  const summary = node.subagentSummary;
+  if (!summary) return '';
+  const preview = summary.toolNames.slice(0, 3).join('、');
+  return `${summary.actionCount} 个动作 · ${summary.reasoningCount} 次推理 · ${summary.toolCount} 次工具`
+    + (preview ? `（${preview}${summary.toolNames.length > 3 ? '…' : ''}）` : '');
+}
 </script>
 
 <template>
@@ -106,6 +117,7 @@ function rowClass({ row }: { row: TraceNode }): string {
           <StatusDot :tone="row.status" />
           <span class="nm" :class="{ kind: row.kind !== 'agent' }">{{ row.label }}</span>
           <span v-if="row.source" class="src">{{ row.source }}</span>
+          <span v-if="row.kind === 'subagent'" class="src src--summary">{{ subagentSummary(row) }}</span>
         </div>
       </template>
     </el-table-column>
@@ -161,6 +173,10 @@ function rowClass({ row }: { row: TraceNode }): string {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.src--summary {
+  color: var(--t2);
+  background: color-mix(in srgb, var(--pri) 8%, transparent);
 }
 .bar {
   height: 6px;

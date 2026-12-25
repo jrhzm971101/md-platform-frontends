@@ -156,6 +156,9 @@ export function toChatTurns(
         activity: '',
         runId: '',
         ...(message.turnId ? { turnId: message.turnId } : {}),
+        ...(message.attachments?.length
+          ? { attachments: message.attachments.map((attachment) => ({ ...attachment })) }
+          : {}),
         status: 'done',
         error: '',
       });

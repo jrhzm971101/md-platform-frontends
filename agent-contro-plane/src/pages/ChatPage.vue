@@ -237,7 +237,9 @@ function removeAttachment(id: string): void {
 }
 
 function attachmentHref(attachment: ChatAttachment): string {
-  return `data:${attachment.mimeType};base64,${attachment.data}`;
+  if (attachment.url) return attachment.url;
+  if (attachment.data) return `data:${attachment.mimeType};base64,${attachment.data}`;
+  return '';
 }
 
 async function saveArtifact(artifact: ChatArtifact): Promise<void> {
@@ -1297,17 +1299,23 @@ function scrollTurnIntoView(turnId: string): void {
                     <a
                       v-if="attachment.type === 'IMAGE'"
                       class="bub__image"
-                      :href="attachmentHref(attachment)"
+                      :class="{ 'bub__attachment--missing': !attachmentHref(attachment) }"
+                      :href="attachmentHref(attachment) || undefined"
                       target="_blank"
                       rel="noopener"
                     >
-                      <img :src="attachmentHref(attachment)" :alt="attachment.name" />
+                      <img
+                        v-if="attachmentHref(attachment)"
+                        :src="attachmentHref(attachment)"
+                        :alt="attachment.name"
+                      />
                       <span>{{ attachment.name }}</span>
                     </a>
                     <a
                       v-else
                       class="bub__document"
-                      :href="attachmentHref(attachment)"
+                      :class="{ 'bub__attachment--missing': !attachmentHref(attachment) }"
+                      :href="attachmentHref(attachment) || undefined"
                       :download="attachment.name"
                     >
                       <span class="bub__document-badge">DOC</span>
@@ -2217,6 +2225,10 @@ function scrollTurnIntoView(turnId: string): void {
   background: var(--panel-sunken);
   color: var(--t3);
   font: 9px/1 var(--mono);
+}
+.bub__attachment--missing {
+  cursor: default;
+  opacity: 0.62;
 }
 .artifact-list {
   display: grid;

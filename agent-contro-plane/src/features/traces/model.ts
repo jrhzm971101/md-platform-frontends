@@ -66,6 +66,13 @@ export interface TraceNode {
   startedAt: string;
   /** 仍在进行中：只有 started 没有 completed。 */
   open: boolean;
+  /** 子 Agent 全量子树的摘要；在关键视图裁剪前计算，裁剪后仍保留真实总数。 */
+  subagentSummary?: {
+    actionCount: number;
+    reasoningCount: number;
+    toolCount: number;
+    toolNames: string[];
+  };
   children: TraceNode[];
   eventIds: string[];
 }

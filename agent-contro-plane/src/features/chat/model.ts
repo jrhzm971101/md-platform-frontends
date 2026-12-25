@@ -60,7 +60,14 @@ export interface ChatAttachment {
   name: string;
   mimeType: string;
   sizeBytes: number;
-  data: string;
+  /** 当前页面刚发送的附件使用 Base64；历史回放通常没有它。 */
+  data?: string;
+  /** 历史附件由服务端临时签发的对象存储 URL。 */
+  url?: string | null;
+  /** 历史附件读取链接过期时间；实时附件为空。 */
+  expiresAtMs?: number | null;
+  /** 元数据仍存在但对象正文不可读时为 false。 */
+  available?: boolean;
 }
 
 /** Assistant 已生成并保存到平台的文件。与用户上传的 ChatAttachment 是两套模型。 */

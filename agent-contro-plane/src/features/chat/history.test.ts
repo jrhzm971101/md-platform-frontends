@@ -187,6 +187,34 @@ describe('会话消息 → 对话轮次', () => {
     expect(turns[2].text).toBe('查到了');
   });
 
+  it('用户消息的图片/文档附件在历史上仍挂回原消息', () => {
+    const turns = toChatTurns([
+      msg({
+        role: 'USER',
+        text: '看一下方案',
+        attachments: [{
+          id: 'doc-1',
+          type: 'DOCUMENT',
+          name: '跑批自动化二阶段设计方案.md',
+          mimeType: 'text/markdown',
+          sizeBytes: 1280,
+          url: 'https://tos.example/signed',
+          available: true,
+        }],
+      }),
+    ]);
+
+    expect(turns[0].attachments).toEqual([{
+      id: 'doc-1',
+      type: 'DOCUMENT',
+      name: '跑批自动化二阶段设计方案.md',
+      mimeType: 'text/markdown',
+      sizeBytes: 1280,
+      url: 'https://tos.example/signed',
+      available: true,
+    }]);
+  });
+
   it('轮次 id 唯一、状态是已完成、不带 runId', () => {
     const turns = toChatTurns([
       msg({ role: 'USER', text: '一' }),

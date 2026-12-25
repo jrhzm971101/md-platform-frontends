@@ -24,6 +24,108 @@ describe('projectTrace', () => {
     expect(batch?.children.map((child) => child.path)).toEqual(['1.4.1', '1.4.2', '1.4.3']);
   });
 
+  it('子 Agent 节点按完整子树汇总推理与工具，关键视图保留其关键动作', () => {
+    const anchor = mockTraceEvents.find((event) => event.kind === 'subagent')!;
+    const events: TraceEvent[] = [
+      {
+        ...mockTraceEvents[0],
+        id: 'sub-root',
+        seq: 1,
+        path: '1',
+        parentPath: null,
+      },
+      {
+        ...anchor,
+        id: 'sub-node-started',
+        seq: 2,
+        type: 'subagent.dispatched',
+        path: '1.1',
+        parentPath: '1',
+        kind: 'subagent',
+        label: 'sub · api_fox_harness_agent',
+        status: 'run',
+        durationMs: null,
+      },
+      {
+        ...anchor,
+        id: 'sub-node-completed',
+        seq: 3,
+        type: 'subagent.completed',
+        path: '1.1',
+        parentPath: '1',
+        kind: 'subagent',
+        label: 'sub · api_fox_harness_agent',
+        status: 'ok',
+        durationMs: 900,
+      },
+      {
+        ...anchor,
+        id: 'sub-reasoning-started',
+        seq: 4,
+        type: 'reasoning.started',
+        path: '1.1.1',
+        parentPath: '1.1',
+        kind: 'reasoning',
+        label: 'reasoning #1',
+        source: 'deepseek-v4-flash',
+        status: 'run',
+        durationMs: null,
+      },
+      {
+        ...anchor,
+        id: 'sub-reasoning-completed',
+        seq: 5,
+        type: 'reasoning.completed',
+        path: '1.1.1',
+        parentPath: '1.1',
+        kind: 'reasoning',
+        label: 'reasoning #1',
+        source: 'deepseek-v4-flash',
+        status: 'ok',
+        durationMs: 400,
+      },
+      {
+        ...anchor,
+        id: 'sub-tool-started',
+        seq: 6,
+        type: 'tool.started',
+        path: '1.1.2',
+        parentPath: '1.1',
+        kind: 'tool',
+        label: '工具调用 · discoverMethods',
+        source: '工具',
+        status: 'run',
+        durationMs: null,
+      },
+      {
+        ...anchor,
+        id: 'sub-tool-completed',
+        seq: 7,
+        type: 'tool.completed',
+        path: '1.1.2',
+        parentPath: '1.1',
+        kind: 'tool',
+        label: '工具调用 · discoverMethods',
+        source: '工具',
+        status: 'ok',
+        durationMs: 180,
+      },
+    ];
+
+    const roots = projectTrace(events);
+    const subagent = findTraceNode(roots, '1.1');
+    expect(subagent?.subagentSummary).toEqual({
+      actionCount: 2,
+      reasoningCount: 1,
+      toolCount: 1,
+      toolNames: ['discoverMethods'],
+    });
+
+    const selection = selectKeyTrace(roots, 1);
+    expect(findTraceNode(selection.nodes, '1.1.1')).not.toBeNull();
+    expect(findTraceNode(selection.nodes, '1.1.2')).not.toBeNull();
+  });
+
   it('乱序到达的事件不影响树结构', () => {
     const shuffled = [...mockTraceEvents].sort((a, b) => b.seq - a.seq);
     const roots = projectTrace(shuffled);

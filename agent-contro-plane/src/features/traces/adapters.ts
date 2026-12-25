@@ -93,8 +93,27 @@ export function projectTrace(events: TraceEvent[]): TraceNode[] {
     for (const item of list) sortRecursive(item.children);
   };
   sortRecursive(roots);
-
+  attachSubagentSummaries(roots);
   return roots;
+}
+
+function attachSubagentSummaries(nodes: TraceNode[]): void {
+  for (const node of nodes) {
+    attachSubagentSummaries(node.children);
+    if (node.kind !== 'subagent' || node.children.length === 0) continue;
+    const descendants = flattenTrace(node.children);
+    const tools = descendants.filter((item) => item.kind === 'tool' || item.kind === 'acting');
+    const toolNames = new Set(tools.map((item) => {
+      const match = item.label.match(/(?:工具调用|Skill 资源读取)\s*·\s*([^·]+)/);
+      return (match?.[1] ?? item.label).trim();
+    }));
+    node.subagentSummary = {
+      actionCount: descendants.length,
+      reasoningCount: descendants.filter((item) => item.kind === 'reasoning').length,
+      toolCount: tools.length,
+      toolNames: [...toolNames],
+    };
+  }
 }
 
 export function findTraceNode(nodes: TraceNode[], path: string): TraceNode | null {
@@ -126,11 +145,44 @@ export interface KeyTraceSelection {
   hiddenCount: number;
 }
 
+function keySubagentActionPaths(subagent: TraceNode, limit = 8): string[] {
+  const children = subagent.children;
+  if (children.length <= limit) return children.map((node) => node.path);
+
+  const picked = new Set<string>();
+  const add = (node: TraceNode | undefined) => {
+    if (node && picked.size < limit) picked.add(node.path);
+  };
+
+  children
+    .filter((node) => node.kind === 'error' || node.open || node.status === 'err' || node.status === 'wait')
+    .forEach(add);
+  add(children.find((node) => node.kind === 'reasoning'));
+
+  const seenTools = new Set<string>();
+  for (const node of children) {
+    if (node.kind !== 'tool' && node.kind !== 'acting') continue;
+    const match = node.label.match(/(?:工具调用|Skill 资源读取)\s*·\s*([^·]+)/);
+    const tool = (match?.[1] ?? node.label).trim();
+    if (seenTools.has(tool)) continue;
+    seenTools.add(tool);
+    add(node);
+  }
+
+  const slowest = [...children]
+    .filter((node) => !picked.has(node.path) && node.kind !== 'agent')
+    .sort((left, right) => (right.durationMs ?? 0) - (left.durationMs ?? 0));
+  for (const node of slowest) add(node);
+  return [...picked];
+}
+
 /**
  * 长链路默认展示的关键节点视图。
  *
- * <p>保留根、失败/取消/运行中节点、子 Agent 和耗时最高的少量节点，并补齐它们的祖先，
- * 让树结构完整。其余节点不删除，只折叠为 hiddenCount；用户切到“全部节点”即可恢复。
+ * <p>保留根、失败/取消/运行中节点、子 Agent、子 Agent 的首层关键动作（首个推理、
+ * 不同工具和异常/慢节点）以及全局耗时最高的少量节点，并补齐祖先。
+ * 这样默认展开子 Agent 时立刻能看到“推理了什么、调用了哪些工具”，而不是只看到一个空壳。
+ * 其余节点不删除，只折叠为 hiddenCount；用户切到“全部节点”即可恢复。
  */
 export function selectKeyTrace(nodes: TraceNode[], slowLimit = 8): KeyTraceSelection {
   const all = flattenTrace(nodes);
@@ -147,6 +199,10 @@ export function selectKeyTrace(nodes: TraceNode[], slowLimit = 8): KeyTraceSelec
         || node.open) {
       keep.add(node.path);
     }
+  }
+  for (const node of all) {
+    if (node.kind !== 'subagent') continue;
+    for (const path of keySubagentActionPaths(node)) keep.add(path);
   }
   const slowest = all
     .filter((node) => node.depth > 0 && node.kind !== 'agent')

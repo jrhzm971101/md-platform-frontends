@@ -510,6 +510,9 @@ const METRIC_LABELS: Record<string, string> = {
   contextMessagesDropped: '丢弃消息数',
   contextTruncated: '是否截断上下文',
   contextOverflowRetried: '是否触发溢出重试',
+  contextCountingMethod: 'Token 计数方式',
+  contextExact: 'Token 是否为精确值',
+  contextTransforms: '上下文处理动作',
   contextGuardError: '上下文保护异常',
 };
 
@@ -518,12 +521,14 @@ const CONTEXT_METRIC_KEYS = new Set([
   'contextTokensBefore', 'contextTokensAfter', 'contextMemoryFlushMode',
   'contextMemoryFlushIntervalMs', 'contextToolResultsPruned',
   'contextMessagesDropped', 'contextTruncated', 'contextOverflowRetried',
+  'contextCountingMethod', 'contextExact', 'contextTransforms',
   'contextGuardError',
 ]);
 
 const ENUM_LABELS: Record<string, string> = {
   estimate: 'Token 估算',
   react_guard: 'REACT 上下文保护',
+  harness_compaction: 'HARNESS 框架压缩',
   DEFAULT: '默认',
   CUSTOM: '自定义',
   OFF: '关闭',
@@ -604,6 +609,9 @@ const METRIC_NOTES: Record<string, string> = {
   contextMessagesDropped: '因上下文预算被删除的历史消息数量',
   contextTruncated: '单条超长内容是否被截断',
   contextOverflowRetried: '模型报告溢出后是否执行紧急裁剪重试',
+  contextCountingMethod: 'HARNESS 生成 context manifest 时采用的 Token 计数方式',
+  contextExact: 'Token 数是精确计算还是估算值',
+  contextTransforms: 'HARNESS 在生成最终模型请求前应用过的上下文变换',
 };
 
 export function projectRunMeta(

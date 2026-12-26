@@ -686,6 +686,35 @@ describe('describeTraceNode', () => {
     expect(byLabel.has('contextSource')).toBe(false);
   });
 
+  it('把 HARNESS 上下文压缩指标转换成中文分组字段', () => {
+    const roots = projectTrace(mockTraceEvents);
+    const node = findTraceNode(roots, '1.4.1')!;
+    const event: TraceEvent = {
+      ...mockTraceEvents.find((item) => item.path === '1.4.1')!,
+      id: 'harness-compaction-detail',
+      seq: 9_001,
+      type: 'reasoning.completed',
+      payload: {
+        metrics: {
+          contextSource: 'harness_compaction',
+          contextBudgetTokens: 32_000,
+          contextTokensAfter: 12_400,
+          contextCountingMethod: 'heuristic',
+          contextExact: false,
+          contextTransforms: 'history_compaction',
+        },
+      },
+    };
+    const detail = describeTraceNode(node, [...mockTraceEvents, event], traceSpanMs(roots));
+    const byLabel = new Map(detail.fields.map((field) => [field.label, field]));
+
+    expect(byLabel.get('上下文统计来源')?.value).toBe('HARNESS 框架压缩');
+    expect(byLabel.get('上下文预算 Token')?.value).toBe('32,000');
+    expect(byLabel.get('处理后上下文 Token')?.value).toBe('12,400');
+    expect(byLabel.get('Token 是否为精确值')?.value).toBe('否');
+    expect(byLabel.get('上下文处理动作')?.value).toBe('history_compaction');
+  });
+
   it('Skill 资源读取与工具组激活分别展示', () => {
     const base = mockTraceEvents.find((event) => event.type === 'tool.started')!;
     const started: TraceEvent = {

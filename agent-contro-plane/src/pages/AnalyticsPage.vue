@@ -476,10 +476,20 @@ function resetAudit(): void {
       <section class="audit-filters">
         <el-input v-model="auditActor" clearable placeholder="操作人" style="width: 160px" @keyup.enter="auditPage = 1" />
         <el-select v-model="auditResource" clearable placeholder="资源类型" style="width: 160px">
-          <el-option v-for="item in ['AGENT','MODEL','PROMPT','SKILL','MCP','WORKFLOW','SCHEDULE','MODEL_QUOTA']" :key="item" :label="item" :value="item" />
+          <el-option
+            v-for="item in ['AGENT','MODEL','PROMPT','SKILL','MCP','TOOL_APPROVAL','PERMISSION_RULE','DATA_ROLE','SESSION','WORKFLOW','SCHEDULE','CHANNEL','WORKSPACE','ENVIRONMENT','EVALUATION','STATE_STORE','MODEL_QUOTA']"
+            :key="item"
+            :label="item"
+            :value="item"
+          />
         </el-select>
         <el-select v-model="auditAction" clearable placeholder="操作" style="width: 150px">
-          <el-option v-for="item in ['CREATE','UPDATE','DELETE','PUBLISH','ROLLBACK','RELOAD','DECIDE','UPDATE_QUOTA']" :key="item" :label="item" :value="item" />
+          <el-option
+            v-for="item in ['CREATE','UPDATE','DELETE','ARCHIVE','UNARCHIVE','CANCEL','PUBLISH','ROLLBACK','RELOAD','DECIDE','READ','UPDATE_QUOTA']"
+            :key="item"
+            :label="item"
+            :value="item"
+          />
         </el-select>
         <el-select v-model="auditStatus" clearable placeholder="结果" style="width: 120px">
           <el-option label="成功" value="SUCCESS" />
@@ -491,6 +501,16 @@ function resetAudit(): void {
 
       <TableCard title="审计记录" :count="auditData?.total ?? 0">
         <el-table v-loading="auditLoading" :data="auditRows">
+          <el-table-column type="expand" width="42">
+            <template #default="{ row }">
+              <dl class="audit-detail">
+                <div><dt>Request ID</dt><dd class="mono">{{ row.requestId || '—' }}</dd></div>
+                <div><dt>Trace ID</dt><dd class="mono">{{ row.traceId || '—' }}</dd></div>
+                <div><dt>来源 IP</dt><dd class="mono">{{ row.clientIp || '—' }}</dd></div>
+                <div><dt>错误详情</dt><dd>{{ row.detail || '—' }}</dd></div>
+              </dl>
+            </template>
+          </el-table-column>
           <el-table-column label="时间" width="150">
             <template #default="{ row }">{{ formatDateTime(new Date(row.occurredAtMs).toISOString()) }}</template>
           </el-table-column>
@@ -578,6 +598,28 @@ function resetAudit(): void {
   align-items: center;
   gap: 10px;
   margin-bottom: 16px;
+}
+
+.audit-detail {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 24px;
+  margin: 0;
+  padding: 10px 18px;
+}
+.audit-detail div {
+  min-width: 0;
+}
+.audit-detail dt {
+  margin-bottom: 3px;
+  color: var(--t3);
+  font-size: 11px;
+}
+.audit-detail dd {
+  margin: 0;
+  color: var(--t1);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
 
 .metrics {

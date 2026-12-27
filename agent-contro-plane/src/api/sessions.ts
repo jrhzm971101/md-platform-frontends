@@ -128,6 +128,7 @@ export interface SessionQuery {
    * 的会话都可见（运行中快照尚未落盘）。会话记录页不传，保留取消和失败的执行记录。
    */
   hasSnapshot?: boolean | null;
+  includeArchived?: boolean;
   limit?: number;
   offset?: number;
 }
@@ -145,6 +146,55 @@ export async function renameSession(
   return apiJson<{ title: string }>('/api/sessions/title', {
     method: 'PUT',
     body: JSON.stringify({ userId, sessionId, title }),
+  });
+}
+
+/** 归档：只从会话列表隐藏，保留 run、Trace、消息与状态记忆。 */
+export async function archiveSession(
+  userId: string | null,
+  sessionId: string,
+): Promise<{ userId: string | null; sessionId: string; archived: boolean; archivedAtMs: number }> {
+  return apiJson<{ userId: string | null; sessionId: string; archived: boolean; archivedAtMs: number }>(
+    buildUrl('/api/sessions/archive', { userId, sessionId }), {
+    method: 'POST',
+    });
+}
+
+export async function unarchiveSession(
+  userId: string | null,
+  sessionId: string,
+): Promise<{ userId: string | null; sessionId: string; archived: boolean }> {
+  return apiJson<{ userId: string | null; sessionId: string; archived: boolean }>(
+    buildUrl('/api/sessions/unarchive', { userId, sessionId }), {
+    method: 'POST',
+    });
+}
+
+/** 硬删除会话及全部派生数据；调用方必须先二次确认。 */
+export async function deleteSession(
+  userId: string | null,
+  sessionId: string,
+): Promise<{
+  userId: string | null;
+  sessionId: string;
+  deleted: boolean;
+  runs: number;
+  events: number;
+  archiveMessages: number;
+  stateRows: number;
+  artifacts: number;
+}> {
+  return apiJson<{
+    userId: string | null;
+    sessionId: string;
+    deleted: boolean;
+    runs: number;
+    events: number;
+    archiveMessages: number;
+    stateRows: number;
+    artifacts: number;
+  }>(buildUrl('/api/sessions', { userId, sessionId }), {
+    method: 'DELETE',
   });
 }
 

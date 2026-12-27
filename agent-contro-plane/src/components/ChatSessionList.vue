@@ -23,7 +23,13 @@
  */
 import { computed, ref, watch } from 'vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
-import { fetchSessions, renameSession, type SessionRow } from '@/api/sessions';
+import {
+  archiveSession,
+  deleteSession,
+  fetchSessions,
+  renameSession,
+  type SessionRow,
+} from '@/api/sessions';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { queryKeys } from '@/lib/queryKeys';
 import { ellipsizeMiddle, formatRelative } from '@/lib/format';
@@ -44,7 +50,11 @@ const props = defineProps<{
   activeRunning?: boolean;
 }>();
 
-const emit = defineEmits<{ select: [userId: string, sessionId: string] }>();
+const emit = defineEmits<{
+  select: [userId: string, sessionId: string];
+  archived: [userId: string, sessionId: string];
+  deleted: [userId: string, sessionId: string];
+}>();
 
 /*
  * 一次拉多少条。
@@ -151,8 +161,8 @@ function titleOf(row: SessionRow): string {
 const menu = ref<{ x: number; y: number; row: SessionRow } | null>(null);
 
 function openMenu(event: MouseEvent, row: SessionRow): void {
-  const width = 132;
-  const height = 44;
+  const width = 168;
+  const height = 132;
   menu.value = {
     x: Math.max(8, Math.min(event.clientX, window.innerWidth - width - 8)),
     y: Math.max(8, Math.min(event.clientY, window.innerHeight - height - 8)),
@@ -200,6 +210,73 @@ async function rename(row: SessionRow): Promise<void> {
     });
     await refetch();
     ElMessage.success('会话已重命名');
+  } catch (cause) {
+    ElMessage.error(userFacingErrorMessage(cause));
+  }
+}
+
+async function archive(row: SessionRow): Promise<void> {
+  closeMenu();
+  try {
+    await ElMessageBox.confirm(
+      '归档后不再出现在最近会话中，但聊天记录、执行链路和记忆仍然保留。',
+      '归档会话',
+      { confirmButtonText: '归档', cancelButtonText: '取消', type: 'info' },
+    );
+  } catch {
+    return;
+  }
+  try {
+    await archiveSession(row.userId, row.sessionId);
+    queryClient.setQueriesData({ queryKey: queryKeys.sessionsList }, (old: unknown) => {
+      if (!old || typeof old !== 'object' || !('items' in old)) return old;
+      const page = old as { items: SessionRow[] };
+      return {
+        ...page,
+        items: page.items.filter((item) =>
+          item.sessionId !== row.sessionId
+          || (item.userId ?? null) !== (row.userId ?? null)),
+      };
+    });
+    await refetch();
+    if (isActive(row)) emit('archived', row.userId ?? '', row.sessionId);
+    ElMessage.success('会话已归档');
+  } catch (cause) {
+    ElMessage.error(userFacingErrorMessage(cause));
+  }
+}
+
+async function remove(row: SessionRow): Promise<void> {
+  closeMenu();
+  try {
+    await ElMessageBox.confirm(
+      '删除后不可恢复，将同时清除该会话的对话、执行链路、记忆状态和产物。',
+      '删除会话',
+      {
+        confirmButtonText: '永久删除',
+        cancelButtonText: '取消',
+        type: 'warning',
+        confirmButtonClass: 'el-button--danger',
+      },
+    );
+  } catch {
+    return;
+  }
+  try {
+    await deleteSession(row.userId, row.sessionId);
+    queryClient.setQueriesData({ queryKey: queryKeys.sessionsList }, (old: unknown) => {
+      if (!old || typeof old !== 'object' || !('items' in old)) return old;
+      const page = old as { items: SessionRow[] };
+      return {
+        ...page,
+        items: page.items.filter((item) =>
+          item.sessionId !== row.sessionId
+          || (item.userId ?? null) !== (row.userId ?? null)),
+      };
+    });
+    await refetch();
+    if (isActive(row)) emit('deleted', row.userId ?? '', row.sessionId);
+    ElMessage.success('会话已删除');
   } catch (cause) {
     ElMessage.error(userFacingErrorMessage(cause));
   }
@@ -323,6 +400,23 @@ watch([() => props.activeUserId, () => props.activeSessionId, rows], () => {
         @pointerdown.stop
       >
         <button type="button" role="menuitem" @click="rename(menu.row)">重命名</button>
+        <button
+          type="button"
+          role="menuitem"
+          :disabled="isActive(menu.row) && activeRunning"
+          @click="archive(menu.row)"
+        >
+          归档会话
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          class="danger"
+          :disabled="isActive(menu.row) && activeRunning"
+          @click="remove(menu.row)"
+        >
+          删除会话
+        </button>
       </div>
     </template>
   </Teleport>
@@ -508,6 +602,17 @@ watch([() => props.activeUserId, () => props.activeSessionId, rows], () => {
 }
 .sc-menu button:hover {
   background: var(--panel-soft);
+}
+.sc-menu button:disabled {
+  color: var(--t3);
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.sc-menu button.danger {
+  color: var(--red);
+}
+.sc-menu button.danger:hover {
+  background: var(--red-soft, #fff1f0);
 }
 
 /*

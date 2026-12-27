@@ -498,6 +498,12 @@ function newConversation(): void {
   stickToBottom.value = true;
 }
 
+function onSessionRemoved(targetUserId: string, targetSessionId: string): void {
+  if (userId.value === targetUserId && sessionId.value === targetSessionId) {
+    newConversation();
+  }
+}
+
 /**
  * 打开一条历史会话。
  *
@@ -737,6 +743,8 @@ function scrollTurnIntoView(turnId: string): void {
         :active-session-id="sessionId"
         :active-running="sessionRunning"
         @select="openHistoricalSession"
+        @archived="onSessionRemoved"
+        @deleted="onSessionRemoved"
       />
 
       <div class="pane">

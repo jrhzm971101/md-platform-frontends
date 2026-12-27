@@ -31,7 +31,7 @@ function workbookBuffer(): ArrayBuffer {
         veto: true,
         config: { tools: ['get-mq-resource-list', 'get-mq-resource-detail'] },
       }]),
-      '演示、只读', '是',
+      '回归、只读', '是',
     ],
     [
       'rag-1', 'RAG 示例', 'RAG_MODEL', 'query', '有哪些资料？',
@@ -44,12 +44,12 @@ function workbookBuffer(): ArrayBuffer {
         veto: false,
         config: { required: false },
       }]),
-      '演示', '否',
+      '回归', '否',
     ],
   ]), '评测数据');
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
     ['suiteKey', '名称', '说明', 'caseKeys', '启用'],
-    ['demo-suite', '演示集', '两个案例', 'prompt-1|rag-1', '是'],
+    ['regression-suite', '回归集', '两个案例', 'prompt-1|rag-1', '是'],
   ]), '评测集');
   const data = XLSX.write(workbook, { type: 'array', bookType: 'xlsx' });
   return data instanceof ArrayBuffer ? data : new Uint8Array(data).buffer;
@@ -92,15 +92,15 @@ describe('Excel 评测包解析', () => {
     });
     expect(bundle.cases[1]!.checks![0].config).toEqual({ required: false });
     expect(bundle.suites).toEqual([{
-      suiteKey: 'demo-suite',
-      name: '演示集',
+      suiteKey: 'regression-suite',
+      name: '回归集',
       description: '两个案例',
       caseKeys: ['prompt-1', 'rag-1'],
       enabled: true,
     }]);
   });
 
-  it('可以完整解析随前端发布的演示模板', async () => {
+  it('可以完整解析随前端发布的回归模板', async () => {
     const bytes = fs.readFileSync(
       path.resolve(process.cwd(), 'public/templates/evaluation-import-template.xlsx'),
     );
@@ -115,7 +115,7 @@ describe('Excel 评测包解析', () => {
       ragAgentId: 'rag_agent',
       modelRef: 'ds-flash',
     });
-    const allTools = bundle.suites.find((item) => item.suiteKey === 'demo-all-tools-coverage');
+    const allTools = bundle.suites.find((item) => item.suiteKey === 'all-tools-coverage');
     expect(allTools?.caseKeys).toHaveLength(82);
   });
 });

@@ -6,7 +6,7 @@ import {
 
 const raw: EvaluationBundleFile = {
   version: 1,
-  title: '演示包',
+  title: '回归包',
   bindings: {
     agentId: 'rabbitmq_agent',
     modelRef: 'ds-flash',
@@ -23,8 +23,8 @@ const raw: EvaluationBundleFile = {
     enabled: true,
   }],
   suites: [{
-    suiteKey: 'demo-prompt',
-    name: 'Prompt 演示集',
+    suiteKey: 'prompt-regression',
+    name: 'Prompt 回归集',
     caseKeys: ['p1'],
     enabled: true,
   }],

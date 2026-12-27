@@ -6,7 +6,7 @@ import * as XLSX from '@e965/xlsx';
 const PROJECT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SOURCE = process.env.EVALUATION_BUNDLE_JSON ?? path.resolve(
   PROJECT_DIR,
-  '../../md-admin-platform/docs/agent/evaluation-interview-demo-bundle.json',
+  '../../md-admin-platform/docs/agent/evaluation-regression-bundle.json',
 );
 const OUTPUT = path.resolve(
   PROJECT_DIR,

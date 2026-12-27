@@ -4677,6 +4677,11 @@ describe('评测启动入口', () => {
         .find((item) => item.text().includes('运行范围'));
       expect(drawer).toBeTruthy();
       expect(drawer!.text()).toContain('单个 / 多个案例');
+      expect(drawer!.text()).toContain('已选择 0 个案例');
+      const submit = drawer!.findAll('.el-drawer__footer button')
+        .find((button) => button.text() === '开始评测');
+      expect(submit).toBeTruthy();
+      expect(submit!.attributes('disabled')).toBeDefined();
 
       const suiteMode = drawer!.findAll('.el-radio-button')
         .find((item) => item.text().includes('评测集'));

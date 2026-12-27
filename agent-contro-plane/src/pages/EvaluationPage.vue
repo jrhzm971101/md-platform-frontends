@@ -867,7 +867,7 @@ function openRunDrawer() {
   runForm.name = '';
   runForm.scope = 'cases';
   runForm.suiteId = '';
-  runForm.caseIds = allCases.value.filter((item) => item.enabled).map((item) => item.caseId);
+  runForm.caseIds = [];
   runForm.agentId = '';
   runForm.modelRef = '';
   runForm.limit = 0;

@@ -107,8 +107,8 @@ describe('Excel 评测包解析', () => {
     const bundle = await parseEvaluationWorkbook(new Uint8Array(bytes));
 
     expect(bundle.title).toBe('Excel 评测包');
-    expect(bundle.cases).toHaveLength(103);
-    expect(bundle.suites).toHaveLength(9);
+    expect(bundle.cases).toHaveLength(104);
+    expect(bundle.suites).toHaveLength(19);
     expect(bundle.cases.filter((item) => item.enabled === false)).toHaveLength(31);
     expect(bundle.bindings).toMatchObject({
       agentId: 'rabbitmq_agent',
@@ -117,5 +117,20 @@ describe('Excel 评测包解析', () => {
     });
     const allTools = bundle.suites.find((item) => item.suiteKey === 'all-tools-coverage');
     expect(allTools?.caseKeys).toHaveLength(82);
+    const domainSuiteKeys = bundle.suites
+      .filter((item) => item.suiteKey.endsWith('-domain-regression'))
+      .map((item) => item.suiteKey);
+    expect(domainSuiteKeys).toHaveLength(10);
+    expect(domainSuiteKeys).toEqual(expect.arrayContaining([
+      'k8s-domain-regression',
+      'nacos-domain-regression',
+      'rabbitmq-domain-regression',
+    ]));
+    const k8sSuite = bundle.suites.find((item) => item.suiteKey === 'k8s-domain-regression');
+    expect(k8sSuite?.caseKeys).toHaveLength(9);
+    const databaseSuite = bundle.suites.find((item) => item.suiteKey === 'database-domain-regression');
+    expect(databaseSuite?.caseKeys).toHaveLength(7);
+    expect(bundle.cases.find((item) => item.caseKey === 'tool-catalog-get-nacos-config')?.target)
+      .toMatchObject({ type: 'AGENT', agentId: 'nacos_agent' });
   });
 });

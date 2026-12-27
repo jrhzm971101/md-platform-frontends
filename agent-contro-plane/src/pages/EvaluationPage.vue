@@ -19,7 +19,7 @@ import {
   deleteEvaluationCase,
   deleteEvaluationSuite,
   getEvaluationRun,
-  importEvaluationCases,
+  importEvaluationBundle,
   listEvaluationCases,
   listEvaluationRuns,
   listEvaluationSuites,
@@ -56,6 +56,12 @@ import {
   type ExpectedFieldDefinition,
 } from '@/features/evaluation/schema';
 import { buildEvaluationRunRequest } from '@/features/evaluation/runRequest';
+import {
+  bindingLabel,
+  materializeEvaluationBundle,
+  type EvaluationBundleFile,
+} from '@/features/evaluation/importBundle';
+import { parseEvaluationWorkbook } from '@/features/evaluation/importWorkbook';
 
 const router = useRouter();
 const queryClient = useQueryClient();
@@ -665,20 +671,77 @@ async function confirmDeleteCase(row: EvaluationCase) {
   await deleteCaseMutation.mutateAsync(row.caseId);
 }
 
-// ==================== 批量导入 ====================
+// ==================== 评测包一键导入 ====================
 
-const importDrawer = ref(false);
-const importJson = ref('[]');
-const importMutation = useMutation({
+const bundleImportDrawer = ref(false);
+const bundleFileInput = ref<HTMLInputElement | null>(null);
+const bundleFileName = ref('');
+const bundleFile = ref<EvaluationBundleFile | null>(null);
+const bundleFileError = ref('');
+const bundleBindings = reactive<Record<string, string>>({});
+const bundleBindingEntries = computed(() =>
+  Object.keys(bundleBindings).map((key) => ({ key, label: bindingLabel(key) })),
+);
+const evaluationTemplateUrl =
+  `${import.meta.env.BASE_URL}templates/evaluation-import-template.xlsx`;
+
+function resetBundleImport() {
+  bundleFileName.value = '';
+  bundleFile.value = null;
+  bundleFileError.value = '';
+  Object.keys(bundleBindings).forEach((key) => delete bundleBindings[key]);
+  if (bundleFileInput.value) bundleFileInput.value.value = '';
+}
+
+function openBundleImport() {
+  resetBundleImport();
+  bundleImportDrawer.value = true;
+}
+
+function chooseBundleFile() {
+  bundleFileInput.value?.click();
+}
+
+async function selectBundleFile(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  bundleFileError.value = '';
+  bundleFile.value = null;
+  bundleFileName.value = '';
+  Object.keys(bundleBindings).forEach((key) => delete bundleBindings[key]);
+  if (!file) return;
+  try {
+    const data = await file.arrayBuffer();
+    if (!file.name.toLowerCase().endsWith('.xlsx')) {
+      throw new Error('仅支持 .xlsx 文件');
+    }
+    const parsed = await parseEvaluationWorkbook(data);
+    bundleFile.value = parsed;
+    bundleFileName.value = file.name;
+    Object.entries(parsed.bindings ?? {}).forEach(([key, value]) => {
+      bundleBindings[key] = value;
+    });
+  } catch (error) {
+    bundleFileError.value = errorText(error);
+  }
+}
+
+const bundleImportMutation = useMutation({
   mutationFn: () => {
-    const parsed = JSON.parse(importJson.value || '[]') as EvaluationCaseUpsert[];
-    if (!Array.isArray(parsed)) throw new Error('导入内容必须是 JSON 数组');
-    return importEvaluationCases(parsed);
+    if (!bundleFile.value) throw new Error('请先选择评测 Excel 文件');
+    return importEvaluationBundle(
+      materializeEvaluationBundle(bundleFile.value, bundleBindings),
+    );
   },
   onSuccess: (result) => {
-    importDrawer.value = false;
+    bundleImportDrawer.value = false;
     invalidateCases();
-    ElMessage.success(`已导入 ${result.imported} 条案例`);
+    invalidateSuites();
+    activeTab.value = 'suites';
+    ElMessage.success(
+      `导入完成：案例新增 ${result.createdCases} / 更新 ${result.updatedCases}，`
+      + `评测集新增 ${result.createdSuites} / 更新 ${result.updatedSuites}`,
+    );
   },
   onError: (error) => ElMessage.error(errorText(error)),
 });
@@ -929,7 +992,6 @@ function durationDelta(value: number): string {
             />
           </el-select>
           <el-button @click="casePage = 1">查询</el-button>
-          <el-button @click="importDrawer = true">批量导入</el-button>
         </div>
 
         <el-alert
@@ -1006,6 +1068,7 @@ function durationDelta(value: number): string {
             @keyup.enter="suitePage = 1"
           />
           <el-button @click="suitePage = 1">查询</el-button>
+          <el-button @click="openBundleImport">导入评测包</el-button>
           <el-button type="primary" @click="openCreateSuite">新建评测集</el-button>
         </div>
         <el-table v-loading="suitesQuery.isLoading.value" :data="suites" row-key="suiteId">
@@ -1431,13 +1494,120 @@ function durationDelta(value: number): string {
     </template>
   </el-drawer>
 
-  <el-drawer v-model="importDrawer" title="批量导入评测案例" size="620px">
-    <p class="muted">粘贴 JSON 数组，字段与新建案例接口一致。</p>
-    <el-input v-model="importJson" type="textarea" :rows="22" class="mono" />
+  <el-drawer
+    v-model="bundleImportDrawer"
+    title="导入评测包"
+    size="min(680px, 96vw)"
+    destroy-on-close
+  >
+    <el-alert
+      type="info"
+      :closable="false"
+      show-icon
+      title="上传 Excel，同时创建或更新评测案例和评测集"
+      description="只上传一个 .xlsx 文件。按稳定 Key 幂等导入，重复导入不会产生重复数据。"
+    />
+    <div class="bundle-file-picker">
+      <input
+        ref="bundleFileInput"
+        type="file"
+        accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        class="bundle-file-input"
+        @change="selectBundleFile"
+      />
+      <el-button @click="chooseBundleFile">选择 Excel 文件</el-button>
+      <a
+        class="bundle-template-link"
+        :href="evaluationTemplateUrl"
+        download="evaluation-import-template.xlsx"
+      >
+        下载评测数据 Excel
+      </a>
+    </div>
+    <div class="bundle-file-name">
+      <span class="field-note">{{ bundleFileName || '尚未选择文件' }}</span>
+    </div>
+    <div class="bundle-guide">
+      <strong>Excel 结构</strong>
+      <span>只有三个 Sheet：资源绑定、评测数据、评测集。</span>
+      <span>评测数据一行一条；预期信息和检查规则用 JSON 列保存；评测集 caseKeys 按顺序用 | 分隔。</span>
+    </div>
+    <el-alert
+      v-if="bundleFileError"
+      class="page-alert"
+      type="error"
+      :closable="false"
+      show-icon
+      title="评测包读取失败"
+      :description="bundleFileError"
+    />
+    <template v-if="bundleFile">
+      <div class="bundle-summary">
+        <strong>{{ bundleFile.title || '未命名评测包' }}</strong>
+        <span>包含 {{ bundleFile.cases.length }} 条案例、{{ bundleFile.suites?.length ?? 0 }} 个评测集</span>
+      </div>
+      <el-form v-if="bundleBindingEntries.length" label-position="top" class="run-form">
+        <el-form-item label="当前环境资源绑定">
+          <div class="field-note">
+            文件中的资源占位符会在提交前替换成下面选择的真实资源。
+          </div>
+        </el-form-item>
+        <div class="run-grid">
+          <el-form-item
+            v-for="entry in bundleBindingEntries"
+            :key="entry.key"
+            :label="entry.label"
+            required
+          >
+            <el-select
+              v-if="entry.key === 'modelRef'"
+              v-model="bundleBindings[entry.key]"
+              filterable
+              allow-create
+              style="width: 100%"
+              placeholder="选择模型 Key"
+            >
+              <el-option
+                v-for="item in models"
+                :key="item.modelKey"
+                :label="`${item.displayName}（${item.modelKey}）`"
+                :value="item.modelKey"
+              />
+            </el-select>
+            <el-select
+              v-else-if="entry.key === 'agentId' || entry.key === 'harnessAgentId' || entry.key === 'ragAgentId'"
+              v-model="bundleBindings[entry.key]"
+              filterable
+              allow-create
+              style="width: 100%"
+              placeholder="选择或输入 Agent ID"
+            >
+              <el-option
+                v-for="item in agents.filter((agent) =>
+                  entry.key !== 'harnessAgentId' || agent.agentType === 'HARNESS')"
+                :key="item.agentName"
+                :label="`${item.displayName}（${item.agentName} · ${item.agentType}）`"
+                :value="item.agentName"
+              />
+            </el-select>
+            <el-input
+              v-else
+              v-model="bundleBindings[entry.key]"
+              placeholder="填写当前环境的资源标识"
+            />
+          </el-form-item>
+        </div>
+      </el-form>
+    </template>
     <template #footer>
-      <el-button @click="importDrawer = false">取消</el-button>
-      <el-button type="primary" :loading="importMutation.isPending.value" @click="importMutation.mutate()">
-        导入
+      <el-button @click="bundleImportDrawer = false">取消</el-button>
+      <el-button
+        type="primary"
+        :loading="bundleImportMutation.isPending.value"
+        :disabled="!bundleFile"
+        @click="bundleImportMutation.mutate()"
+      >
+        开始导入
       </el-button>
     </template>
   </el-drawer>
@@ -2067,6 +2237,56 @@ function durationDelta(value: number): string {
 .add-check :deep(.el-select) {
   flex: 1;
   max-width: 320px;
+}
+.bundle-file-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin: var(--s5) 0;
+}
+.bundle-template-link {
+  color: var(--pri);
+  font-size: 12.5px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.bundle-file-name {
+  min-height: 20px;
+  margin: -4px 0 var(--s4);
+}
+.bundle-guide {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  margin: var(--s4) 0;
+  color: var(--t2);
+  font-size: 12.5px;
+  line-height: 1.65;
+  background: var(--panel-soft);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-md);
+}
+.bundle-guide strong {
+  color: var(--t1);
+  font-size: 13px;
+}
+.bundle-file-input {
+  display: none;
+}
+.bundle-summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-bottom: var(--s4);
+  background: var(--panel-soft);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-md);
+}
+.bundle-summary span {
+  color: var(--t3);
+  font-size: 12.5px;
 }
 .mono :deep(textarea),
 .result-detail pre {

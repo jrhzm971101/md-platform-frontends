@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
+    "generate:evaluation-template": "node scripts/generate-evaluation-import-template.mjs",
     "preview": "vite preview",
     "build:deploy": "vue-tsc --noEmit && vite build --mode deploy",
     "typecheck": "vue-tsc --noEmit",
@@ -14,9 +15,10 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@e965/xlsx": "^0.20.3",
     "@element-plus/icons-vue": "^2.3.1",
-    "@md/frontend-core": "0.1.0",
     "@md/customer-service-widget": "0.1.0",
+    "@md/frontend-core": "0.1.0",
     "@tanstack/vue-query": "^5.62.0",
     "element-plus": "^2.9.0",
     "highlight.js": "^11.12.0",

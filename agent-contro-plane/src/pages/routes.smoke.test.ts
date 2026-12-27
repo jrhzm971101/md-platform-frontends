@@ -4695,4 +4695,32 @@ describe('评测启动入口', () => {
       wrapper.unmount();
     }
   });
+
+  it('评测集页可以打开评测包文件导入入口', async () => {
+    const wrapper = await mountRoute('/evaluations');
+    try {
+      const suitesTab = wrapper.findAll('.el-tabs__item')
+        .find((item) => item.text() === '评测集');
+      expect(suitesTab).toBeTruthy();
+      await suitesTab!.trigger('click');
+      await flushPromises();
+
+      const importer = wrapper.findAll('button')
+        .find((button) => button.text() === '导入评测包');
+      expect(importer).toBeTruthy();
+      await importer!.trigger('click');
+      await flushPromises();
+
+      const drawer = wrapper.findAll('.el-drawer')
+        .find((item) => item.text().includes('上传 Excel，同时创建或更新评测案例和评测集'));
+      expect(drawer).toBeTruthy();
+      expect(drawer!.text()).toContain('选择 Excel 文件');
+      expect(drawer!.text()).toContain('下载评测数据 Excel');
+      expect(drawer!.text()).toContain('尚未选择文件');
+      expect(drawer!.find('.bundle-template-link').attributes('href'))
+        .toContain('templates/evaluation-import-template.xlsx');
+    } finally {
+      wrapper.unmount();
+    }
+  });
 });

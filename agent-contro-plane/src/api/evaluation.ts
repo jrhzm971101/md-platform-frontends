@@ -144,6 +144,30 @@ export interface EvaluationSuiteUpsert {
   enabled?: boolean;
 }
 
+export interface EvaluationSuiteImport {
+  suiteKey: string;
+  name: string;
+  description?: string | null;
+  caseKeys: string[];
+  enabled?: boolean;
+}
+
+export interface EvaluationBundleImport {
+  cases: EvaluationCaseUpsert[];
+  suites: EvaluationSuiteImport[];
+}
+
+export interface EvaluationImportSummary {
+  caseCount: number;
+  suiteCount: number;
+  createdCases: number;
+  updatedCases: number;
+  createdSuites: number;
+  updatedSuites: number;
+  caseIds: string[];
+  suiteIds: string[];
+}
+
 export interface EvaluationComparison {
   baseline: EvaluationRun;
   candidate: EvaluationRun;
@@ -188,10 +212,10 @@ export const deleteEvaluationCase = (caseId: string) =>
     method: 'DELETE',
   });
 
-export const importEvaluationCases = (requests: EvaluationCaseUpsert[]) =>
-  apiJson<{ imported: number; caseIds: string[] }>('/api/evaluations/cases/import', {
+export const importEvaluationBundle = (bundle: EvaluationBundleImport) =>
+  apiJson<EvaluationImportSummary>('/api/evaluations/import', {
     method: 'POST',
-    body: JSON.stringify(requests),
+    body: JSON.stringify(bundle),
   });
 
 export const listEvaluationRuns = (query: { page?: number; size?: number } = {}) =>

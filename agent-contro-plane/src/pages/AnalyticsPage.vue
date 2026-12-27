@@ -485,7 +485,7 @@ function resetAudit(): void {
         </el-select>
         <el-select v-model="auditAction" clearable placeholder="操作" style="width: 150px">
           <el-option
-            v-for="item in ['CREATE','UPDATE','DELETE','ARCHIVE','UNARCHIVE','CANCEL','PUBLISH','ROLLBACK','RELOAD','DECIDE','READ','UPDATE_QUOTA']"
+            v-for="item in ['CREATE','UPDATE','DELETE','ARCHIVE','UNARCHIVE','CANCEL','REGENERATE','PUBLISH','ROLLBACK','RELOAD','DECIDE','READ','UPDATE_QUOTA']"
             :key="item"
             :label="item"
             :value="item"

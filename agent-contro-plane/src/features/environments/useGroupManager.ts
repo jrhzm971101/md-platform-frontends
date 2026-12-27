@@ -1,6 +1,5 @@
 import { computed, ref } from 'vue';
 import { useMutation } from '@tanstack/vue-query';
-import { ElMessageBox } from 'element-plus';
 import { createEnvGroup, deleteEnvGroup, saveEnvGroup } from '@/api/controlplane';
 import type {
   EnvGroupKeyTemplate,
@@ -8,6 +7,7 @@ import type {
   EnvGroupTemplate,
 } from '@/api/controlplane/types';
 import { confirmDeleteAction, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmAction } from '@/features/controlplane/confirmation';
 import type { EnvironmentCatalog } from './useEnvironmentCatalog';
 
 interface DraftKey {
@@ -229,15 +229,15 @@ export function useGroupManager(
       const current = new Set(form.keys.map((key) => key.keyCode.trim()));
       const removed = originalKeyCodes.value.filter((keyCode) => !current.has(keyCode));
       if (removed.length > 0) {
-        try {
-          await ElMessageBox.confirm(
-            `这次保存会移除 ${removed.join('、')}，所有环境下这些键已配置的值也会被清空，且不可恢复。`,
-            '确认移除这些键',
-            { type: 'warning', confirmButtonText: '继续保存', cancelButtonText: '取消' },
-          );
-        } catch {
-          return;
-        }
+        const ok = await confirmAction({
+          title: '确认移除这些键',
+          message: `本次保存将移除 ${removed.length} 个已声明的键。`,
+          detail: '所有环境下这些键已配置的值也会被清空，且不可恢复。',
+          items: removed,
+          confirmText: '继续保存',
+          tone: 'warning',
+        });
+        if (!ok) return;
       }
     }
     const body: EnvGroupSaveRequest = {

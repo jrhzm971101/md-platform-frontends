@@ -17,7 +17,6 @@
  */
 import { computed, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { ElMessageBox } from 'element-plus';
 import { ArrowDown } from '@element-plus/icons-vue';
 import {
   createSkill,
@@ -32,6 +31,7 @@ import {
 } from '@/api/controlplane';
 import type { SkillMetaEntity } from '@/api/controlplane/types';
 import { confirmDeleteAction, notifyFailure, notifyPublish, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmAction } from '@/features/controlplane/confirmation';
 import { ApiError } from '@/lib/apiClient';
 import { queryKeys } from '@/lib/queryKeys';
 import { agentDisplayName } from '@/lib/agentDisplay';
@@ -334,8 +334,8 @@ async function confirmDelete() {
     return;
   }
   const ok = await confirmDeleteAction({
-    entity: 'Skill',
-    name,
+    entity: '技能',
+    name: meta.value?.displayName || '当前技能',
     detail: '官方内容表中的正文与附属文件会一并删除，且不可恢复。',
   });
   if (!ok) return;
@@ -343,15 +343,14 @@ async function confirmDelete() {
 }
 
 async function confirmRollback(version: number) {
-  try {
-    await ElMessageBox.confirm(
-      `把 meta 与正文一起回滚到 v${version}？会生成一个新版本，线上实例要再发布一次才会变。`,
-      '回滚版本',
-      { type: 'warning', confirmButtonText: '回滚', cancelButtonText: '取消' },
-    );
-  } catch {
-    return;
-  }
+  const ok = await confirmAction({
+    title: '回滚版本',
+    message: `将技能元数据与正文回滚到 v${version}？`,
+    detail: '回滚会生成一个新版本，线上实例需要重新发布后才会生效。',
+    confirmText: '回滚',
+    tone: 'warning',
+  });
+  if (!ok) return;
   rollbackMutation.mutate(version);
 }
 

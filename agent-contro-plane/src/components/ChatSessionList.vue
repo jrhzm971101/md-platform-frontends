@@ -30,7 +30,8 @@ import {
   renameSession,
   type SessionRow,
 } from '@/api/sessions';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage } from 'element-plus';
+import { confirmAction, promptAction } from '@/features/controlplane/confirmation';
 import { queryKeys } from '@/lib/queryKeys';
 import { ellipsizeMiddle, formatRelative } from '@/lib/format';
 import { userFacingErrorMessage } from '@/lib/userFacingError';
@@ -177,24 +178,21 @@ function closeMenu(): void {
 async function rename(row: SessionRow): Promise<void> {
   const current = titleOf(row);
   closeMenu();
-  let value: string;
-  try {
-    const result = await ElMessageBox.prompt('输入一个方便辨认的会话名称', '重命名会话', {
-      confirmButtonText: '保存',
-      cancelButtonText: '取消',
-      inputValue: current === '未命名会话' ? '' : current,
-      inputPlaceholder: '例如：排查 Pod 重启原因',
-      inputValidator: (input) => {
-        const text = String(input ?? '').trim();
-        if (!text) return '会话名称不能为空';
-        if ([...text].length > 60) return '会话名称不能超过 60 个字符';
-        return true;
-      },
-    });
-    value = result.value.trim();
-  } catch {
-    return;
-  }
+  const result = await promptAction({
+    title: '重命名会话',
+    description: '输入一个便于识别的会话名称。',
+    confirmText: '保存',
+    initialValue: current === '未命名会话' ? '' : current,
+    placeholder: '例如：排查 Pod 重启原因',
+    validate: (input) => {
+      const text = input.trim();
+      if (!text) return '会话名称不能为空';
+      if ([...text].length > 60) return '会话名称不能超过 60 个字符';
+      return true;
+    },
+  });
+  if (result === null) return;
+  const value = result.trim();
   try {
     await renameSession(row.userId, row.sessionId, value);
     queryClient.setQueriesData({ queryKey: queryKeys.sessionsList }, (old: unknown) => {
@@ -217,15 +215,14 @@ async function rename(row: SessionRow): Promise<void> {
 
 async function archive(row: SessionRow): Promise<void> {
   closeMenu();
-  try {
-    await ElMessageBox.confirm(
-      '归档后不再出现在最近会话中，但聊天记录、执行链路和记忆仍然保留。',
-      '归档会话',
-      { confirmButtonText: '归档', cancelButtonText: '取消', type: 'info' },
-    );
-  } catch {
-    return;
-  }
+  const ok = await confirmAction({
+    title: '归档会话',
+    message: `归档会话「${titleOf(row)}」？`,
+    detail: '归档后不再出现在最近会话中，但聊天记录、执行链路和记忆仍然保留。',
+    confirmText: '归档',
+    tone: 'primary',
+  });
+  if (!ok) return;
   try {
     await archiveSession(row.userId, row.sessionId);
     queryClient.setQueriesData({ queryKey: queryKeys.sessionsList }, (old: unknown) => {
@@ -248,20 +245,14 @@ async function archive(row: SessionRow): Promise<void> {
 
 async function remove(row: SessionRow): Promise<void> {
   closeMenu();
-  try {
-    await ElMessageBox.confirm(
-      '删除后不可恢复，将同时清除该会话的对话、执行链路、记忆状态和产物。',
-      '删除会话',
-      {
-        confirmButtonText: '永久删除',
-        cancelButtonText: '取消',
-        type: 'warning',
-        confirmButtonClass: 'el-button--danger',
-      },
-    );
-  } catch {
-    return;
-  }
+  const ok = await confirmAction({
+    title: '永久删除会话',
+    message: `永久删除会话「${titleOf(row)}」？`,
+    detail: '删除后不可恢复，将同时清除该会话的对话、执行链路、记忆状态和产物。',
+    confirmText: '永久删除',
+    tone: 'danger',
+  });
+  if (!ok) return;
   try {
     await deleteSession(row.userId, row.sessionId);
     queryClient.setQueriesData({ queryKey: queryKeys.sessionsList }, (old: unknown) => {

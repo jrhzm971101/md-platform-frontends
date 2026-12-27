@@ -8,8 +8,9 @@
 import { computed, reactive, ref } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { useRouter } from 'vue-router';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage } from 'element-plus';
 import { confirmDeleteAction, messageOf } from '@/features/controlplane/feedback';
+import { confirmAction } from '@/features/controlplane/confirmation';
 import {
   cancelEvaluationRun,
   compareEvaluationRuns,
@@ -928,19 +929,15 @@ const compareMutation = useMutation({
 });
 
 async function confirmCancelRun() {
-  try {
-    await ElMessageBox.confirm(
-      '取消后当前评测会停止执行，已完成的案例结果仍会保留。',
-      '取消本次评测',
-      {
-        type: 'warning',
-        confirmButtonText: '取消评测',
-        cancelButtonText: '继续运行',
-      },
-    );
-  } catch {
-    return;
-  }
+  const ok = await confirmAction({
+    title: '取消本次评测',
+    message: '确认取消当前评测吗？',
+    detail: '取消后当前评测会停止执行，已完成的案例结果仍会保留。',
+    confirmText: '取消评测',
+    cancelText: '继续运行',
+    tone: 'warning',
+  });
+  if (!ok) return;
   cancelMutation.mutate(selectedRunId.value);
 }
 

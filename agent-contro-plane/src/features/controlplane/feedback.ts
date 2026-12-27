@@ -13,8 +13,9 @@
  * 而且这两类失败都需要用户停下来处理，不该三秒后自己消失（duration: 0）。
  */
 import { h } from 'vue';
-import { ElMessageBox, ElNotification } from 'element-plus';
+import { ElNotification } from 'element-plus';
 import { referencingAgentsOf, violationsOf } from '@/api/controlplane';
+import { confirmAction } from '@/features/controlplane/confirmation';
 import {
   permissionErrorMessage,
   userFacingErrorFromCause,
@@ -94,22 +95,13 @@ export async function confirmDeleteAction(options: {
   const subject = name ? `「${name}」` : '';
   const detail = options.detail?.trim() ?? '';
   const object = /^[A-Za-z]/.test(options.entity) ? ` ${options.entity}` : options.entity;
-  try {
-    await ElMessageBox.confirm(
-      `确认删除${object}${subject}吗？${detail}`,
-      `删除${object}`,
-      {
-        type: 'warning',
-        confirmButtonText: '删除',
-        cancelButtonText: '取消',
-        confirmButtonClass: 'el-button--danger',
-        distinguishCancelAndClose: true,
-      },
-    );
-    return true;
-  } catch {
-    return false;
-  }
+  return confirmAction({
+    title: `删除${object}`,
+    message: `确认删除${object}${subject}吗？`,
+    detail,
+    confirmText: '删除',
+    tone: 'danger',
+  });
 }
 /**
  * 发布结果里带的热装配告警。

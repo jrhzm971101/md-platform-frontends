@@ -26,7 +26,6 @@
 import { computed, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { useRoute, useRouter } from 'vue-router';
-import { ElMessageBox } from 'element-plus';
 import { ArrowDown, ArrowUp } from '@element-plus/icons-vue';
 import {
   agentVersions,
@@ -55,6 +54,7 @@ import type {
   TriState,
 } from '@/api/controlplane/types';
 import { confirmDeleteAction, notifyFailure, notifyPublish, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmAction } from '@/features/controlplane/confirmation';
 import { editableCopy } from '@/lib/clone';
 import { createDefaultHarnessMemory } from '@/lib/harnessMemory';
 import { STATE_STORE_OPTIONS, normalizeStateStore } from '@/lib/stateStore';
@@ -984,8 +984,8 @@ function statusTone(): 'ok' | 'off' | 'rw' {
 
 async function confirmDelete() {
   const ok = await confirmDeleteAction({
-    entity: 'Agent',
-    name: props.agentId,
+    entity: '智能体',
+    name: draft.value?.agent.displayName || '当前智能体',
     detail: '它的引用、运行时、记忆、工作区与子 Agent 行会一起删除，且不可恢复。',
   });
   if (!ok) return;
@@ -993,15 +993,14 @@ async function confirmDelete() {
 }
 
 async function confirmRollback(version: number) {
-  try {
-    await ElMessageBox.confirm(
-      `把整束行回滚到 v${version}？会生成一个新版本，线上实例要再发布一次才会变。`,
-      '回滚版本',
-      { type: 'warning', confirmButtonText: '回滚', cancelButtonText: '取消' },
-    );
-  } catch {
-    return;
-  }
+  const ok = await confirmAction({
+    title: '回滚版本',
+    message: `将智能体配置回滚到 v${version}？`,
+    detail: '回滚会生成一个新版本，线上实例需要重新发布后才会生效。',
+    confirmText: '回滚',
+    tone: 'warning',
+  });
+  if (!ok) return;
   rollbackMutation.mutate(version);
 }
 </script>

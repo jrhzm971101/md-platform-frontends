@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { ElMessageBox, type UploadFile, type UploadUserFile } from 'element-plus';
+import { type UploadFile, type UploadUserFile } from 'element-plus';
 import {
   deleteRagDocument,
   getRagChunks,
@@ -31,6 +31,7 @@ import MetricCard from '@/components/ui/MetricCard.vue';
 import PageHeader from '@/components/ui/PageHeader.vue';
 import TableCard from '@/components/ui/TableCard.vue';
 import { confirmDeleteAction, messageOf, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmAction } from '@/features/controlplane/confirmation';
 import { friendlyIngestionTaskError } from '@/features/knowledge/ingestionError';
 import {
   AUTH_DISABLED,
@@ -286,19 +287,14 @@ async function confirmDelete(row: RagDocument) {
 
 async function confirmWikiSync(full: boolean) {
   if (full) {
-    try {
-      await ElMessageBox.confirm(
-        '全量同步会重新读取 Wiki 中的全部页面，并移除已经不存在的页面。同步耗时可能较长。',
-        '全量同步 Wiki',
-        {
-          type: 'warning',
-          confirmButtonText: '开始全量同步',
-          cancelButtonText: '取消',
-        },
-      );
-    } catch {
-      return;
-    }
+    const ok = await confirmAction({
+      title: '全量同步 Wiki',
+      message: '确认执行全量同步吗？',
+      detail: '全量同步会重新读取 Wiki 中的全部页面，并移除已经不存在的页面。同步耗时可能较长。',
+      confirmText: '开始全量同步',
+      tone: 'warning',
+    });
+    if (!ok) return;
   }
   syncing.mutate(full);
 }

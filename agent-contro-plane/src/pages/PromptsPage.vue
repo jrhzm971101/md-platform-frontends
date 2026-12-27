@@ -16,7 +16,6 @@
  */
 import { computed, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { ElMessageBox } from 'element-plus';
 import { ArrowDown } from '@element-plus/icons-vue';
 import {
   createPrompt,
@@ -31,6 +30,7 @@ import {
 import { ApiError } from '@/lib/apiClient';
 import type { PromptEntity } from '@/api/controlplane/types';
 import { confirmDeleteAction, notifyFailure, notifyPublish, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmAction } from '@/features/controlplane/confirmation';
 import { queryKeys } from '@/lib/queryKeys';
 import { agentDisplayName } from '@/lib/agentDisplay';
 import PageHeader from '@/components/ui/PageHeader.vue';
@@ -284,8 +284,8 @@ async function confirmDelete() {
     return;
   }
   const ok = await confirmDeleteAction({
-    entity: 'Prompt',
-    name: key,
+    entity: '提示词',
+    name: draft.value?.displayName || '当前提示词',
     detail: '删除后不可恢复，版本快照也会一并消失。',
   });
   if (!ok) return;
@@ -293,15 +293,14 @@ async function confirmDelete() {
 }
 
 async function confirmRollback(version: number) {
-  try {
-    await ElMessageBox.confirm(
-      `把内容回滚到 v${version}？回滚会生成一个新版本（内容为旧版），线上实例要再发布一次才会变。`,
-      '回滚版本',
-      { type: 'warning', confirmButtonText: '回滚', cancelButtonText: '取消' },
-    );
-  } catch {
-    return;
-  }
+  const ok = await confirmAction({
+    title: '回滚版本',
+    message: `将提示词内容回滚到 v${version}？`,
+    detail: '回滚会生成一个新版本，线上实例需要重新发布后才会生效。',
+    confirmText: '回滚',
+    tone: 'warning',
+  });
+  if (!ok) return;
   rollbackMutation.mutate(version);
 }
 

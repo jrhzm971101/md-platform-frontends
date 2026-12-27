@@ -582,6 +582,261 @@
 .el-message-box {
   max-width: calc(100vw - var(--s4) - var(--s4));
 }
+.el-overlay-message-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--s4);
+}
+.md-dialog {
+  --el-messagebox-width: min(460px, calc(100vw - var(--s4) - var(--s4)));
+  display: flex;
+  flex-direction: column;
+  width: var(--el-messagebox-width);
+  max-width: calc(100vw - var(--s4) - var(--s4));
+  max-height: calc(100dvh - var(--s4) - var(--s4));
+  padding: 0;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-pop);
+}
+.md-dialog .el-message-box__header {
+  flex: 0 0 auto;
+  padding: var(--s5) var(--s6) 0;
+}
+.md-dialog .el-message-box__title {
+  padding-right: var(--s8);
+  color: var(--t1);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+}
+.md-dialog .el-message-box__headerbtn {
+  top: var(--s4);
+  right: var(--s4);
+  width: 32px;
+  height: 32px;
+  color: var(--t3);
+  border-radius: var(--r-sm);
+  transition: color var(--dur) var(--ease), background-color var(--dur) var(--ease);
+}
+.md-dialog .el-message-box__headerbtn:hover {
+  color: var(--t1);
+  background: var(--panel-tint);
+}
+.md-dialog .el-message-box__content {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--s4) var(--s6) var(--s5);
+  overflow-y: auto;
+  color: var(--t2);
+  font-size: 14px;
+  line-height: 1.7;
+}
+.md-dialog .el-message-box__container {
+  align-items: stretch;
+  gap: 0;
+}
+.md-dialog .el-message-box__message {
+  min-width: 0;
+  padding-left: 0;
+}
+.md-dialog .el-message-box__message p {
+  margin: 0;
+}
+.ui-confirm {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s3);
+  min-width: 0;
+}
+.ui-confirm__icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  color: var(--pri-ink);
+  background: var(--pri-soft);
+  border: 1px solid var(--pri-line);
+  border-radius: 999px;
+}
+.ui-confirm__icon.is-warning {
+  color: var(--amb);
+  background: var(--amb-bg);
+  border-color: var(--amb-line);
+}
+.ui-confirm__icon.is-danger {
+  color: var(--red);
+  background: var(--red-bg);
+  border-color: var(--red-line);
+}
+.ui-confirm__copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-top: 1px;
+}
+.ui-confirm__message {
+  margin: 0 !important;
+  color: var(--t1);
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.ui-confirm__detail {
+  margin: var(--s2) 0 0 !important;
+  color: var(--t2);
+  font-size: 13.5px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.ui-confirm__list {
+  display: grid;
+  gap: var(--s1);
+  margin: var(--s3) 0 0;
+  padding: var(--s3) var(--s4) var(--s3) calc(var(--s4) + var(--s5));
+  color: var(--t2);
+  font-size: 13px;
+  line-height: 1.65;
+  background: var(--panel-soft);
+  border: 1px solid var(--bd);
+  border-radius: var(--r-sm);
+}
+.md-dialog .el-message-box__input {
+  padding-top: var(--s4);
+}
+.md-dialog .el-message-box__input .el-input {
+  width: 100%;
+}
+.md-dialog .el-message-box__input .el-input__wrapper {
+  min-height: 38px;
+  border-radius: var(--r-sm);
+}
+.md-dialog .el-message-box__errormsg {
+  min-height: 0;
+  padding-top: 6px;
+  color: var(--red);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.md-dialog .el-message-box__btns {
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  gap: var(--s2);
+  padding: var(--s3) var(--s6) var(--s4);
+  background: var(--panel-soft);
+  border-top: 1px solid var(--bd-soft);
+}
+.md-dialog .el-message-box__btns .el-button {
+  min-width: 76px;
+  height: 36px;
+  margin-left: 0;
+  border-radius: var(--r-sm);
+  font-weight: 550;
+}
+@media (max-width: 600px) {
+  .md-dialog .el-message-box__header {
+    padding: var(--s4) var(--s5) 0;
+  }
+  .md-dialog .el-message-box__content {
+    padding: var(--s4) var(--s5) var(--s5);
+  }
+  .md-dialog .el-message-box__btns {
+    padding: var(--s3) var(--s5) var(--s4);
+  }
+  .md-dialog .el-message-box__btns .el-button {
+    flex: 1 1 0;
+  }
+}
+.el-message {
+  --el-message-padding: 12px 16px;
+  gap: var(--s2);
+  padding: var(--el-message-padding);
+  background: var(--panel);
+  border-color: var(--bd);
+  border-radius: var(--r-md);
+  box-shadow: var(--sh-pop);
+}
+.el-message .el-message__content {
+  color: var(--t1);
+  font-size: 13.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.el-message--success {
+  background: var(--grn-bg);
+  border-color: var(--grn-line);
+}
+.el-message--primary {
+  background: var(--pri-soft);
+  border-color: var(--pri-line);
+}
+.el-message--primary .el-message__content,
+.el-message .el-message-icon--primary {
+  color: var(--pri-ink);
+}
+.el-message--success .el-message__content,
+.el-message .el-message-icon--success {
+  color: var(--grn);
+}
+.el-message--warning {
+  background: var(--amb-bg);
+  border-color: var(--amb-line);
+}
+.el-message--warning .el-message__content,
+.el-message .el-message-icon--warning {
+  color: var(--amb);
+}
+.el-message--error {
+  background: var(--red-bg);
+  border-color: var(--red-line);
+}
+.el-message--error .el-message__content,
+.el-message .el-message-icon--error {
+  color: var(--red);
+}
+.el-message--info {
+  background: var(--panel-soft);
+  border-color: var(--bd);
+}
+.el-notification {
+  --el-notification-width: min(380px, calc(100vw - var(--s4) - var(--s4)));
+  padding: var(--s4);
+  background: var(--panel);
+  border-color: var(--bd);
+  border-radius: var(--r-md);
+  box-shadow: var(--sh-pop);
+}
+.el-notification__title {
+  color: var(--t1);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.el-notification__content {
+  margin-top: 6px;
+  color: var(--t2);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.el-notification .el-notification--success {
+  color: var(--grn);
+}
+.el-notification .el-notification--warning {
+  color: var(--amb);
+}
+.el-notification .el-notification--error {
+  color: var(--red);
+}
+.el-notification .el-notification--info,
+.el-notification .el-notification--primary {
+  color: var(--pri-ink);
+}
 
 /* ============ 描述列表 ============ */
 .el-descriptions__label {

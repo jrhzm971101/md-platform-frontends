@@ -1238,8 +1238,8 @@ function scrollTurnIntoView(turnId: string): void {
 
     <el-dialog
       :model-value="confirmationDialogVisible"
-      title="工具调用需要确认"
-      width="min(720px, calc(100vw - 32px))"
+      title="工具调用确认"
+      width="min(760px, calc(100vw - 32px))"
       :show-close="false"
       :close-on-click-modal="false"
       :close-on-press-escape="false"
@@ -1249,18 +1249,17 @@ function scrollTurnIntoView(turnId: string): void {
         <p class="confirm-intro">
           <template v-if="confirmationCanDecide">
             <template v-if="confirmationNeedsAdmin">
-              当前账号具备审批权限，可以直接处理以下管理员工单。提交后保持在当前对话，系统会在后台执行并自动接回结果。
+              以下工具调用需要你确认。提交后会继续执行，并保留完整执行记录。
             </template>
             <template v-else>
-              Agent 请求执行以下工具。请逐项选择“允许”或“拒绝”，参数由服务端保存，页面修改不会生效。
+              智能体请求执行以下工具，请逐项选择是否允许。
             </template>
           </template>
           <template v-else>
-            以下工具调用需要管理员审批。请求已进入“工具审批”列表，管理员处理后会自动回到当前对话并展示执行链路。
+            以下工具调用正在等待管理员处理，完成后会自动恢复当前对话。
           </template>
         </p>
         <div class="confirm-meta">
-          <span class="mono">{{ pendingConfirmation.confirmationId }}</span>
           <span>有效期至 {{ formatDateTime(pendingConfirmation.expiresAtMs) }}</span>
         </div>
         <div v-if="!confirmationCanDecide" class="confirm-admin-required" role="status">
@@ -1276,7 +1275,6 @@ function scrollTurnIntoView(turnId: string): void {
             <header class="confirm-tool__hd">
               <div>
                 <b class="mono">{{ tool.name }}</b>
-                <span class="hint mono">{{ tool.toolCallId }}</span>
               </div>
               <div
                 v-if="confirmationCanDecide"
@@ -1320,7 +1318,7 @@ function scrollTurnIntoView(turnId: string): void {
         <el-button v-if="!confirmationCanDecide" @click="confirmationPromptHidden = true">
           知道了，等待管理员
         </el-button>
-        <el-button v-else :disabled="sending" @click="denyAllAndSubmit">
+        <el-button v-else type="danger" plain :disabled="sending" @click="denyAllAndSubmit">
           拒绝并继续
         </el-button>
         <el-button
@@ -1435,9 +1433,9 @@ function scrollTurnIntoView(turnId: string): void {
   gap: 4px;
   margin: var(--s4) 0;
   padding: 12px 14px;
-  border: 1px solid color-mix(in srgb, var(--orange) 38%, var(--bd));
+  border: 1px solid var(--amb-line);
   border-radius: var(--r-md);
-  background: color-mix(in srgb, var(--orange) 8%, var(--panel));
+  background: var(--amb-bg);
   color: var(--t1);
   line-height: 1.6;
 }
@@ -1448,6 +1446,7 @@ function scrollTurnIntoView(turnId: string): void {
 .confirm-meta {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--s3);
   margin-bottom: var(--s3);
   color: var(--t3);
@@ -1469,6 +1468,7 @@ function scrollTurnIntoView(turnId: string): void {
 .confirm-tool__hd {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: var(--s3);
 }
@@ -1526,6 +1526,7 @@ function scrollTurnIntoView(turnId: string): void {
 }
 .confirm-bulk {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--s2);
   margin-top: var(--s3);
@@ -2027,8 +2028,8 @@ function scrollTurnIntoView(turnId: string): void {
   cursor: pointer;
 }
 .artifact-card__action:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--pri-line);
+  color: var(--pri-ink);
 }
 .artifact-card__action:disabled {
   cursor: default;

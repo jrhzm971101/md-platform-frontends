@@ -15,8 +15,8 @@ import {
   saveWorkspaceFile,
 } from '@/api/controlplane';
 import type { WorkspaceEntry } from '@/api/controlplane/types';
-import { ElMessageBox } from 'element-plus';
 import { confirmDeleteAction, messageOf, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { promptAction } from '@/features/controlplane/confirmation';
 import { queryKeys } from '@/lib/queryKeys';
 import { formatBytes, formatRelative } from '@/lib/format';
 import PaneCard from '@/components/ui/PaneCard.vue';
@@ -133,31 +133,26 @@ function timeOf(value: string): string {
 }
 
 async function createFile(): Promise<void> {
-  try {
-    const result = await ElMessageBox.prompt(
-      '输入本机工作区内的相对路径，例如 knowledge/faq.md',
-      '新建文件',
-      {
-        inputValue: currentDir.value ? `${currentDir.value}/` : '',
-        confirmButtonText: '打开编辑器',
-        cancelButtonText: '取消',
-        inputValidator: (value: string) => {
-          const text = value.trim();
-          if (!text) return '路径不能为空';
-          if (text.startsWith('/') || text.startsWith('.')) return '请输入不以点或斜杠开头的相对路径';
-          if (text.endsWith('/')) return '不能以 / 结尾';
-          if (/(^|\/)\.\.?($|\/)/.test(text)) return '不能包含 . 或 ..';
-          return true;
-        },
-      },
-    );
-    newFile.value = true;
-    openPath.value = result.value.trim();
-    draft.value = '';
-    savedDraft.value = '';
-  } catch {
-    // 用户取消
-  }
+  const value = await promptAction({
+    title: '新建文件',
+    description: '输入本机工作区内的相对路径。',
+    initialValue: currentDir.value ? `${currentDir.value}/` : '',
+    placeholder: '例如 knowledge/faq.md',
+    confirmText: '打开编辑器',
+    validate: (input) => {
+      const text = input.trim();
+      if (!text) return '路径不能为空';
+      if (text.startsWith('/') || text.startsWith('.')) return '请输入不以点或斜杠开头的相对路径';
+      if (text.endsWith('/')) return '不能以 / 结尾';
+      if (/(^|\/)\.\.?($|\/)/.test(text)) return '不能包含 . 或 ..';
+      return true;
+    },
+  });
+  if (value === null) return;
+  newFile.value = true;
+  openPath.value = value.trim();
+  draft.value = '';
+  savedDraft.value = '';
 }
 
 const saveMutation = useMutation({

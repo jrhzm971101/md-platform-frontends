@@ -144,7 +144,7 @@ onBeforeUnmount(() => {
 <template>
   <el-dialog
     :model-value="dialogVisible"
-    title="工具调用需要确认"
+    title="工具调用确认"
     width="min(760px, calc(100vw - 32px))"
     :show-close="false"
     :close-on-click-modal="false"
@@ -155,16 +155,18 @@ onBeforeUnmount(() => {
     <template v-if="current">
       <p class="gcf-intro">
         <template v-if="canDecide">
-          Agent 请求执行以下工具，请确认是否允许。参数由服务端保存，页面无法篡改。
+          <template v-if="needsAdmin">
+            以下工具调用需要你确认。提交后会继续执行，并保留完整执行记录。
+          </template>
+          <template v-else>
+            智能体请求执行以下工具，请逐项选择是否允许。
+          </template>
         </template>
         <template v-else>
-          子 Agent 的以下工具调用需要管理员审批，当前账号无权直接处理。
+          以下工具调用正在等待管理员处理，完成后会自动恢复相关会话。
         </template>
       </p>
       <div class="gcf-meta">
-        <span class="mono">{{ current.confirmationId }}</span>
-        <span>发起 Agent：{{ current.agentId }}</span>
-        <span v-if="current.targetAgentName">执行子 Agent：{{ current.targetAgentName }}</span>
         <span>有效期至 {{ formatDateTime(current.expiresAtMs) }}</span>
       </div>
       <div class="gcf-tools">
@@ -176,7 +178,6 @@ onBeforeUnmount(() => {
           <header class="gcf-tool__hd">
             <div>
               <b class="mono">{{ tool.name }}</b>
-              <span class="hint mono">{{ tool.toolCallId }}</span>
             </div>
             <div v-if="canDecide" class="gcf-choice" role="group" :aria-label="`${tool.name} 的执行决定`">
               <button
@@ -216,7 +217,7 @@ onBeforeUnmount(() => {
         <el-button @click="dismissAdminWaiting">知道了，等待管理员</el-button>
       </template>
       <template v-else>
-        <el-button :disabled="submitting" @click="decideAll('deny'); submit()">
+        <el-button type="danger" plain :disabled="submitting" @click="decideAll('deny'); submit()">
           拒绝并继续
         </el-button>
         <el-button
@@ -257,11 +258,12 @@ onBeforeUnmount(() => {
   border: 1px solid var(--bd);
   border-radius: var(--r-md);
   padding: 12px;
-  background: var(--bg);
+  background: var(--panel-soft);
 }
 .gcf-tool__hd {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 8px;
@@ -291,13 +293,17 @@ onBeforeUnmount(() => {
   border-left: 1px solid var(--bd);
 }
 .gcf-choice button.on {
-  background: var(--accent-soft, #eef2ff);
-  color: var(--accent, #4f46e5);
+  background: var(--pri-soft);
+  color: var(--pri-ink);
   font-weight: 600;
 }
 .gcf-choice button.danger.on {
-  background: #fef2f2;
-  color: #dc2626;
+  background: var(--red-bg);
+  color: var(--red);
+}
+.gcf-choice button:focus-visible {
+  outline: 2px solid var(--pri-line);
+  outline-offset: -2px;
 }
 .gcf-input {
   margin: 0;

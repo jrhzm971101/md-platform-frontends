@@ -28,8 +28,8 @@ import type {
   WorkspaceConfigScope,
   WorkspaceConfigVersionRow,
 } from '@/api/controlplane/types';
-import { ElMessageBox } from 'element-plus';
 import { confirmDeleteAction, messageOf, notifyFailure, notifySuccess } from '@/features/controlplane/feedback';
+import { alertAction, promptAction } from '@/features/controlplane/confirmation';
 import { queryKeys } from '@/lib/queryKeys';
 import { chatLink, harnessLink } from '@/lib/links';
 import { formatBytes, formatRelative } from '@/lib/format';
@@ -184,31 +184,26 @@ function refresh(): void {
 }
 
 async function createFile(): Promise<void> {
-  try {
-    const result = await ElMessageBox.prompt(
-      '输入工作区内的相对路径，例如 knowledge/faq.md',
-      '新建配置文件',
-      {
-        inputValue: currentDir.value ? `${currentDir.value}/` : '',
-        confirmButtonText: '打开编辑器',
-        cancelButtonText: '取消',
-        inputValidator: (value: string) => {
-          const text = value.trim();
-          if (!text) return '路径不能为空';
-          if (text.startsWith('/') || text.startsWith('.')) return '请输入不以点或斜杠开头的相对路径';
-          if (text.endsWith('/')) return '不能以 / 结尾';
-          if (/(^|\/)\.\.?($|\/)/.test(text)) return '不能包含 . 或 ..';
-          return true;
-        },
-      },
-    );
-    newFile.value = true;
-    openPath.value = result.value.trim();
-    draft.value = '';
-    savedDraft.value = '';
-  } catch {
-    // 用户取消
-  }
+  const value = await promptAction({
+    title: '新建配置文件',
+    description: '输入工作区内的相对路径。',
+    initialValue: currentDir.value ? `${currentDir.value}/` : '',
+    placeholder: '例如 knowledge/faq.md',
+    confirmText: '打开编辑器',
+    validate: (input) => {
+      const text = input.trim();
+      if (!text) return '路径不能为空';
+      if (text.startsWith('/') || text.startsWith('.')) return '请输入不以点或斜杠开头的相对路径';
+      if (text.endsWith('/')) return '不能以 / 结尾';
+      if (/(^|\/)\.\.?($|\/)/.test(text)) return '不能包含 . 或 ..';
+      return true;
+    },
+  });
+  if (value === null) return;
+  newFile.value = true;
+  openPath.value = value.trim();
+  draft.value = '';
+  savedDraft.value = '';
 }
 
 const saveMutation = useMutation({
@@ -301,8 +296,12 @@ const migrateMutation = useMutation({
       `可导入 ${result.imported}，跳过 ${result.skipped}`,
     );
     if (result.warnings.length) {
-      await ElMessageBox.alert(result.warnings.join('\n'), '迁移提示', {
-        confirmButtonText: '知道了',
+      await alertAction({
+        title: '迁移提示',
+        message: result.dryRun ? '预检已完成，需要注意以下内容：' : '迁移已完成，需要注意以下内容：',
+        items: result.warnings,
+        tone: 'warning',
+        confirmText: '知道了',
       });
     }
   },
@@ -315,7 +314,7 @@ async function confirmDelete(entry: WorkspaceConfigEntry): Promise<void> {
     name: entry.path,
     detail: entry.directory
       ? '版本对象仍会保留，可在历史中恢复。'
-      : '删除会生成 tombstone，下一次 Agent 调用生效。',
+      : '删除后将从当前配置中移除，并在下一次智能体调用时生效。',
   });
   if (!ok) return;
   deleteMutation.mutate(entry.path);

@@ -20,7 +20,6 @@
  */
 import { computed, ref, watch } from 'vue';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { ElMessageBox } from 'element-plus';
 import { ArrowDown } from '@element-plus/icons-vue';
 import {
   createModel,
@@ -37,6 +36,7 @@ import {
 } from '@/api/controlplane';
 import type { ConnectionTest, ModelEntity, ModelRow } from '@/api/controlplane/types';
 import { confirmDeleteAction, notifyFailure, notifyPublish, notifySuccess } from '@/features/controlplane/feedback';
+import { confirmAction } from '@/features/controlplane/confirmation';
 import { ApiError } from '@/lib/apiClient';
 import { agentDisplayName } from '@/lib/agentDisplay';
 import { queryKeys } from '@/lib/queryKeys';
@@ -423,7 +423,7 @@ async function confirmDelete() {
   }
   const ok = await confirmDeleteAction({
     entity: '模型',
-    name: key,
+    name: draft.value?.displayName || '当前模型',
     detail: '删除后不可恢复，版本快照也会一并消失；引用它的 Agent 下次装配会失败。',
   });
   if (!ok) return;
@@ -431,15 +431,14 @@ async function confirmDelete() {
 }
 
 async function confirmRollback(version: number) {
-  try {
-    await ElMessageBox.confirm(
-      `把连接配置回滚到 v${version}？会生成一个新版本，线上实例要再发布一次才会变。`,
-      '回滚版本',
-      { type: 'warning', confirmButtonText: '回滚', cancelButtonText: '取消' },
-    );
-  } catch {
-    return;
-  }
+  const ok = await confirmAction({
+    title: '回滚版本',
+    message: `将连接配置回滚到 v${version}？`,
+    detail: '回滚会生成一个新版本，线上实例需要重新发布后才会生效。',
+    confirmText: '回滚',
+    tone: 'warning',
+  });
+  if (!ok) return;
   rollbackMutation.mutate(version);
 }
 

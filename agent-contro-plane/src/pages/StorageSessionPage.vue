@@ -229,7 +229,7 @@ async function confirmDelete(): Promise<void> {
   const size = detail.value ? formatBytes(detail.value.totalBytes) : '';
   const ok = await confirmDeleteAction({
     entity: '会话状态',
-    name: label,
+    name: label ? '当前会话' : '',
     detail: `该会话的记忆会被清空${size ? `（${size}）` : ''}，下一次对话从头开始；执行链路记录不受影响。`,
   });
   if (!ok) return;

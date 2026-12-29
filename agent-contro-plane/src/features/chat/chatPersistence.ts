@@ -1,8 +1,10 @@
 import type { ChatConversation, ChatTurn, ExecutionStep } from './model';
+import { MAX_HARNESS_STEPS } from './chatExecutionSteps';
 
 const ACTIVE_RUN_PREFIX = 'md-agent-active-run:';
 const EXECUTION_CACHE_PREFIX = 'md-agent-execution-steps:';
 const EXECUTION_CACHE_MAX_TURNS = 80;
+export const EXECUTION_PERSIST_INTERVAL_MS = 1_000;
 
 export interface PersistedActiveRun {
   runId: string;
@@ -17,7 +19,17 @@ export interface PersistedActiveRun {
 interface StoredExecution {
   steps: ExecutionStep[];
   elapsedMs?: number;
+  stepCount?: number;
+  stepsOmitted?: number;
 }
+
+interface PendingExecutionWrite {
+  cacheKey: string;
+  turn: ChatTurn;
+}
+
+const pendingExecutionWrites = new Map<string, PendingExecutionWrite>();
+const executionPersistTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 function activeRunKey(agentId: string): string {
   return `${ACTIVE_RUN_PREFIX}${agentId}`;
@@ -26,6 +38,10 @@ function activeRunKey(agentId: string): string {
 function executionCacheKey(agentId: string, userId: string, sessionId: string): string {
   return `${EXECUTION_CACHE_PREFIX}${encodeURIComponent(agentId)}:`
     + `${encodeURIComponent(userId)}:${encodeURIComponent(sessionId)}`;
+}
+
+function pendingExecutionKey(target: ChatConversation, turn: ChatTurn): string {
+  return `${executionCacheKey(target.agentId, target.userId, target.sessionId)}|${turn.turnId ?? ''}`;
 }
 
 function runIdOf(turn: ChatTurn): string {
@@ -87,13 +103,10 @@ export function clearPersistedRun(agentId: string, runId?: string): void {
 }
 
 function readExecutionCache(
-  agentId: string,
-  userId: string,
-  sessionId: string,
+  cacheKey: string,
 ): Record<string, StoredExecution> {
-  if (!agentId || !userId || !sessionId) return {};
   try {
-    const raw = window.sessionStorage.getItem(executionCacheKey(agentId, userId, sessionId));
+    const raw = window.sessionStorage.getItem(cacheKey);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
@@ -103,14 +116,16 @@ function readExecutionCache(
   }
 }
 
-export function persistExecutionState(target: ChatConversation, turn: ChatTurn): void {
+function writeExecutionState(cacheKey: string, turn: ChatTurn): void {
   if (!turn.harness || !turn.turnId || !turn.executionSteps?.length) return;
-  if (!target.agentId || !target.userId || !target.sessionId) return;
   try {
-    const key = executionCacheKey(target.agentId, target.userId, target.sessionId);
-    const all = readExecutionCache(target.agentId, target.userId, target.sessionId);
+    const all = readExecutionCache(cacheKey);
     all[turn.turnId] = {
       steps: cloneExecutionStateSteps(turn.executionSteps),
+      ...(typeof turn.executionStepCount === 'number'
+        ? { stepCount: turn.executionStepCount } : {}),
+      ...(typeof turn.executionStepsOmitted === 'number'
+        ? { stepsOmitted: turn.executionStepsOmitted } : {}),
       ...(typeof turn.executionElapsedMs === 'number'
         ? { elapsedMs: turn.executionElapsedMs } : {}),
     };
@@ -118,9 +133,55 @@ export function persistExecutionState(target: ChatConversation, turn: ChatTurn):
     for (const old of ids.slice(0, Math.max(0, ids.length - EXECUTION_CACHE_MAX_TURNS))) {
       delete all[old];
     }
-    window.sessionStorage.setItem(key, JSON.stringify(all));
+    window.sessionStorage.setItem(cacheKey, JSON.stringify(all));
   } catch {
     // 缓存失败不影响当前实时过程。
+  }
+}
+
+function flushPendingExecutionWrite(key: string): void {
+  const timer = executionPersistTimers.get(key);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    executionPersistTimers.delete(key);
+  }
+  const pending = pendingExecutionWrites.get(key);
+  if (!pending) return;
+  pendingExecutionWrites.delete(key);
+  writeExecutionState(pending.cacheKey, pending.turn);
+}
+
+/**
+ * 保存 Harness 执行步骤缓存。
+ *
+ * <p>运行中的 tool/tool_action/subagent_progress 可能非常密集；如果每个事件都同步
+ * 读改写整份 sessionStorage，长任务越跑越卡。这里把运行态写入节流到 1 秒一次，
+ * 终态（final/done/error/cancel）立即落盘，刷新或切页最多损失不到 1 秒的过程显示。
+ */
+export function persistExecutionState(
+  target: ChatConversation,
+  turn: ChatTurn,
+  immediate = false,
+): void {
+  if (!turn.harness || !turn.turnId || !turn.executionSteps?.length) return;
+  if (!target.agentId || !target.userId || !target.sessionId) return;
+  const cacheKey = executionCacheKey(target.agentId, target.userId, target.sessionId);
+  const key = pendingExecutionKey(target, turn);
+  pendingExecutionWrites.set(key, { cacheKey, turn });
+  if (immediate) {
+    flushPendingExecutionWrite(key);
+    return;
+  }
+  if (executionPersistTimers.has(key)) return;
+  executionPersistTimers.set(key, setTimeout(() => {
+    flushPendingExecutionWrite(key);
+  }, EXECUTION_PERSIST_INTERVAL_MS));
+}
+
+/** 页面隐藏/卸载前把尚未到节流点的运行态步骤写入 sessionStorage。 */
+export function flushExecutionStates(): void {
+  for (const key of [...pendingExecutionWrites.keys()]) {
+    flushPendingExecutionWrite(key);
   }
 }
 
@@ -130,16 +191,28 @@ export function restoreExecutionStates(
   sessionId: string,
   turns: ChatTurn[],
 ): void {
-  const stored = readExecutionCache(agentId, userId, sessionId);
+  if (!agentId || !userId || !sessionId) return;
+  const stored = readExecutionCache(executionCacheKey(agentId, userId, sessionId));
   for (const turn of turns) {
     if (turn.role !== 'assistant' || !turn.turnId) continue;
     const cached = stored[turn.turnId];
     if (!cached || !Array.isArray(cached.steps) || cached.steps.length === 0) continue;
+    const legacyOmitted = Math.max(0, cached.steps.length - MAX_HARNESS_STEPS);
+    const retainedSteps = legacyOmitted > 0
+      ? cached.steps.slice(-MAX_HARNESS_STEPS) : cached.steps;
+    const omitted = (cached.stepsOmitted ?? 0) + legacyOmitted;
     turn.harness = true;
-    turn.executionSteps = cloneExecutionStateSteps(cached.steps);
+    turn.executionSteps = cloneExecutionStateSteps(retainedSteps);
+    turn.executionStepCount = typeof cached.stepCount === 'number'
+      ? cached.stepCount : omitted + retainedSteps.length;
+    turn.executionStepsOmitted = omitted;
     turn.executionOpen = false;
     if (typeof cached.elapsedMs === 'number') turn.executionElapsedMs = cached.elapsedMs;
   }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushExecutionStates);
 }
 
 export function rememberActiveRun(target: ChatConversation, turn: ChatTurn): void {

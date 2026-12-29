@@ -104,6 +104,33 @@ let approvalPollTimer = 0;
 let approvalPollInFlight = false;
 let stopApprovalSubscription: (() => void) | null = null;
 
+const hasLiveExecutionClock = computed(() => turns.value.some((turn) => (
+  isHarnessTurn(turn)
+  && typeof turn.executionStartedAtMs === 'number'
+  && (turn.status === 'streaming' || turn.status === 'stopping' || turn.status === 'awaiting')
+)));
+
+function stopNowTick(): void {
+  if (!nowTickTimer) return;
+  window.clearInterval(nowTickTimer);
+  nowTickTimer = 0;
+}
+
+function syncNowTick(): void {
+  const needed = chatActive.value && hasLiveExecutionClock.value;
+  if (!needed) {
+    stopNowTick();
+    return;
+  }
+  if (nowTickTimer) return;
+  nowTick.value = Date.now();
+  nowTickTimer = window.setInterval(() => {
+    if (chatActive.value) nowTick.value = Date.now();
+  }, 1000);
+}
+
+watch([chatActive, hasLiveExecutionClock], syncNowTick, { immediate: true });
+
 /*
  * 有没有"已经进到一个会话里"。
  *
@@ -381,9 +408,6 @@ onMounted(() => {
   // 无论 URL 是否带会话查询参数都尝试接管：URL 指向该会话时会由
   // openHistoricalSession 二次确认，普通刷新则直接按 sessionStorage 恢复。
   void restoreActiveRun();
-  nowTickTimer = window.setInterval(() => {
-    if (chatActive.value) nowTick.value = Date.now();
-  }, 1000);
 });
 
 onActivated(() => {
@@ -397,10 +421,7 @@ onDeactivated(() => {
 });
 
 onBeforeUnmount(() => {
-  if (nowTickTimer) {
-    window.clearInterval(nowTickTimer);
-    nowTickTimer = 0;
-  }
+  stopNowTick();
   if (approvalPollTimer) {
     window.clearInterval(approvalPollTimer);
     approvalPollTimer = 0;
@@ -649,6 +670,17 @@ function executionDurationMs(turn: ChatTurn): number {
   return 0;
 }
 
+/**
+ * v-memo 的“当前时刻”依赖：只有仍在执行的 Harness 消息读取 nowTick。
+ * 历史消息返回固定 0，所以每秒计时不会让整页历史 VNode 全部失效。
+ */
+function turnClock(turn: ChatTurn): number {
+  return isHarnessTurn(turn) && typeof turn.executionStartedAtMs === 'number'
+    && (turn.status === 'streaming' || turn.status === 'stopping' || turn.status === 'awaiting')
+    ? nowTick.value
+    : 0;
+}
+
 function firstThinkingPreview(turn: ChatTurn): string {
   const compact = turn.thinking
     .replace(/```[\s\S]*?```/g, ' [代码片段] ')
@@ -671,8 +703,15 @@ function toggleExecution(turn: ChatTurn): void {
   turn.executionOpen = !turn.executionOpen;
 }
 
-function toggleExecutionStep(step: NonNullable<ChatTurn['executionSteps']>[number]): void {
-  step.open = !step.open;
+function toggleExecutionStep(
+  turn: ChatTurn,
+  step: NonNullable<ChatTurn['executionSteps']>[number],
+): void {
+  // 换数组引用而不是原地改 step.open：v-memo 依赖 executionSteps，
+  // 这样展开/收起会立即触发当前消息更新，同时其他历史消息继续命中缓存。
+  turn.executionSteps = (turn.executionSteps ?? []).map((item) => (
+    item.id === step.id ? { ...item, open: !item.open } : item
+  ));
 }
 
 /**
@@ -867,6 +906,8 @@ function scrollTurnIntoView(turnId: string): void {
                 turn.processOpen,
                 turn.harness,
                 turn.executionSteps,
+                turn.executionStepCount,
+                turn.executionStepsOmitted,
                 turn.executionOpen,
                 turn.executionElapsedMs,
                 turn.executionStartedAtMs,
@@ -883,7 +924,7 @@ function scrollTurnIntoView(turnId: string): void {
                 artifactError,
                 artifactUiVersion,
                 turns.length,
-                nowTick,
+                turnClock(turn),
               ]"
               class="msg"
               :class="turn.role"
@@ -925,7 +966,7 @@ function scrollTurnIntoView(turnId: string): void {
                       <span class="bub__dot" />{{ idleHint(turn) }}
                     </span>
                   </button>
-                  <div v-show="processExpanded(turn)" class="process__body">
+                  <div v-if="processExpanded(turn)" class="process__body">
                     <p v-if="turn.thinking && !turn.harness" class="process__thinking">
                       {{ turn.thinking }}
                     </p>
@@ -956,8 +997,8 @@ function scrollTurnIntoView(turnId: string): void {
                   >
                     <span class="think__caret" :class="{ 'work__caret--open': turn.executionOpen }" />
                     <span>用时 {{ formatDuration(executionDurationMs(turn)) }}</span>
-                    <span v-if="turn.executionSteps?.length" class="execution__count">
-                      · {{ turn.executionSteps.length }} 步
+                    <span v-if="turn.executionStepCount || turn.executionSteps?.length" class="execution__count">
+                      · {{ turn.executionStepCount ?? turn.executionSteps?.length }} 步
                     </span>
                   </button>
                   <div v-else class="execution__live">
@@ -966,9 +1007,12 @@ function scrollTurnIntoView(turnId: string): void {
                   </div>
 
                   <div
-                    v-show="!turn.finalized || turn.executionOpen"
+                    v-if="!turn.finalized || turn.executionOpen"
                     class="execution__steps"
                   >
+                    <p v-if="turn.executionStepsOmitted" class="execution-step__omitted">
+                      更早 {{ turn.executionStepsOmitted }} 步已折叠，完整记录见执行链路
+                    </p>
                     <section
                       v-for="(step, stepIndex) in turn.executionSteps"
                       :key="step.id"
@@ -976,7 +1020,9 @@ function scrollTurnIntoView(turnId: string): void {
                       :class="`execution-step--${step.status}`"
                     >
                       <div class="execution-step__row">
-                        <span class="execution-step__index">{{ stepIndex + 1 }}.</span>
+                        <span class="execution-step__index">
+                          {{ (turn.executionStepsOmitted ?? 0) + stepIndex + 1 }}.
+                        </span>
                         <div class="execution-step__main">
                           <div class="execution-step__title">
                             <strong>{{ step.title }}</strong>
@@ -992,7 +1038,7 @@ function scrollTurnIntoView(turnId: string): void {
                             type="button"
                             class="execution-step__toggle"
                             :aria-expanded="step.open"
-                            @click="toggleExecutionStep(step)"
+                            @click="toggleExecutionStep(turn, step)"
                           >
                             <span
                               class="think__caret"
@@ -1002,7 +1048,7 @@ function scrollTurnIntoView(turnId: string): void {
                           </button>
                         </div>
                       </div>
-                      <ol v-show="step.open" class="execution-details">
+                      <ol v-if="step.open" class="execution-details">
                         <li
                           v-for="detail in step.details"
                           :key="detail.id"
@@ -2809,6 +2855,13 @@ function scrollTurnIntoView(turnId: string): void {
   display: grid;
   gap: 12px;
   margin-top: 8px;
+}
+.execution-step__omitted {
+  margin: 0;
+  color: var(--t3);
+  font-size: 12px;
+  line-height: 1.55;
+  opacity: 0.78;
 }
 .execution-step__row {
   display: grid;

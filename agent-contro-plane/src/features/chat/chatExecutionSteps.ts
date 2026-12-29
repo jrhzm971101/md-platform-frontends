@@ -2,6 +2,7 @@ import type { ChatTurn, ExecutionDetail, ExecutionStep } from './model';
 
 let executionStepCounter = 0;
 const MAX_HARNESS_STEP_DETAILS = 12;
+export const MAX_HARNESS_STEPS = 20;
 
 /** 过程摘要只给人一个“刚做了什么”的线索，不承担正文和排障用途。 */
 export function compactProcessText(raw: string): string {
@@ -86,6 +87,28 @@ function cloneExecutionSteps(turn: ChatTurn): ExecutionStep[] {
   }));
 }
 
+/**
+ * 追加一个新步骤，并只保留最近 MAX_HARNESS_STEPS 个节点。
+ *
+ * <p>operationCount 在步骤内保留“总操作数”，这里的 executionStepCount 保留整轮
+ * “总步骤数”；DOM 与执行缓存只承载最近一段，完整记录始终在执行链路页。
+ */
+function appendHarnessStep(
+  turn: ChatTurn,
+  steps: ExecutionStep[],
+  step: ExecutionStep,
+): void {
+  steps.push(step);
+  const previousTotal = turn.executionStepCount ?? (steps.length - 1);
+  turn.executionStepCount = previousTotal + 1;
+  const overflow = steps.length - MAX_HARNESS_STEPS;
+  if (overflow > 0) {
+    steps.splice(0, overflow);
+    turn.executionStepsOmitted = (turn.executionStepsOmitted ?? 0) + overflow;
+  }
+  turn.executionSteps = steps;
+}
+
 function detailStatus(state: string): ExecutionDetail['status'] {
   const normalized = state.trim().toUpperCase();
   if (normalized === 'CANCELLED' || normalized === 'CANCELED') return 'cancelled';
@@ -118,8 +141,7 @@ function appendExecutionStep(turn: ChatTurn, title: string): ExecutionStep {
     status: 'running',
     open: false,
   };
-  steps.push(step);
-  turn.executionSteps = steps;
+  appendHarnessStep(turn, steps, step);
   return step;
 }
 
@@ -175,7 +197,7 @@ function harnessStepForAction(
       status: 'running',
       open: false,
     };
-    steps.push(current);
+    appendHarnessStep(turn, steps, current);
   }
   current.status = 'running';
   current.open = false;
@@ -305,7 +327,7 @@ export function updateHarnessSubagentDetail(
       status: 'running',
       open: false,
     };
-    steps.push(current);
+    appendHarnessStep(turn, steps, current);
   }
   const id = `subagent:${child}`;
   const status = detailStatus(state);

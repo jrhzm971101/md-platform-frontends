@@ -191,7 +191,7 @@ const historyHarness = vi.hoisted(() => ({
 }));
 
 vi.mock('./history', () => ({
-  CHAT_HISTORY_PAGE_SIZE: 40,
+  CHAT_HISTORY_PAGE_SIZE: 20,
   loadConversation: (agentId: string, userId: string, sessionId: string) => {
     historyHarness.calls.push([agentId, userId, sessionId]);
     return historyHarness.load!(agentId, userId, sessionId);
@@ -528,6 +528,28 @@ describe('useChat 帧落地', () => {
     expect(step?.operationCount).toBe(15);
     expect(step?.details.length).toBeLessThanOrEqual(12);
     expect(step?.open).toBe(false);
+
+    harness.emit?.(frame('done', { status: 'DONE' }));
+    harness.hold?.();
+    await pending;
+  });
+
+  it('Harness 单轮只保留最近的有限步骤，但总步数仍按真实数量统计', async () => {
+    const { chat, pending } = await startHarnessTurn(newAgent());
+    for (let index = 1; index <= 25; index += 1) {
+      harness.emit?.(frame('delta', { text: `第 ${index} 步：处理数据` }));
+      harness.emit?.(frame('tool', {
+        name: 'execute', callId: `bounded-${index}`, phase: 'start', kind: 'tool',
+      }));
+    }
+    await nextTick();
+
+    const turn = reply(chat);
+    expect(turn.executionSteps).toHaveLength(20);
+    expect(turn.executionStepCount).toBe(25);
+    expect(turn.executionStepsOmitted).toBe(5);
+    expect(turn.executionSteps?.[0].title).toContain('第 6 步');
+    expect(turn.executionSteps?.at(-1)?.title).toContain('第 25 步');
 
     harness.emit?.(frame('done', { status: 'DONE' }));
     harness.hold?.();
@@ -1221,10 +1243,10 @@ describe('useChat 打开历史会话', () => {
       requests.push(options);
       if (!options.beforeMessageId) {
         return {
-          turns: [histTurn('h-40', 'user', '最近一条')],
+          turns: [histTurn('h-20', 'user', '最近一条')],
           hasMore: true,
-          oldestMessageId: 'm40',
-          messageCount: 40,
+          oldestMessageId: 'm20',
+          messageCount: 20,
         };
       }
       return {
@@ -1241,10 +1263,10 @@ describe('useChat 打开历史会话', () => {
     await chat.loadEarlier();
 
     expect(requests[1]).toMatchObject({
-      limit: 40,
-      offset: 40,
-      beforeMessageId: 'm40',
-      idOffset: 40,
+      limit: 20,
+      offset: 20,
+      beforeMessageId: 'm20',
+      idOffset: 20,
     });
     expect(chat.turns.value.map((turn) => turn.text)).toEqual(['更早一条', '最近一条']);
     expect(chat.hasMoreHistory.value).toBe(false);

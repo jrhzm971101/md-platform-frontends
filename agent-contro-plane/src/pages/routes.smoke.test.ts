@@ -4173,7 +4173,7 @@ describe('对话页左侧的最近会话', () => {
       expect(thread).toContain('帮我看下昨天日报');
       expect(thread).toContain('任务列表');
       expect(thread).toContain('昨天的日报已经生成。');
-      expect(lastStateMessagesRequest()).toContain('limit=40');
+      expect(lastStateMessagesRequest()).toContain('limit=20');
 
       const navigation = wrapper.find('.turn-nav');
       expect(navigation.exists()).toBe(true);
@@ -4182,16 +4182,16 @@ describe('对话页左侧的最近会话', () => {
       await rails[0].trigger('mouseenter');
       expect(wrapper.find('.turn-rail__tip').text()).toContain('帮我看下昨天日报');
 
-      /* 工具调用留了一行提示，而思考默认是收起的（长会话全展开能滚出好几屏） */
-      expect(thread).toContain('调用过 taskList');
+      /* 折叠状态不挂载过程节点；展开后才按需创建并显示工具摘要。 */
       const process = wrapper.find('.process');
       expect(process.exists()).toBe(true);
       expect(process.find('.process__hd').attributes('aria-expanded')).toBe('false');
-      expect(process.find('.process__body').attributes('style')).toContain('display: none');
+      expect(process.find('.process__body').exists()).toBe(false);
       await process.find('.process__hd').trigger('click');
       const processBody = wrapper.find('.process__body');
       expect(process.find('.process__hd').attributes('aria-expanded')).toBe('true');
-      expect(processBody.attributes('style') ?? '').not.toContain('display: none');
+      expect(processBody.exists()).toBe(true);
+      expect(processBody.text()).toContain('调用过 taskList');
       expect(processBody.text()).toContain('先确认有没有可用的任务模板');
     } finally {
       wrapper.unmount();

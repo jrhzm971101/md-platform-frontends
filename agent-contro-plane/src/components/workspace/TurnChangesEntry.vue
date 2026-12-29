@@ -3,7 +3,7 @@
  * 对话回答下方的「本轮改动」入口。只有本轮确实改了 /workspace/code 下的 git 仓库时才出现，
  * 点击后在右侧宽抽屉中查看 IDEA 风格的文件修改对照。
  */
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
 import { getWorkspaceCodeChanges } from '@/api/controlplane';
 import CodeChangesViewer from '@/components/workspace/CodeChangesViewer.vue';
@@ -17,6 +17,30 @@ const props = defineProps<{
 }>();
 
 const open = ref(false);
+const supportedObserver = typeof IntersectionObserver !== 'undefined';
+const nearViewport = ref(!supportedObserver);
+const anchor = ref<HTMLElement | null>(null);
+let observer: IntersectionObserver | null = null;
+
+function stopObserving(): void {
+  observer?.disconnect();
+  observer = null;
+}
+
+onMounted(() => {
+  if (nearViewport.value) return;
+  observer = new IntersectionObserver(
+    (entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      nearViewport.value = true;
+      stopObserving();
+    },
+    { rootMargin: '720px 0px' },
+  );
+  if (anchor.value) observer.observe(anchor.value);
+});
+
+onBeforeUnmount(stopObserving);
 
 const { data: changes } = useQuery({
   queryKey: computed(() => [
@@ -33,6 +57,7 @@ const { data: changes } = useQuery({
     props.runId,
   ),
   enabled: () => props.enabled
+    && nearViewport.value
     && Boolean(props.agentName && props.userId && props.sessionId && props.runId),
   retry: false,
 });
@@ -47,38 +72,43 @@ const visible = computed(() => Boolean(changes.value) && totalFiles.value > 0);
 </script>
 
 <template>
-  <template v-if="visible">
-    <button type="button" class="turn-changes" @click="open = true">
-      <span class="turn-changes__icon" aria-hidden="true">±</span>
-      <span class="turn-changes__label">本轮改动</span>
-      <span class="turn-changes__summary">
-        {{ repos.length }} 个仓库 · {{ totalFiles }} 个文件
-        <span class="add">+{{ additions }}</span>
-        <span class="del">-{{ deletions }}</span>
-      </span>
-      <span class="turn-changes__action">查看对照 →</span>
-    </button>
+  <div ref="anchor" class="turn-changes-anchor">
+    <template v-if="visible">
+      <button type="button" class="turn-changes" @click="open = true">
+        <span class="turn-changes__icon" aria-hidden="true">±</span>
+        <span class="turn-changes__label">本轮改动</span>
+        <span class="turn-changes__summary">
+          {{ repos.length }} 个仓库 · {{ totalFiles }} 个文件
+          <span class="add">+{{ additions }}</span>
+          <span class="del">-{{ deletions }}</span>
+        </span>
+        <span class="turn-changes__action">查看对照 →</span>
+      </button>
 
-    <el-drawer
-      v-model="open"
-      size="82%"
-      title="本轮代码改动对照"
-      destroy-on-close
-      class="turn-changes-drawer"
-      append-to-body
-    >
-      <CodeChangesViewer
-        :agent-name="agentName"
-        :user-id="userId"
-        :session-id="sessionId"
-        :run-id="runId"
-        compact
-      />
-    </el-drawer>
-  </template>
+      <el-drawer
+        v-model="open"
+        size="82%"
+        title="本轮代码改动对照"
+        destroy-on-close
+        class="turn-changes-drawer"
+        append-to-body
+      >
+        <CodeChangesViewer
+          :agent-name="agentName"
+          :user-id="userId"
+          :session-id="sessionId"
+          :run-id="runId"
+          compact
+        />
+      </el-drawer>
+    </template>
+  </div>
 </template>
 
 <style scoped>
+.turn-changes-anchor {
+  display: block;
+}
 .turn-changes {
   display: flex;
   align-items: center;

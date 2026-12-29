@@ -31,7 +31,7 @@ import { fetchArchivedMessages } from '@/api/sessions';
 import { fetchChatArtifacts } from './api';
 import type { ChatArtifact, ChatTurn } from './model';
 
-export const CHAT_HISTORY_PAGE_SIZE = 40;
+export const CHAT_HISTORY_PAGE_SIZE = 20;
 
 export interface ConversationPageOptions {
   limit?: number;

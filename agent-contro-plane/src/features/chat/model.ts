@@ -145,6 +145,10 @@ export interface ChatTurn {
   processOpen?: boolean;
   /** Harness 的步骤化公开过程。 */
   executionSteps?: ExecutionStep[];
+  /** 本轮实际产生的步骤总数；executionSteps 只保留最近 MAX_HARNESS_STEPS 个节点。 */
+  executionStepCount?: number;
+  /** 被折叠掉的最早步骤数；页面用它与 executionSteps 的下标合成真实序号。 */
+  executionStepsOmitted?: number;
   /** 完成后总过程是否展开；默认收起为“用时”标签。 */
   executionOpen?: boolean;
   /** 本轮总耗时，来自 done 帧。 */

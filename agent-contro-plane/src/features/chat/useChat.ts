@@ -373,7 +373,7 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
           turn.executionOpen = false;
           turn.thinkingTouched = true;
           turn.thinkingOpen = false;
-          persistExecutionState(target, turn);
+          persistExecutionState(target, turn, true);
           break;
         }
         if (finalText) {
@@ -433,7 +433,7 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
           }
         }
         autoCollapseThinking(turn);
-        if (harnessMode) persistExecutionState(target, turn);
+        if (harnessMode) persistExecutionState(target, turn, true);
         clearPersistedRun(target.agentId, runIdOf(turn));
         break;
       case 'error':
@@ -449,7 +449,7 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
         turn.confirmation = null;
         turn.externalApproval = false;
         autoCollapseThinking(turn);
-        if (harnessMode) persistExecutionState(target, turn);
+        if (harnessMode) persistExecutionState(target, turn, true);
         clearPersistedRun(target.agentId, runIdOf(turn));
         break;
     }
@@ -745,7 +745,7 @@ export function useChat(agentId: () => string, options: UseChatOptions = {}) {
     // 立即在本地收口：不再等待服务端 interrupt / SSE done，避免页面继续滚动输出。
     if (reply.harness) {
       closeExecutionSteps(reply, 'cancelled');
-      persistExecutionState(target, reply);
+      persistExecutionState(target, reply, true);
     }
     reply.status = 'cancelled';
     reply.activity = '';
